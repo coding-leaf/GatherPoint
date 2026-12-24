@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -56,8 +57,10 @@ import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -115,6 +118,10 @@ import com.gatherpoint.mvp.core.database.MerchantPreferenceEntity
 import com.gatherpoint.mvp.core.database.PartyFootprintEntity
 import com.gatherpoint.mvp.core.database.SquadProfileEntity
 import com.gatherpoint.mvp.core.network.GatherPointJson
+import com.gatherpoint.mvp.core.network.HardAvoidTag
+import com.gatherpoint.mvp.core.network.ParticipantSource
+import com.gatherpoint.mvp.core.network.ParticipantUpsertRequest
+import com.gatherpoint.mvp.core.network.TravelMode
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
@@ -123,6 +130,7 @@ import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.DangerBg
 import com.gatherpoint.mvp.core.ui.DangerFg
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.MapPickerDialog
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
@@ -137,27 +145,44 @@ import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.di.AppContainer
+import com.gatherpoint.mvp.feature.party.LandmarkSearchDialog
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.time.OffsetDateTime
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
  * Local-only squad member profile stored inside `SquadProfileEntity.membersJson`.
+ * Never hardcode city fallback coordinates here; null means the member has not confirmed a real landmark yet.
  */
 @Serializable
 data class SquadMemberProfile(
     @SerialName("nickname") val nickname: String,
-    @SerialName("origin_name") val originName: String = "市中心",
-    @SerialName("origin_lat") val originLat: Double = 30.2741,
-    @SerialName("origin_lng") val originLng: Double = 120.1551,
+    @SerialName("origin_name") val originName: String = "",
+    @SerialName("origin_lat") val originLat: Double? = null,
+    @SerialName("origin_lng") val originLng: Double? = null,
+    @SerialName("origin_city") val originCity: String? = null,
     @SerialName("travel_mode") val travelMode: String = "TRANSIT",
     @SerialName("budget_max") val budgetMax: Int = 120,
     @SerialName("hard_avoids") val hardAvoids: List<String> = emptyList(),
     @SerialName("is_active") val isActive: Boolean = true,
+)
+
+private val SquadCityPresets: List<String> = listOf(
+    "杭州市",
+    "上海市",
+    "北京市",
+    "深圳市",
+    "广州市",
+    "成都市",
+    "南京市",
+    "苏州市",
+    "武汉市",
+    "西安市",
 )
 
 private val HardAvoidOptions: List<Pair<String, String>> = listOf(
@@ -193,6 +218,7 @@ fun FootprintScreen(
     val footprints by container.dao.observeFootprints().collectAsState(initial = emptyList())
     val squads by container.dao.observeSquads().collectAsState(initial = emptyList())
     val preferences by container.dao.observeMerchantPreferences().collectAsState(initial = emptyList())
+    val defaultCity by container.lastCity.collectAsState()
     val isOnline by rememberIsOnline(context)
 
     var selectedSegment by rememberSaveable { mutableIntStateOf(0) } // 0: 城市足迹, 1: 常聚搭子
@@ -328,6 +354,8 @@ fun FootprintScreen(
 
     if (showCreateSquadDialog || editingSquad != null) {
         SquadEditorDialog(
+            container = container,
+            defaultCity = defaultCity,
             initialSquad = editingSquad,
             onDismiss = {
                 showCreateSquadDialog = false
@@ -1267,6 +1295,9 @@ private fun SquadCard(
 ) {
     val members = remember(squad.membersJson) { decodeSquadMembers(squad.membersJson) }
     val activeCount = remember(members) { members.count { it.isActive } }
+    val missingCoordCount = remember(members) {
+        members.count { it.isActive && !isValidCoordinatePair(it.originLat, it.originLng) }
+    }
 
     PorcelainCard {
         Row(
@@ -1362,6 +1393,15 @@ private fun SquadCard(
                     )
                 }
             }
+        }
+
+        if (missingCoordCount > 0) {
+            Spacer(modifier = Modifier.height(8.dp))
+            WarmPill(
+                text = "有 $missingCoordCount 位参与成员待确认真实出发地，点右上角编辑",
+                tone = WarmPillTone.Danger,
+                leadingIcon = Icons.Rounded.LocationOn,
+            )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -1734,6 +1774,8 @@ private fun EditFootprintSheet(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SquadEditorDialog(
+    container: AppContainer,
+    defaultCity: String,
     initialSquad: SquadProfileEntity?,
     onDismiss: () -> Unit,
     onSave: (String, List<SquadMemberProfile>) -> Unit,
@@ -1744,12 +1786,29 @@ private fun SquadEditorDialog(
             initialSquad?.let { decodeSquadMembers(it.membersJson) } ?: emptyList(),
         )
     }
+    var editorCity by remember(initialSquad, defaultCity) {
+        mutableStateOf(
+            resolveSquadSessionCity(
+                members = initialSquad?.let { decodeSquadMembers(it.membersJson) } ?: emptyList(),
+                fallbackCity = defaultCity,
+            ),
+        )
+    }
     var draftNickname by remember { mutableStateOf("") }
-    var draftOrigin by remember { mutableStateOf("") }
+    var draftOriginName by remember { mutableStateOf("") }
+    var draftOriginLat by remember { mutableStateOf<Double?>(null) }
+    var draftOriginLng by remember { mutableStateOf<Double?>(null) }
+    var draftOriginCity by remember { mutableStateOf<String?>(null) }
     var draftTravelMode by remember { mutableStateOf("TRANSIT") }
     var draftBudget by remember { mutableStateOf("120") }
     var draftAvoids by remember { mutableStateOf(setOf<String>()) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var showLandmarkSearchDialog by remember { mutableStateOf(false) }
+    var showMapPickerDialog by remember { mutableStateOf(false) }
+
+    val normalizedEditorCity = editorCity.trim().ifBlank { defaultCity.trim().ifBlank { "杭州市" } }
+    val draftHasValidCoords = isValidCoordinatePair(draftOriginLat, draftOriginLng) &&
+        draftOriginName.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1765,7 +1824,7 @@ private fun SquadEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -1783,6 +1842,48 @@ private fun SquadEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                Text(
+                    text = "搭子所在城市（搜索地标与地图选点会锁定该城市）",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary,
+                )
+                OutlinedTextField(
+                    value = editorCity,
+                    onValueChange = {
+                        editorCity = it
+                        errorText = null
+                    },
+                    placeholder = { Text("例如：北京市、上海市") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = warmFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SquadCityPresets.forEach { presetCity ->
+                        FilterChip(
+                            selected = normalizedEditorCity == presetCity,
+                            onClick = {
+                                editorCity = presetCity
+                                errorText = null
+                            },
+                            label = { Text(presetCity, style = MaterialTheme.typography.labelMedium) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BrandTint,
+                                selectedLabelColor = BrandPrimary,
+                                containerColor = BgSubtle,
+                                labelColor = TextSecondary,
+                            ),
+                            border = null,
+                        )
+                    }
+                }
+
                 if (members.isNotEmpty()) {
                     Text(
                         text = "已加入成员（${members.size} 人）",
@@ -1790,6 +1891,7 @@ private fun SquadEditorDialog(
                         color = TextPrimary,
                     )
                     members.forEachIndexed { idx, member ->
+                        val memberHasCoords = isValidCoordinatePair(member.originLat, member.originLng)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1799,9 +1901,16 @@ private fun SquadEditorDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
-                                    text = "${member.nickname} · ${member.originName}",
+                                    text = listOfNotNull(
+                                        member.nickname,
+                                        member.originName.takeIf { it.isNotBlank() } ?: "未确认出发地",
+                                        member.originCity?.takeIf { it.isNotBlank() },
+                                    ).joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.SemiBold,
@@ -1823,6 +1932,19 @@ private fun SquadEditorDialog(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (memberHasCoords) {
+                                    Text(
+                                        text = "已确认坐标",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SafeFg,
+                                    )
+                                } else {
+                                    Text(
+                                        text = "缺少真实坐标，请移除后重新搜索或选点",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DangerFg,
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { members = members.toMutableList().apply { removeAt(idx) } },
@@ -1846,23 +1968,17 @@ private fun SquadEditorDialog(
                     style = MaterialTheme.typography.labelLarge,
                     color = TextPrimary,
                 )
-                OutlinedTextField(
-                    value = draftNickname,
-                    onValueChange = { draftNickname = it },
-                    placeholder = { Text("昵称（如：阿哲）") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = warmFieldColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedTextField(
-                        value = draftOrigin,
-                        onValueChange = { draftOrigin = it },
-                        placeholder = { Text("常出发地") },
+                        value = draftNickname,
+                        onValueChange = {
+                            draftNickname = it
+                            errorText = null
+                        },
+                        placeholder = { Text("昵称（如：阿哲）") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = warmFieldColors(),
@@ -1877,6 +1993,88 @@ private fun SquadEditorDialog(
                         shape = RoundedCornerShape(12.dp),
                         colors = warmFieldColors(),
                         modifier = Modifier.weight(0.9f),
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (draftHasValidCoords) SafeBg else BgSubtle,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (draftHasValidCoords) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = draftOriginName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                WarmPill(
+                                    text = "已确认坐标",
+                                    tone = WarmPillTone.Safe,
+                                    leadingIcon = Icons.Rounded.CheckCircle,
+                                )
+                            }
+                            Text(
+                                text = listOfNotNull(
+                                    draftOriginCity?.takeIf { it.isNotBlank() },
+                                    String.format(
+                                        Locale.US,
+                                        "%.4f, %.4f",
+                                        draftOriginLat,
+                                        draftOriginLng,
+                                    ),
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = SafeFg,
+                            )
+                        } else {
+                            Text(
+                                text = "出发地未确认",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "请通过下方「搜索地标」或「地图选点」获取真实位置坐标",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SecondaryActionButton(
+                        text = "搜索地标",
+                        onClick = { showLandmarkSearchDialog = true },
+                        leadingIcon = Icons.Rounded.Search,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
+                    )
+                    SecondaryActionButton(
+                        text = "地图选点",
+                        onClick = { showMapPickerDialog = true },
+                        leadingIcon = Icons.Rounded.MyLocation,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
                     )
                 }
 
@@ -1926,25 +2124,36 @@ private fun SquadEditorDialog(
                 SecondaryActionButton(
                     text = "加入这位成员",
                     onClick = {
-                        val name = draftNickname.trim()
-                        if (name.isEmpty()) {
-                            errorText = "请先填写成员昵称"
-                            return@SecondaryActionButton
-                        }
                         if (members.size >= 8) {
                             errorText = "每组搭子最多 8 人"
                             return@SecondaryActionButton
                         }
+                        val validationError = validateSquadMemberDraft(
+                            nickname = draftNickname,
+                            originName = draftOriginName,
+                            originLat = draftOriginLat,
+                            originLng = draftOriginLng,
+                        )
+                        if (validationError != null) {
+                            errorText = validationError
+                            return@SecondaryActionButton
+                        }
                         members = members + SquadMemberProfile(
-                            nickname = name,
-                            originName = draftOrigin.trim().ifBlank { "市中心" },
+                            nickname = draftNickname.trim(),
+                            originName = draftOriginName.trim(),
+                            originLat = requireNotNull(draftOriginLat),
+                            originLng = requireNotNull(draftOriginLng),
+                            originCity = draftOriginCity?.takeIf { it.isNotBlank() } ?: normalizedEditorCity,
                             travelMode = draftTravelMode,
                             budgetMax = draftBudget.toIntOrNull()?.coerceIn(20, 2000) ?: 120,
                             hardAvoids = draftAvoids.toList(),
                             isActive = true,
                         )
                         draftNickname = ""
-                        draftOrigin = ""
+                        draftOriginName = ""
+                        draftOriginLat = null
+                        draftOriginLng = null
+                        draftOriginCity = null
                         draftAvoids = emptySet()
                         errorText = null
                     },
@@ -1969,10 +2178,31 @@ private fun SquadEditorDialog(
                         errorText = "请先填写搭子名称"
                         return@PrimaryActionButton
                     }
-                    val finalMembers = if (draftNickname.isNotBlank() && members.size < 8) {
+                    val hasPendingDraft = draftNickname.isNotBlank() ||
+                        draftOriginName.isNotBlank() ||
+                        draftOriginLat != null ||
+                        draftOriginLng != null
+                    val finalMembers = if (hasPendingDraft) {
+                        if (members.size >= 8) {
+                            errorText = "每组搭子最多 8 人"
+                            return@PrimaryActionButton
+                        }
+                        val validationError = validateSquadMemberDraft(
+                            nickname = draftNickname,
+                            originName = draftOriginName,
+                            originLat = draftOriginLat,
+                            originLng = draftOriginLng,
+                        )
+                        if (validationError != null) {
+                            errorText = validationError
+                            return@PrimaryActionButton
+                        }
                         members + SquadMemberProfile(
                             nickname = draftNickname.trim(),
-                            originName = draftOrigin.trim().ifBlank { "市中心" },
+                            originName = draftOriginName.trim(),
+                            originLat = requireNotNull(draftOriginLat),
+                            originLng = requireNotNull(draftOriginLng),
+                            originCity = draftOriginCity?.takeIf { it.isNotBlank() } ?: normalizedEditorCity,
                             travelMode = draftTravelMode,
                             budgetMax = draftBudget.toIntOrNull()?.coerceIn(20, 2000) ?: 120,
                             hardAvoids = draftAvoids.toList(),
@@ -1983,6 +2213,18 @@ private fun SquadEditorDialog(
                     }
                     if (finalMembers.isEmpty()) {
                         errorText = "请至少添加 1 位成员"
+                        return@PrimaryActionButton
+                    }
+                    val invalidExisting = finalMembers.firstOrNull { member ->
+                        validateSquadMemberDraft(
+                            nickname = member.nickname,
+                            originName = member.originName,
+                            originLat = member.originLat,
+                            originLng = member.originLng,
+                        ) != null
+                    }
+                    if (invalidExisting != null) {
+                        errorText = "成员「${invalidExisting.nickname}」缺少真实坐标，请移除后重新搜索或选点"
                         return@PrimaryActionButton
                     }
                     onSave(squadName, finalMembers)
@@ -1998,6 +2240,41 @@ private fun SquadEditorDialog(
             }
         },
     )
+
+    if (showLandmarkSearchDialog) {
+        LandmarkSearchDialog(
+            container = container,
+            city = normalizedEditorCity,
+            initialKeyword = draftOriginName,
+            onDismiss = { showLandmarkSearchDialog = false },
+            onSelect = { cand ->
+                draftOriginName = cand.name
+                draftOriginLat = cand.gcj02Lat
+                draftOriginLng = cand.gcj02Lng
+                draftOriginCity = normalizedEditorCity
+                errorText = null
+                showLandmarkSearchDialog = false
+            },
+        )
+    }
+
+    if (showMapPickerDialog) {
+        MapPickerDialog(
+            city = normalizedEditorCity,
+            initialLat = draftOriginLat,
+            initialLng = draftOriginLng,
+            title = "地图选点（$normalizedEditorCity）",
+            onDismiss = { showMapPickerDialog = false },
+            onConfirm = { cand ->
+                draftOriginName = cand.name
+                draftOriginLat = cand.gcj02Lat
+                draftOriginLng = cand.gcj02Lng
+                draftOriginCity = normalizedEditorCity
+                errorText = null
+                showMapPickerDialog = false
+            },
+        )
+    }
 }
 
 @Composable
@@ -2072,6 +2349,79 @@ private fun createDotMarkerBitmap(fillColor: Int): Bitmap {
     return bitmap
 }
 
+fun isValidCoordinatePair(lat: Double?, lng: Double?): Boolean {
+    if (lat == null || lng == null) return false
+    if (!lat.isFinite() || !lng.isFinite()) return false
+    if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return false
+    if (lat == 0.0 && lng == 0.0) return false
+    return true
+}
+
+fun validateSquadMemberDraft(
+    nickname: String,
+    originName: String,
+    originLat: Double?,
+    originLng: Double?,
+): String? {
+    if (nickname.trim().isEmpty()) {
+        return "请先填写成员昵称"
+    }
+    if (originName.trim().isEmpty() || !isValidCoordinatePair(originLat, originLng)) {
+        return "请先通过搜索地标或地图选点确认出发地位置"
+    }
+    return null
+}
+
+fun buildSquadBatchParticipants(
+    members: List<SquadMemberProfile>,
+): Result<List<ParticipantUpsertRequest>> {
+    val activeMembers = members.filter { it.isActive }
+    if (activeMembers.isEmpty()) {
+        return Result.failure(IllegalStateException("请先勾选至少 1 位参与成员"))
+    }
+    val missingCoordMember = activeMembers.firstOrNull { !isValidCoordinatePair(it.originLat, it.originLng) }
+    if (missingCoordMember != null) {
+        return Result.failure(
+            IllegalStateException("成员「${missingCoordMember.nickname}」缺少真实坐标，请先编辑搭子确认出发地"),
+        )
+    }
+    val participants = activeMembers.map { member ->
+        val mode = runCatching {
+            TravelMode.valueOf(member.travelMode)
+        }.getOrDefault(TravelMode.TRANSIT)
+        val avoids = member.hardAvoids.mapNotNull { raw ->
+            runCatching { HardAvoidTag.valueOf(raw) }.getOrNull()
+        }
+        ParticipantUpsertRequest(
+            nickname = member.nickname.trim(),
+            originName = member.originName.trim().ifBlank { "已确认地点" },
+            originGcj02Lat = requireNotNull(member.originLat),
+            originGcj02Lng = requireNotNull(member.originLng),
+            travelMode = mode,
+            budgetMax = member.budgetMax,
+            hardAvoidTags = avoids,
+            isActive = true,
+            source = ParticipantSource.MANUAL,
+        )
+    }
+    return Result.success(participants)
+}
+
+fun resolveSquadSessionCity(
+    members: List<SquadMemberProfile>,
+    fallbackCity: String,
+): String {
+    val majorityCity = members
+        .asSequence()
+        .filter { it.isActive }
+        .mapNotNull { it.originCity?.trim()?.takeIf(String::isNotEmpty) }
+        .groupingBy { it }
+        .eachCount()
+        .maxByOrNull { it.value }
+        ?.key
+    return majorityCity ?: fallbackCity.trim().ifBlank { "杭州市" }
+}
+
 internal fun decodeSquadMembers(raw: String): List<SquadMemberProfile> {
     if (raw.isBlank()) return emptyList()
     return runCatching {
@@ -2083,7 +2433,7 @@ internal fun decodeSquadMembers(raw: String): List<SquadMemberProfile> {
     }.getOrDefault(emptyList())
 }
 
-private fun encodeSquadMembers(members: List<SquadMemberProfile>): String {
+internal fun encodeSquadMembers(members: List<SquadMemberProfile>): String {
     return GatherPointJson.encodeToString(members)
 }
 

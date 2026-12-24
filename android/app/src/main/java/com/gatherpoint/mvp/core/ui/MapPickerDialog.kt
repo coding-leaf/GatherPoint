@@ -1,0 +1,453 @@
+package com.gatherpoint.mvp.core.ui
+
+import android.content.Context
+import android.view.MotionEvent
+import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.amap.api.maps.AMap
+import com.amap.api.maps.CameraUpdateFactory
+import com.amap.api.maps.MapView
+import com.amap.api.maps.model.CameraPosition
+import com.amap.api.maps.model.LatLng
+import com.gatherpoint.mvp.core.location.LocationHelper
+import com.gatherpoint.mvp.core.network.GeoCandidate
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+private class InterceptProofMapContainer(
+    context: Context,
+    val mapView: MapView,
+) : FrameLayout(context) {
+    init {
+        addView(
+            mapView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+        )
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+}
+
+@Composable
+fun MapPickerDialog(
+    city: String,
+    initialLat: Double?,
+    initialLng: Double?,
+    title: String = "地图选点",
+    onDismiss: () -> Unit,
+    onConfirm: (GeoCandidate) -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+
+    val hasValidInitial = initialLat != null &&
+        initialLng != null &&
+        initialLat.isFinite() &&
+        initialLng.isFinite() &&
+        (initialLat != 0.0 || initialLng != 0.0)
+
+    val (startLat, startLng) = remember(city, initialLat, initialLng) {
+        if (hasValidInitial) {
+            initialLat!! to initialLng!!
+        } else {
+            LocationHelper.cityCenterGcj02(city)
+        }
+    }
+    val startZoom = if (hasValidInitial) 15.5f else 12.5f
+
+    var selectedLat by remember(startLat, startLng) { mutableDoubleStateOf(startLat) }
+    var selectedLng by remember(startLat, startLng) { mutableDoubleStateOf(startLng) }
+    var resolvedPlaceName by remember { mutableStateOf<String?>(null) }
+    var resolvedCity by remember { mutableStateOf<String?>(null) }
+    var isResolvingName by remember { mutableStateOf(false) }
+    var isMoving by remember { mutableStateOf(false) }
+    var isLocating by remember { mutableStateOf(false) }
+    var aMapRef by remember { mutableStateOf<AMap?>(null) }
+
+    val mapView = remember {
+        MapView(context).apply {
+            onCreate(null)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        var destroyed = false
+        val destroyOnce = {
+            if (!destroyed) {
+                destroyed = true
+                mapView.onDestroy()
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_DESTROY -> destroyOnce()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        mapView.onResume()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (!destroyed) {
+                mapView.onPause()
+            }
+            destroyOnce()
+        }
+    }
+
+    LaunchedEffect(selectedLat, selectedLng) {
+        isResolvingName = true
+        delay(220L)
+        val (place, detectedCity) = LocationHelper.reverseGeocodeDisplayName(
+            context = context,
+            gcj02Lat = selectedLat,
+            gcj02Lng = selectedLng,
+        )
+        resolvedPlaceName = place?.takeIf { it.isNotBlank() }
+        resolvedCity = detectedCity?.takeIf { it.isNotBlank() }
+        isResolvingName = false
+    }
+
+    val coordLabel = formatPickerCoordLabel(selectedLat, selectedLng)
+    val displayTitle = resolvedPlaceName ?: coordLabel
+    val displaySubtitle = when {
+        isMoving -> "松开手指后更新位置"
+        isResolvingName -> "正在识别周边地名…"
+        !resolvedPlaceName.isNullOrBlank() -> resolvedCity ?: city
+        else -> "拖动地图调整准星位置 · ${resolvedCity ?: city}"
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.86f)
+                .padding(horizontal = 16.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = BgCanvas,
+            shadowElevation = 8.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(BgSurface)
+                        .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "拖动地图将准星对准目标位置",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "关闭",
+                            tint = TextSecondary,
+                        )
+                    }
+                }
+
+                // Map area with fixed center pin
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            val container = InterceptProofMapContainer(ctx, mapView)
+                            val aMap = mapView.map
+                            aMapRef = aMap
+                            aMap.uiSettings?.apply {
+                                isZoomControlsEnabled = false
+                                isCompassEnabled = false
+                                isScaleControlsEnabled = true
+                            }
+                            aMap.moveCamera(
+                                CameraUpdateFactory.newLatLngZoom(
+                                    LatLng(startLat, startLng),
+                                    startZoom,
+                                ),
+                            )
+                            aMap.setOnCameraChangeListener(
+                                object : AMap.OnCameraChangeListener {
+                                    override fun onCameraChange(position: CameraPosition?) {
+                                        isMoving = true
+                                    }
+
+                                    override fun onCameraChangeFinish(position: CameraPosition?) {
+                                        isMoving = false
+                                        val target = position?.target ?: return
+                                        if (target.latitude.isFinite() && target.longitude.isFinite()) {
+                                            selectedLat = target.latitude
+                                            selectedLng = target.longitude
+                                        }
+                                    }
+                                },
+                            )
+                            container
+                        },
+                    )
+
+                    // Subtle ground dot at exact center
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(TextPrimary.copy(alpha = 0.35f)),
+                    )
+
+                    // Fixed crosshair pin whose tip touches exact map center
+                    Icon(
+                        imageVector = Icons.Rounded.LocationOn,
+                        contentDescription = null,
+                        tint = BrandPrimary,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .offset(y = if (isMoving) (-26).dp else (-20).dp)
+                            .size(42.dp),
+                    )
+
+                    // Floating recenter button
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(14.dp)
+                            .size(48.dp)
+                            .shadow(elevation = 4.dp, shape = CircleShape),
+                        shape = CircleShape,
+                        color = BgSurface,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (isLocating) return@IconButton
+                                val aMap = aMapRef ?: return@IconButton
+                                if (LocationHelper.hasLocationPermission(context)) {
+                                    scope.launch {
+                                        isLocating = true
+                                        val fetched = LocationHelper.fetchCurrentLocation(
+                                            context = context,
+                                            fallbackCity = city,
+                                        )
+                                        isLocating = false
+                                        if (fetched.isFromRealLocation &&
+                                            fetched.gcj02Lat != null &&
+                                            fetched.gcj02Lng != null
+                                        ) {
+                                            aMap.animateCamera(
+                                                CameraUpdateFactory.newLatLngZoom(
+                                                    LatLng(fetched.gcj02Lat, fetched.gcj02Lng),
+                                                    15.5f,
+                                                ),
+                                            )
+                                        } else {
+                                            val (cLat, cLng) = LocationHelper.cityCenterGcj02(city)
+                                            aMap.animateCamera(
+                                                CameraUpdateFactory.newLatLngZoom(
+                                                    LatLng(cLat, cLng),
+                                                    13f,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    val (cLat, cLng) = LocationHelper.cityCenterGcj02(city)
+                                    aMap.animateCamera(
+                                        CameraUpdateFactory.newLatLngZoom(
+                                            LatLng(cLat, cLng),
+                                            13f,
+                                        ),
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            if (isLocating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = BrandPrimary,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.MyLocation,
+                                    contentDescription = "回到当前位置",
+                                    tint = BrandPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Bottom confirmation card
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = BgSurface,
+                    shadowElevation = 6.dp,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(BrandTint),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    tint = BrandPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = displayTitle,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = displaySubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isResolvingName) TextMuted else TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        PrimaryActionButton(
+                            text = "确认选点",
+                            enabled = !isMoving,
+                            onClick = {
+                                val finalName = resolvedPlaceName ?: coordLabel
+                                val finalDistrict = resolvedCity ?: city
+                                val finalAddress = if (resolvedPlaceName != null) {
+                                    "$finalDistrict · $finalName"
+                                } else {
+                                    "地图手动选点"
+                                }
+                                onConfirm(
+                                    GeoCandidate(
+                                        poiId = null,
+                                        name = finalName,
+                                        address = finalAddress,
+                                        district = finalDistrict,
+                                        gcj02Lat = selectedLat,
+                                        gcj02Lng = selectedLng,
+                                    ),
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp),
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatPickerCoordLabel(lat: Double, lng: Double): String {
+    return "地图选点（${String.format(Locale.US, "%.4f", lat)}, ${String.format(Locale.US, "%.4f", lng)}）"
+}

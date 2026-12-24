@@ -2,6 +2,7 @@ package com.gatherpoint.mvp
 
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -64,13 +65,9 @@ import androidx.compose.ui.unit.dp
 import com.gatherpoint.mvp.core.database.LocalSessionEntity
 import com.gatherpoint.mvp.core.network.BatchParticipantsRequest
 import com.gatherpoint.mvp.core.network.CreateSessionRequest
-import com.gatherpoint.mvp.core.network.HardAvoidTag
 import com.gatherpoint.mvp.core.network.HealthResponse
-import com.gatherpoint.mvp.core.network.ParticipantSource
-import com.gatherpoint.mvp.core.network.ParticipantUpsertRequest
 import com.gatherpoint.mvp.core.network.SessionMode
 import com.gatherpoint.mvp.core.network.TimeSlot
-import com.gatherpoint.mvp.core.network.TravelMode
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
@@ -87,7 +84,9 @@ import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.di.AppContainer
 import com.gatherpoint.mvp.feature.assistant.AssistantScreen
 import com.gatherpoint.mvp.feature.footprint.FootprintScreen
+import com.gatherpoint.mvp.feature.footprint.buildSquadBatchParticipants
 import com.gatherpoint.mvp.feature.footprint.decodeSquadMembers
+import com.gatherpoint.mvp.feature.footprint.resolveSquadSessionCity
 import com.gatherpoint.mvp.feature.party.PartyScreen
 import com.gatherpoint.mvp.feature.travel.TravelScreen
 import kotlinx.coroutines.launch
@@ -289,10 +288,16 @@ private fun GatherPointShell(container: AppContainer) {
                                     }
                                     val activeMembers = decodeSquadMembers(squad.membersJson)
                                         .filter { it.isActive }
-                                    if (activeMembers.isEmpty()) {
-                                        Toast.makeText(context, "请先勾选至少 1 位参与成员", Toast.LENGTH_SHORT).show()
-                                        return@launch
-                                    }
+                                    val batchPayload = buildSquadBatchParticipants(activeMembers)
+                                        .getOrElse { err ->
+                                            Toast.makeText(
+                                                context,
+                                                err.message ?: "成员缺少真实坐标，请先编辑搭子确认出发地",
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                            return@launch
+                                        }
+                                    val sessionCity = resolveSquadSessionCity(activeMembers, lastCity)
                                     val zone = ZoneId.systemDefault()
                                     val now = OffsetDateTime.now(zone)
                                     val eveningTarget = now
@@ -306,31 +311,12 @@ private fun GatherPointShell(container: AppContainer) {
                                         val created = container.api.createSession(
                                             CreateSessionRequest(
                                                 title = squad.squadName,
-                                                city = lastCity,
+                                                city = sessionCity,
                                                 targetTime = eveningTarget,
                                                 timeSlot = TimeSlot.DINNER,
                                                 mode = SessionMode.COMBO,
                                             ),
                                         )
-                                        val batchPayload = activeMembers.map { member ->
-                                            val mode = runCatching {
-                                                TravelMode.valueOf(member.travelMode)
-                                            }.getOrDefault(TravelMode.TRANSIT)
-                                            val avoids = member.hardAvoids.mapNotNull { raw ->
-                                                runCatching { HardAvoidTag.valueOf(raw) }.getOrNull()
-                                            }
-                                            ParticipantUpsertRequest(
-                                                nickname = member.nickname,
-                                                originName = member.originName,
-                                                originGcj02Lat = member.originLat,
-                                                originGcj02Lng = member.originLng,
-                                                travelMode = mode,
-                                                budgetMax = member.budgetMax,
-                                                hardAvoidTags = avoids,
-                                                isActive = true,
-                                                source = ParticipantSource.MANUAL,
-                                            )
-                                        }
                                         container.api.batchAddParticipants(
                                             sessionId = created.session.sessionId,
                                             organizerToken = created.organizerToken,
@@ -357,14 +343,19 @@ private fun GatherPointShell(container: AppContainer) {
                                                 updatedAt = created.session.updatedAt,
                                             ),
                                         )
+                                        container.setLastCity(sessionCity)
                                         container.setActiveSession(created.session.sessionId)
+                                        Log.i(
+                                            "GatherPointSquad",
+                                            "quick_start city=$sessionCity members=${batchPayload.map { "${it.nickname}@(${it.originGcj02Lat},${it.originGcj02Lng})" }}",
+                                        )
                                         created.session.sessionId
                                     }
 
                                     createResult.onSuccess {
                                         Toast.makeText(
                                             context,
-                                            "已按「${squad.squadName}」创建新局（${activeMembers.size} 人）",
+                                            "已按「${squad.squadName}」创建新局（${batchPayload.size} 人）",
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                         selectedTab = MainTab.PARTY

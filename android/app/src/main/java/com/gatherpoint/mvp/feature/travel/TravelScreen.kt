@@ -1,5 +1,8 @@
 package com.gatherpoint.mvp.feature.travel
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material.icons.rounded.LocalPharmacy
 import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Refresh
@@ -78,6 +82,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +101,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.gatherpoint.mvp.core.database.TravelBriefingCacheEntity
+import com.gatherpoint.mvp.core.location.LocationHelper
 import com.gatherpoint.mvp.core.network.AirQualitySummary
 import com.gatherpoint.mvp.core.network.CommuteMode
 import com.gatherpoint.mvp.core.network.DegradationCode
@@ -123,6 +129,7 @@ import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.DangerBg
 import com.gatherpoint.mvp.core.ui.DangerFg
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.MapPickerDialog
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
@@ -135,6 +142,8 @@ import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmOutlineVariant
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.WarnBg
+import com.gatherpoint.mvp.core.ui.WarnFg
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.CancellationException
@@ -210,9 +219,17 @@ fun TravelScreen(
     var originPlace by remember { mutableStateOf<GeoCandidate?>(null) }
     var destinationPlace by remember { mutableStateOf<GeoCandidate?>(null) }
     var activeLandmarkTarget by remember { mutableStateOf<LandmarkPickerTarget?>(null) }
+    var mapPickerTarget by remember { mutableStateOf<LandmarkPickerTarget?>(null) }
     var commuteResult by remember { mutableStateOf<TravelCommuteResponse?>(null) }
     var isCommuteLoading by remember { mutableStateOf(false) }
     var commuteError by remember { mutableStateOf<String?>(null) }
+
+    // Runtime location state (real GPS/Network/Fused only — never fake coords)
+    var hasRequestedLocationOnce by rememberSaveable { mutableStateOf(false) }
+    var isLocating by remember { mutableStateOf(false) }
+    var isLocationDenied by remember { mutableStateOf(false) }
+    var locationHint by remember { mutableStateOf<String?>(null) }
+    var skipNextCityReset by remember { mutableStateOf(false) }
 
     // Dual-anchor nearby facilities state (lazy on-tap fetch)
     var nearbyAnchorType by remember { mutableStateOf(NearbyAnchorType.CURRENT_LOCATION) }
@@ -223,20 +240,128 @@ fun TravelScreen(
     val nearbySessionCache = remember { mutableStateMapOf<String, TravelNearbyResponse>() }
     var showAllNearby by remember { mutableStateOf(false) }
 
-    // Reset city-scoped selections when switching cities
+    // Reset city-scoped selections when switching cities manually
     var previousCity by remember { mutableStateOf(city) }
     LaunchedEffect(city) {
         if (previousCity != city) {
             previousCity = city
-            originPlace = null
-            destinationPlace = null
+            if (skipNextCityReset) {
+                skipNextCityReset = false
+                destinationPlace = null
+                commuteResult = null
+                commuteError = null
+                selectedNearbyCategory = null
+                nearbyResult = null
+                nearbyError = null
+                showAllNearby = false
+            } else {
+                originPlace = null
+                destinationPlace = null
+                commuteResult = null
+                commuteError = null
+                selectedNearbyCategory = null
+                nearbyResult = null
+                nearbyError = null
+                nearbyAnchorType = NearbyAnchorType.CURRENT_LOCATION
+                showAllNearby = false
+            }
+        }
+    }
+
+    suspend fun fetchAndApplyCurrentLocation() {
+        isLocating = true
+        val fetched = LocationHelper.fetchCurrentLocation(
+            context = context,
+            fallbackCity = city,
+        )
+        isLocating = false
+        val lat = fetched.gcj02Lat
+        val lng = fetched.gcj02Lng
+        if (fetched.isFromRealLocation && lat != null && lng != null) {
+            isLocationDenied = false
+            locationHint = null
+            val detectedCity = fetched.detectedCity?.takeIf { it.isNotBlank() }
+            val resolvedName = fetched.displayName.ifBlank { "当前位置" }
+            originPlace = GeoCandidate(
+                poiId = null,
+                name = resolvedName,
+                address = detectedCity ?: city,
+                district = detectedCity.orEmpty(),
+                gcj02Lat = lat,
+                gcj02Lng = lng,
+            )
             commuteResult = null
             commuteError = null
-            selectedNearbyCategory = null
-            nearbyResult = null
-            nearbyError = null
-            nearbyAnchorType = NearbyAnchorType.CURRENT_LOCATION
-            showAllNearby = false
+            if (detectedCity != null && detectedCity != city) {
+                skipNextCityReset = true
+                container.setLastCity(detectedCity)
+            } else {
+                refreshTrigger += 1
+            }
+        } else {
+            val isPermissionIssue = !LocationHelper.hasLocationPermission(context)
+            isLocationDenied = isPermissionIssue
+            locationHint = if (isPermissionIssue) {
+                "未授予定位权限，可点此重新授权、手动搜索或地图选点"
+            } else {
+                fetched.fallbackReason ?: "暂时无法获取定位，请手动搜索或地图选点"
+            }
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            isLocationDenied = false
+            locationHint = null
+            scope.launch {
+                fetchAndApplyCurrentLocation()
+            }
+        } else {
+            val fallback = LocationHelper.resolvePermissionDeniedFallback(city)
+            isLocationDenied = true
+            locationHint = "未授予定位权限，可点此重新授权、手动搜索或地图选点"
+            if (fallback.detectedCity != null && fallback.detectedCity != city) {
+                refreshTrigger += 1
+            }
+        }
+    }
+
+    fun requestOrFetchCurrentLocation() {
+        if (isLocating) return
+        if (LocationHelper.hasLocationPermission(context)) {
+            scope.launch {
+                fetchAndApplyCurrentLocation()
+            }
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ),
+            )
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (LocationHelper.hasLocationPermission(context)) {
+            if (originPlace == null) {
+                fetchAndApplyCurrentLocation()
+            }
+        } else if (!hasRequestedLocationOnce) {
+            hasRequestedLocationOnce = true
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ),
+            )
+        } else {
+            isLocationDenied = true
+            locationHint = "未授予定位权限，可点此重新授权、手动搜索或地图选点"
         }
     }
 
@@ -400,6 +525,31 @@ fun TravelScreen(
         }
     }
 
+    fun applySelectedPlace(target: LandmarkPickerTarget, candidate: GeoCandidate) {
+        when (target) {
+            LandmarkPickerTarget.ORIGIN -> {
+                originPlace = candidate
+                locationHint = null
+                commuteResult = null
+                commuteError = null
+                if (nearbyAnchorType == NearbyAnchorType.CURRENT_LOCATION && selectedNearbyCategory != null) {
+                    fetchNearbyFor(nearbyAnchorType, selectedNearbyCategory!!)
+                }
+                refreshTrigger += 1
+            }
+            LandmarkPickerTarget.DESTINATION -> {
+                destinationPlace = candidate
+                commuteResult = null
+                commuteError = null
+                // Default to destination anchor once a destination is selected
+                nearbyAnchorType = NearbyAnchorType.DESTINATION
+                if (selectedNearbyCategory != null) {
+                    fetchNearbyFor(NearbyAnchorType.DESTINATION, selectedNearbyCategory!!)
+                }
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -473,8 +623,14 @@ fun TravelScreen(
                 originPlace = originPlace,
                 destinationPlace = destinationPlace,
                 isComparing = isCommuteLoading,
+                isLocating = isLocating,
+                locationHint = locationHint,
+                isLocationDenied = isLocationDenied,
                 onPickOrigin = { activeLandmarkTarget = LandmarkPickerTarget.ORIGIN },
                 onPickDestination = { activeLandmarkTarget = LandmarkPickerTarget.DESTINATION },
+                onLocateOrigin = ::requestOrFetchCurrentLocation,
+                onMapPickOrigin = { mapPickerTarget = LandmarkPickerTarget.ORIGIN },
+                onMapPickDestination = { mapPickerTarget = LandmarkPickerTarget.DESTINATION },
                 onSwap = {
                     val temp = originPlace
                     originPlace = destinationPlace
@@ -629,27 +785,38 @@ fun TravelScreen(
             onDismiss = { activeLandmarkTarget = null },
             onSelect = { candidate ->
                 activeLandmarkTarget = null
-                when (target) {
-                    LandmarkPickerTarget.ORIGIN -> {
-                        originPlace = candidate
-                        commuteResult = null
-                        commuteError = null
-                        if (nearbyAnchorType == NearbyAnchorType.CURRENT_LOCATION && selectedNearbyCategory != null) {
-                            fetchNearbyFor(nearbyAnchorType, selectedNearbyCategory!!)
-                        }
-                        refreshTrigger += 1
-                    }
-                    LandmarkPickerTarget.DESTINATION -> {
-                        destinationPlace = candidate
-                        commuteResult = null
-                        commuteError = null
-                        // Default to destination anchor once a destination is selected
-                        nearbyAnchorType = NearbyAnchorType.DESTINATION
-                        if (selectedNearbyCategory != null) {
-                            fetchNearbyFor(NearbyAnchorType.DESTINATION, selectedNearbyCategory!!)
-                        }
-                    }
+                applySelectedPlace(target, candidate)
+            },
+            onOpenMapPicker = {
+                activeLandmarkTarget = null
+                mapPickerTarget = target
+            },
+            onUseCurrentLocation = if (target == LandmarkPickerTarget.ORIGIN) {
+                {
+                    activeLandmarkTarget = null
+                    requestOrFetchCurrentLocation()
                 }
+            } else {
+                null
+            },
+        )
+    }
+
+    // Visual Map Picker Dialog
+    mapPickerTarget?.let { target ->
+        val existingPlace = when (target) {
+            LandmarkPickerTarget.ORIGIN -> originPlace
+            LandmarkPickerTarget.DESTINATION -> destinationPlace
+        }
+        MapPickerDialog(
+            city = city,
+            initialLat = existingPlace?.gcj02Lat,
+            initialLng = existingPlace?.gcj02Lng,
+            title = if (target == LandmarkPickerTarget.ORIGIN) "地图选出发地" else "地图选目的地",
+            onDismiss = { mapPickerTarget = null },
+            onConfirm = { candidate ->
+                mapPickerTarget = null
+                applySelectedPlace(target, candidate)
             },
         )
     }
@@ -1304,8 +1471,14 @@ private fun CommuteInputCard(
     originPlace: GeoCandidate?,
     destinationPlace: GeoCandidate?,
     isComparing: Boolean,
+    isLocating: Boolean,
+    locationHint: String?,
+    isLocationDenied: Boolean,
     onPickOrigin: () -> Unit,
     onPickDestination: () -> Unit,
+    onLocateOrigin: () -> Unit,
+    onMapPickOrigin: () -> Unit,
+    onMapPickDestination: () -> Unit,
     onSwap: () -> Unit,
     onCompare: () -> Unit,
 ) {
@@ -1325,8 +1498,10 @@ private fun CommuteInputCard(
                     dotColor = SafeFg,
                     label = "从",
                     value = originPlace?.name,
-                    placeholder = "点击搜索出发地",
+                    placeholder = if (isLocating) "正在获取当前位置…" else "点击搜索出发地",
                     onClick = onPickOrigin,
+                    onMapPick = onMapPickOrigin,
+                    mapPickContentDescription = "在地图上选出发地",
                 )
                 HorizontalDivider(
                     color = ext.dividerSubtle,
@@ -1339,6 +1514,8 @@ private fun CommuteInputCard(
                     value = destinationPlace?.name,
                     placeholder = "点击搜索目的地",
                     onClick = onPickDestination,
+                    onMapPick = onMapPickDestination,
+                    mapPickContentDescription = "在地图上选目的地",
                 )
             }
 
@@ -1361,6 +1538,57 @@ private fun CommuteInputCard(
             }
         }
 
+        if (!locationHint.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isLocationDenied) WarnBg else BgSubtle)
+                    .clickable(onClick = onLocateOrigin)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MyLocation,
+                    contentDescription = null,
+                    tint = if (isLocationDenied) WarnFg else TextSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = locationHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isLocationDenied) WarnFg else TextSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            QuickActionChip(
+                label = if (isLocating) "定位中…" else if (isLocationDenied) "重新定位" else "定位当前位置",
+                icon = Icons.Rounded.MyLocation,
+                isLoading = isLocating,
+                onClick = onLocateOrigin,
+                modifier = Modifier.weight(1f),
+            )
+            QuickActionChip(
+                label = "地图选点",
+                icon = Icons.Rounded.Map,
+                isLoading = false,
+                onClick = {
+                    if (originPlace == null) onMapPickOrigin() else onMapPickDestination()
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
         Spacer(modifier = Modifier.height(10.dp))
 
         PrimaryActionButton(
@@ -1374,50 +1602,117 @@ private fun CommuteInputCard(
 }
 
 @Composable
+private fun QuickActionChip(
+    label: String,
+    icon: ImageVector,
+    isLoading: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = !isLoading, onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = BgSubtle,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = BrandPrimary,
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = BrandPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 private fun PlaceSelectorRow(
     dotColor: Color,
     label: String,
     value: String?,
     placeholder: String,
     onClick: () -> Unit,
+    onMapPick: () -> Unit,
+    mapPickContentDescription: String,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 12.dp),
+            .defaultMinSize(minHeight = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(dotColor),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextMuted,
-        )
-        Text(
-            text = value ?: placeholder,
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontWeight = if (value != null) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-            color = if (value != null) TextPrimary else TextMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = null,
-            tint = TextMuted,
-            modifier = Modifier.size(18.dp),
-        )
+                .weight(1f)
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 4.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextMuted,
+            )
+            Text(
+                text = value ?: placeholder,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = if (value != null) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = if (value != null) TextPrimary else TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = TextMuted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        IconButton(
+            onClick = onMapPick,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Map,
+                contentDescription = mapPickContentDescription,
+                tint = BrandPrimary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
@@ -2154,6 +2449,8 @@ private fun LandmarkSearchDialog(
     container: AppContainer,
     onDismiss: () -> Unit,
     onSelect: (GeoCandidate) -> Unit,
+    onOpenMapPicker: () -> Unit,
+    onUseCurrentLocation: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var keyword by remember { mutableStateOf("") }
@@ -2258,6 +2555,29 @@ private fun LandmarkSearchDialog(
                         text = "搜索",
                         enabled = keyword.trim().isNotEmpty() && !isSearching,
                         onClick = ::executeSearch,
+                    )
+                }
+
+                // Quick actions: real GPS location (origin only) & visual map picker
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (onUseCurrentLocation != null) {
+                        QuickActionChip(
+                            label = "定位当前位置",
+                            icon = Icons.Rounded.MyLocation,
+                            isLoading = false,
+                            onClick = onUseCurrentLocation,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    QuickActionChip(
+                        label = "地图选点",
+                        icon = Icons.Rounded.Map,
+                        isLoading = false,
+                        onClick = onOpenMapPicker,
+                        modifier = Modifier.weight(1f),
                     )
                 }
 
