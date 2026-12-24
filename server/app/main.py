@@ -7,6 +7,7 @@ import logging
 import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -14,7 +15,8 @@ import httpx
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import TypeAdapter
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -42,6 +44,8 @@ from app.schemas.travel_ai import AiStreamEvent, AiStreamEventType
 from app.services.planner import PlanningService
 
 logger = logging.getLogger("gatherpoint.api")
+
+WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _UUID_V4_RE = re.compile(
@@ -426,6 +430,25 @@ def create_app(
     app_instance.include_router(planning.router)
     app_instance.include_router(travel.router)
     app_instance.include_router(assistant.router)
+
+    if WEB_DIR.is_dir():
+        app_instance.mount(
+            "/static",
+            StaticFiles(directory=str(WEB_DIR)),
+            name="static",
+        )
+
+    @app_instance.get("/s/{share_code}", include_in_schema=False)
+    async def serve_public_h5(share_code: str) -> FileResponse:
+        del share_code  # Resolved client-side via GET /api/v1/public/sessions/{share_code}
+        index_path = WEB_DIR / "index.html"
+        if not index_path.is_file():
+            raise StarletteHTTPException(status_code=404, detail="H5 page not found.")
+        return FileResponse(
+            index_path,
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     def custom_openapi() -> dict[str, Any]:
         if app_instance.openapi_schema:
