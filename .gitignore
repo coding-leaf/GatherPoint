@@ -1,0 +1,32 @@
+# Secrets & local machine configs (NEVER commit)
+.local-secrets/
+server/.env
+server/.env.*
+!server/.env.example
+android/local.properties
+
+# Python / FastAPI
+server/.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+server/data/*.db
+server/data/*.db-shm
+server/data/*.db-wal
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+*.iml
+*.apk
+*.aab
+
+# OS & editor
+.DS_Store
+Thumbs.db
+
+# Local scratch / temp
+temp/
+.frontend-slides/

@@ -1,0 +1,3297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>聚点 GatherPoint — 开题方案与产品设计评审</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400;1,9..144,600&family=Noto+Serif+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+/* ===========================================
+   FIXED 16:9 STAGE: MANDATORY BASE STYLES
+   Include this ENTIRE file in every presentation.
+   Slides are authored at 1920×1080 and scaled as a whole.
+   =========================================== */
+html,
+body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    background: var(--stage-bg, #231612);
+}
+
+.deck-viewport {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    background: var(--stage-bg, #231612);
+}
+
+.deck-stage {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    transform-origin: 0 0;
+    background: var(--slide-bg, #FAF1E2);
+}
+
+.slide {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    display: block;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    background: var(--slide-bg, #FAF1E2);
+    transition: opacity 0.28s ease;
+}
+
+.slide.active,
+.slide.visible {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    z-index: 1;
+}
+
+img,
+video,
+canvas,
+svg {
+    max-width: 100%;
+    max-height: 100%;
+}
+
+.deck-controls {
+    position: fixed;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    z-index: 1000;
+}
+
+@media print {
+    html,
+    body {
+        width: 1920px;
+        height: auto;
+        overflow: visible;
+        background: #FAF1E2;
+    }
+
+    .deck-viewport {
+        position: static;
+        overflow: visible;
+        background: #FAF1E2;
+    }
+
+    .deck-stage {
+        position: static;
+        width: auto;
+        height: auto;
+        transform: none !important;
+        background: none;
+    }
+
+    .slide {
+        position: relative;
+        display: block !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        pointer-events: auto !important;
+        width: 1920px;
+        height: 1080px;
+        break-after: page;
+        page-break-after: always;
+    }
+
+    .slide:last-child {
+        break-after: auto;
+        page-break-after: auto;
+    }
+
+    .deck-controls,
+    .toc-drawer,
+    .notes-drawer,
+    .edit-hotzone,
+    .edit-toggle,
+    .edit-toolbar {
+        display: none !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.2s !important;
+    }
+}
+
+/* ===========================================
+   THEME TOKENS — SINGLE-INK RUST ON CREAM PAPER
+   =========================================== */
+:root {
+    --stage-bg: #231612;
+    --slide-bg: #FAF1E2;
+    --paper: #FAF1E2;
+    --paper-d: #F2E5CF;
+    --paper-vd: #E8D7B6;
+    --ink: #B53D2A;
+    --ink-dp: #8E2D1F;
+    --ink-78: rgba(181, 61, 42, 0.78);
+    --ink-50: rgba(181, 61, 42, 0.50);
+    --ink-32: rgba(181, 61, 42, 0.32);
+    --ink-14: rgba(181, 61, 42, 0.14);
+    --ink-08: rgba(181, 61, 42, 0.08);
+    --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+/* Mandatory 4px radial-dot Risograph paper texture across every slide */
+.deck-stage::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 20;
+    background-image: radial-gradient(circle at 1px 1px, var(--ink-50) 0.5px, transparent 1px);
+    background-size: 4px 4px;
+    opacity: 0.10;
+}
+
+/* ===========================================
+   TYPOGRAPHY & CJK EDITORIAL DISCIPLINE
+   =========================================== */
+.slide {
+    font-family: 'Noto Serif SC', 'Fraunces', Georgia, serif;
+    color: var(--ink);
+    padding: 44px 72px 92px;
+}
+
+.code-tag {
+    font-family: 'Bricolage Grotesque', ui-monospace, Consolas, monospace;
+    font-size: 0.86em;
+    font-weight: 700;
+    padding: 1px 6px;
+    border: 1px solid var(--ink-32);
+    color: var(--ink-dp);
+    white-space: nowrap;
+}
+
+.t-bar {
+    display: inline-block;
+    border-top: 2px solid currentColor;
+    line-height: 0.92;
+    padding-top: 2px;
+}
+
+.card-box-note {
+    margin: 14px 0;
+    padding: 13px 16px;
+    border: 1px dashed var(--ink-32);
+    background: var(--paper-d);
+    font-size: 16px;
+    line-height: 1.56;
+    color: var(--ink);
+}
+
+.lt-card.tinted .card-box-note {
+    background: var(--paper);
+}
+
+.en-disp {
+    font-family: 'Bricolage Grotesque', 'Noto Serif SC', sans-serif;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: -0.008em;
+}
+
+.en-track {
+    font-family: 'Bricolage Grotesque', sans-serif;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+}
+
+.en-it {
+    font-family: 'Fraunces', Georgia, serif;
+    font-style: italic;
+    font-weight: 400;
+}
+
+.en-it-sb {
+    font-family: 'Fraunces', Georgia, serif;
+    font-style: italic;
+    font-weight: 600;
+}
+
+.cn-h1 {
+    font-family: 'Noto Serif SC', serif;
+    font-weight: 900;
+    letter-spacing: 0;
+    line-height: 1.14;
+    color: var(--ink-dp);
+}
+
+.cn-h2 {
+    font-family: 'Noto Serif SC', serif;
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 1.18;
+    color: var(--ink-dp);
+}
+
+.cn-body {
+    font-family: 'Noto Serif SC', serif;
+    font-weight: 400;
+    line-height: 1.6;
+    color: var(--ink);
+}
+
+.cn-muted {
+    font-family: 'Noto Serif SC', serif;
+    font-weight: 400;
+    line-height: 1.56;
+    color: var(--ink-78);
+}
+
+/* ===========================================
+   SHARED EDITORIAL LAYOUT CHROME
+   =========================================== */
+.page-wrap {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+}
+
+.topbar {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding-bottom: 16px;
+    border-bottom: 1.5px solid var(--ink);
+    margin-bottom: 24px;
+    flex-shrink: 0;
+}
+
+.topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+}
+
+.ed-unit {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.ed-badge {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: 1.5px solid var(--ink);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Fraunces', 'Noto Serif SC', serif;
+    font-style: italic;
+    font-size: 19px;
+    color: var(--ink);
+    flex-shrink: 0;
+}
+
+.ed-label {
+    font-family: 'Noto Serif SC', 'Fraunces', serif;
+    font-size: 18px;
+    color: var(--ink-78);
+    white-space: nowrap;
+}
+
+.slide-h2 {
+    font-family: 'Noto Serif SC', serif;
+    font-size: 44px;
+    font-weight: 900;
+    line-height: 1.15;
+    letter-spacing: 0;
+    color: var(--ink-dp);
+}
+
+.topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+}
+
+/* Pill (999px) vs Rect-Tag (0px) — strictly outline-only */
+.pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 20px;
+    border: 1.5px solid var(--ink);
+    border-radius: 999px;
+    font-family: 'Noto Serif SC', 'Fraunces', serif;
+    font-size: 16px;
+    line-height: 1.2;
+    color: var(--ink);
+    background: transparent;
+    white-space: nowrap;
+}
+
+.rect-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 13px;
+    border: 1.5px solid var(--ink);
+    border-radius: 0;
+    font-family: 'Noto Serif SC', 'Fraunces', serif;
+    font-size: 15px;
+    line-height: 1.2;
+    color: var(--ink);
+    background: transparent;
+    white-space: nowrap;
+}
+
+.pill-sep {
+    font-family: 'Fraunces', serif;
+    font-style: italic;
+    opacity: 0.65;
+    font-size: 18px;
+}
+
+/* Primary Outlined Card */
+.lt-card {
+    border: 1.5px solid var(--ink);
+    border-radius: 0;
+    padding: 20px 24px;
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+}
+
+.lt-card.tinted {
+    background: var(--paper-d);
+}
+
+.card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--ink-32);
+    font-size: 15px;
+    color: var(--ink-78);
+}
+
+.card-title {
+    font-family: 'Noto Serif SC', serif;
+    font-size: 25px;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--ink-dp);
+    margin-bottom: 8px;
+}
+
+.card-desc {
+    font-size: 18px;
+    line-height: 1.58;
+    color: var(--ink);
+}
+
+.card-foot {
+    margin-top: auto;
+    padding-top: 11px;
+    border-top: 1px dashed var(--ink-32);
+    font-size: 15.5px;
+    line-height: 1.5;
+    color: var(--ink-78);
+}
+
+/* Info Card */
+.info-card {
+    border: 1.5px solid var(--ink);
+    padding: 20px 24px;
+    display: flex;
+    flex-direction: column;
+}
+
+.info-row {
+    padding: 12px 0;
+    border-bottom: 1px dashed var(--ink-32);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.info-row:first-child { padding-top: 0; }
+.info-row:last-child { border-bottom: none; padding-bottom: 0; }
+
+.info-k {
+    font-family: 'Bricolage Grotesque', 'Noto Serif SC', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: var(--ink-78);
+}
+
+.info-v {
+    font-family: 'Noto Serif SC', serif;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.42;
+    color: var(--ink-dp);
+}
+
+.ledger-row {
+    display: grid;
+    align-items: start;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--ink-32);
+    gap: 12px;
+}
+
+.ledger-row:last-child { border-bottom: none; }
+
+.bullet-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    margin: 10px 0 14px;
+}
+
+.bullet-list li {
+    display: block;
+    position: relative;
+    padding-left: 24px;
+    font-size: 17.5px;
+    line-height: 1.56;
+}
+
+.bullet-list li::before {
+    content: "—";
+    position: absolute;
+    left: 0;
+    top: 0;
+    color: var(--ink);
+    font-weight: 700;
+}
+
+/* Bottom spine chrome inside every slide */
+.slide-spine {
+    position: absolute;
+    left: 72px;
+    right: 72px;
+    bottom: 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    pointer-events: none;
+}
+
+.nav-hint-inline {
+    font-family: 'Noto Serif SC', 'Fraunces', serif;
+    font-style: normal;
+    font-size: 14px;
+    color: var(--ink);
+    opacity: 0.52;
+}
+
+.pagenum {
+    font-family: 'Fraunces', Georgia, serif;
+    font-style: italic;
+    font-size: 17px;
+    letter-spacing: 0.03em;
+    color: var(--ink);
+}
+
+/* ===========================================
+   STAGGERED REVEAL ANIMATIONS
+   =========================================== */
+.reveal {
+    opacity: 0;
+    transform: translateY(15px);
+    transition: opacity 0.52s var(--ease-out-expo), transform 0.52s var(--ease-out-expo);
+}
+
+.slide.visible .reveal {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.d1 { transition-delay: 0.04s; }
+.d2 { transition-delay: 0.10s; }
+.d3 { transition-delay: 0.16s; }
+.d4 { transition-delay: 0.22s; }
+
+/* ===========================================
+   LAYOUT HELPERS & PER-SLIDE STRUCTURES
+   =========================================== */
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+.grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
+
+/* Cover & Closing A Frame */
+.cover-frame {
+    width: 100%;
+    height: 100%;
+    border: 1.5px solid var(--ink);
+    display: flex;
+    flex-direction: column;
+}
+
+.cover-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 36px;
+    border-bottom: 1.5px solid var(--ink);
+}
+
+.cover-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1.32fr 0.68fr;
+    border-bottom: 1.5px dashed var(--ink-32);
+}
+
+.cover-left {
+    padding: 46px 48px 36px 42px;
+    border-right: 1.5px dashed var(--ink-32);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.cover-en {
+    font-family: 'Bricolage Grotesque', sans-serif;
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    margin-bottom: 16px;
+}
+
+.cover-title {
+    font-family: 'Noto Serif SC', serif;
+    font-size: 82px;
+    font-weight: 900;
+    line-height: 1.14;
+    color: var(--ink-dp);
+    margin-bottom: 22px;
+}
+
+.cover-sub {
+    font-size: 24px;
+    line-height: 1.62;
+    color: var(--ink-78);
+    max-width: 960px;
+}
+
+.cover-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 11px;
+    margin-top: 24px;
+}
+
+.cover-right {
+    padding: 34px 38px;
+    background: var(--paper-d);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    text-align: center;
+}
+
+.jumbo-glyph {
+    font-family: 'Noto Serif SC', serif;
+    font-weight: 400;
+    font-size: 360px;
+    line-height: 0.96;
+    color: var(--ink);
+    margin: 8px 0;
+    user-select: none;
+}
+
+.cover-stamp {
+    width: 100%;
+    border-top: 1px solid var(--ink-32);
+    border-bottom: 1px solid var(--ink-32);
+    padding: 13px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.cover-footer {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 22px 42px;
+    gap: 24px;
+}
+
+.stat-cell {
+    border-left: 1.5px solid var(--ink);
+    padding-left: 16px;
+}
+
+.stat-cell .k {
+    font-family: 'Bricolage Grotesque', 'Noto Serif SC', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: var(--ink-78);
+    margin-bottom: 4px;
+}
+
+.stat-cell .v {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink-dp);
+    line-height: 1.4;
+}
+
+/* Slide 02: Programme Ledger */
+.toc-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 0.78fr 1.22fr;
+    gap: 32px;
+}
+
+.manifesto-box {
+    border: 1.5px solid var(--ink);
+    padding: 30px 32px;
+    background: var(--paper-d);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.manifesto-quote {
+    font-size: 32px;
+    font-weight: 700;
+    line-height: 1.46;
+    color: var(--ink-dp);
+    margin: 16px 0 20px;
+}
+
+.toc-ledger {
+    border: 1.5px solid var(--ink);
+    padding: 12px 30px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.toc-item {
+    display: grid;
+    grid-template-columns: 56px 1fr 122px;
+    align-items: center;
+    gap: 16px;
+    padding: 19px 0;
+    border-bottom: 1px solid var(--ink-32);
+    cursor: pointer;
+    transition: background 0.18s ease, padding-left 0.18s ease;
+}
+
+.toc-item:last-child { border-bottom: none; }
+.toc-item:hover { background: var(--ink-08); padding-left: 10px; }
+
+.toc-item h3 {
+    font-size: 25px;
+    font-weight: 700;
+    color: var(--ink-dp);
+    margin-bottom: 5px;
+}
+
+.toc-item p {
+    font-size: 17px;
+    line-height: 1.48;
+    color: var(--ink-78);
+}
+
+/* Slide 03: Timeline + 3 frictions */
+.timeline-strip {
+    border: 1.5px solid var(--ink);
+    background: var(--paper-d);
+    padding: 18px 24px;
+    margin-bottom: 22px;
+}
+
+.timeline-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 16px;
+    margin-top: 12px;
+}
+
+.tl-step {
+    border-left: 1.5px solid var(--ink);
+    padding-left: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.tl-time {
+    font-family: 'Fraunces', Georgia, serif;
+    font-style: italic;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--ink-dp);
+}
+
+.tl-title { font-size: 18.5px; font-weight: 700; color: var(--ink-dp); }
+.tl-desc { font-size: 15.5px; line-height: 1.46; color: var(--ink-78); }
+
+/* Slide 04: Pain rows */
+.split-main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1.18fr 0.82fr;
+    gap: 28px;
+}
+
+.pain-stack { display: flex; flex-direction: column; gap: 16px; }
+
+.pain-row {
+    border: 1.5px solid var(--ink);
+    padding: 18px 24px;
+    display: grid;
+    grid-template-columns: 50px 1fr;
+    gap: 18px;
+    align-items: start;
+    flex: 1;
+}
+
+.pain-quote {
+    margin-top: 7px;
+    padding-top: 7px;
+    border-top: 1px dashed var(--ink-32);
+    font-size: 16px;
+    color: var(--ink-78);
+}
+
+/* Slide 05: Banner + Role cards */
+.banner-line {
+    border: 1.5px solid var(--ink);
+    background: var(--paper-d);
+    padding: 18px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    margin-bottom: 22px;
+}
+
+/* Slide 06 & 13: Editorial Tables */
+.matrix-box { border: 1.5px solid var(--ink); margin-bottom: 20px; }
+
+.matrix-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+.matrix-table th,
+.matrix-table td {
+    padding: 12px 15px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--ink-32);
+    border-right: 1px dashed var(--ink-32);
+    font-size: 16.5px;
+    line-height: 1.48;
+}
+
+.matrix-table th:last-child,
+.matrix-table td:last-child { border-right: none; }
+.matrix-table tr:last-child td { border-bottom: none; }
+
+.matrix-table th {
+    font-weight: 700;
+    font-size: 17.5px;
+    color: var(--ink-dp);
+    border-bottom: 1.5px solid var(--ink);
+    background: var(--paper-d);
+}
+
+.matrix-table .col-gp {
+    background: var(--ink-08);
+    font-weight: 700;
+    color: var(--ink-dp);
+}
+
+/* Slide 07–09: Storyboard */
+.story-head-strip {
+    border: 1.5px solid var(--ink);
+    background: var(--paper-d);
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 20px;
+}
+
+.member-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.member-table th,
+.member-table td { padding: 10px 11px; border-bottom: 1px solid var(--ink-32); font-size: 16.5px; text-align: left; }
+.member-table th { font-size: 15px; color: var(--ink-78); border-bottom: 1.5px solid var(--ink); }
+.member-table tr:last-child td { border-bottom: none; }
+
+.chat-box {
+    border: 1px dashed var(--ink-32);
+    padding: 12px 16px;
+    background: var(--paper-d);
+    font-size: 16px;
+    line-height: 1.6;
+    margin: 8px 0 10px;
+}
+
+.diagram-frame {
+    border: 1.5px solid var(--ink);
+    padding: 20px 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.formula-box {
+    border: 1.5px solid var(--ink);
+    background: var(--paper-d);
+    padding: 16px 22px;
+    text-align: center;
+}
+
+.formula-math {
+    font-family: 'Fraunces', Georgia, serif;
+    font-style: italic;
+    font-size: 31px;
+    font-weight: 600;
+    color: var(--ink-dp);
+}
+
+.weight-bars { display: flex; flex-direction: column; gap: 11px; margin: 10px 0 14px; }
+
+.w-row {
+    display: grid;
+    grid-template-columns: 160px 1fr 56px;
+    align-items: center;
+    gap: 12px;
+    font-size: 16.5px;
+}
+
+.w-track { height: 15px; border: 1.5px solid var(--ink); position: relative; }
+
+.w-fill {
+    height: 100%;
+    background: repeating-linear-gradient(
+        -45deg,
+        var(--ink-32),
+        var(--ink-32) 4px,
+        var(--ink-08) 4px,
+        var(--ink-08) 8px
+    );
+    border-right: 1.5px solid var(--ink);
+}
+
+.gate-item {
+    display: grid;
+    grid-template-columns: 34px 1fr;
+    gap: 12px;
+    padding: 9px 0;
+    border-bottom: 1px dashed var(--ink-32);
+    align-items: start;
+    font-size: 17px;
+    line-height: 1.5;
+}
+.gate-item:last-child { border-bottom: none; }
+
+.plan-card {
+    border: 1.5px solid var(--ink);
+    padding: 24px 28px;
+    background: var(--paper-d);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.stops-row {
+    display: grid;
+    grid-template-columns: 1fr 118px 1fr;
+    gap: 12px;
+    align-items: center;
+    margin: 12px 0;
+}
+
+.stop-unit { border: 1.5px solid var(--ink); background: var(--paper); padding: 14px 16px; }
+.stop-unit h4 { font-size: 22px; font-weight: 700; color: var(--ink-dp); margin: 7px 0 5px; }
+.stop-unit p { font-size: 15.5px; line-height: 1.48; color: var(--ink-78); }
+
+.reason-box {
+    border: 1.5px solid var(--ink);
+    background: var(--paper);
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 17px;
+    line-height: 1.5;
+}
+
+/* Slide 10: Three-pool + Retention compact layout */
+.pool-tags { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0 12px; }
+.pool-tags span { border: 1px solid var(--ink-32); padding: 4px 10px; font-size: 15px; color: var(--ink); }
+
+.flywheel-strip {
+    margin-top: 20px;
+    border: 1.5px solid var(--ink);
+    background: var(--paper-d);
+    padding: 18px 24px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 20px;
+}
+
+.fw-item {
+    border-left: 1px dashed var(--ink-32);
+    padding-left: 16px;
+}
+.fw-item:first-child { border-left: none; padding-left: 0; }
+.fw-item h4 { font-size: 19px; font-weight: 700; color: var(--ink-dp); margin: 5px 0; }
+.fw-item p { font-size: 15.5px; line-height: 1.48; color: var(--ink-78); }
+
+/* Slide 11: System Arch + Data Ownership */
+.arch-box {
+    border: 1.5px solid var(--ink);
+    padding: 20px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.arch-tier { border: 1.5px solid var(--ink); padding: 13px 16px; background: var(--paper); }
+.arch-tier.mid { background: var(--paper-d); }
+.arch-arrow { text-align: center; font-size: 15px; color: var(--ink-78); padding: 5px 0; }
+
+/* Slide 12: Android MVVM Horizontal Band + 3 Cards */
+.mvvm-band {
+    border: 1.5px solid var(--ink);
+    background: var(--paper-d);
+    padding: 18px 24px;
+    margin-bottom: 22px;
+    display: grid;
+    grid-template-columns: 1fr 34px 1fr 34px 1fr;
+    align-items: center;
+    gap: 10px;
+}
+
+.mvvm-node {
+    border: 1.5px solid var(--ink);
+    background: var(--paper);
+    padding: 14px 18px;
+}
+
+.mvvm-arrow { text-align: center; font-size: 24px; font-weight: 700; color: var(--ink); }
+
+/* Slide 14: 2x3 Defense Risk Matrix */
+.defense-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: 1fr 1fr;
+    gap: 20px;
+}
+
+/* Slide 15: KPI 4 + P0-P2 Roadmap */
+.kpi-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; margin-bottom: 20px; }
+.kpi-tile { border: 1.5px solid var(--ink); padding: 16px 20px; background: var(--paper-d); }
+.kpi-num { font-family: 'Fraunces', Georgia, serif; font-style: italic; font-size: 46px; font-weight: 600; line-height: 1.05; color: var(--ink-dp); margin-bottom: 6px; }
+.kpi-lbl { font-size: 18px; font-weight: 700; color: var(--ink-dp); margin-bottom: 3px; }
+.kpi-sub { font-size: 14.5px; line-height: 1.44; color: var(--ink-78); }
+
+/* Slide 16: 4-Person Division */
+.team-slot {
+    border: 1px dashed var(--ink-32);
+    padding: 4px 12px;
+    font-size: 15px;
+    color: var(--ink-78);
+    background: var(--paper);
+}
+.lt-card:not(.tinted) .team-slot { background: var(--paper-d); }
+
+.contract-bar {
+    margin-top: 20px;
+    border: 1.5px solid var(--ink);
+    background: var(--paper-d);
+    padding: 16px 24px;
+    display: grid;
+    grid-template-columns: 200px repeat(3, 1fr);
+    gap: 18px;
+    align-items: center;
+}
+
+.contract-cell { border-left: 1px dashed var(--ink-32); padding-left: 16px; }
+.contract-cell h4 { font-size: 18px; font-weight: 700; color: var(--ink-dp); margin-bottom: 3px; }
+.contract-cell p { font-size: 15px; line-height: 1.45; color: var(--ink-78); }
+
+/* Slide 17: Closing A */
+.close-a-takeaways {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+    border-top: 1px dashed var(--ink-32);
+    padding-top: 20px;
+    margin-top: 24px;
+}
+
+.close-a-takeaways .tk-k {
+    font-family: 'Bricolage Grotesque', 'Noto Serif SC', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: var(--ink-78);
+    margin-bottom: 6px;
+}
+
+.close-a-takeaways .tk-v { font-size: 17.5px; line-height: 1.52; color: var(--ink-dp); }
+
+.close-a-discuss {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 20px 42px;
+    gap: 20px;
+}
+
+/* ===========================================
+   FLOATING CONTROLS, TOC & TELEPROMPTER (OUTSIDE STAGE)
+   =========================================== */
+.deck-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1.5px solid #B53D2A;
+    border-radius: 999px;
+    background: rgba(250, 241, 226, 0.96);
+    font-family: 'Noto Serif SC', 'Fraunces', serif;
+    font-size: 12px;
+    color: #B53D2A;
+    white-space: nowrap;
+    max-width: 96vw;
+    overflow-x: auto;
+}
+
+.ctrl-btn {
+    border: 1px solid rgba(181, 61, 42, 0.45);
+    background: transparent;
+    color: #B53D2A;
+    border-radius: 999px;
+    padding: 3px 11px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.15s ease;
+}
+
+.ctrl-btn:hover,
+.ctrl-btn.active { background: rgba(181, 61, 42, 0.14); border-color: #B53D2A; }
+
+.ctrl-progress {
+    min-width: 50px;
+    text-align: center;
+    font-family: 'Fraunces', serif;
+    font-style: italic;
+    font-size: 13px;
+    flex-shrink: 0;
+}
+
+.toc-drawer {
+    position: fixed;
+    left: 50%;
+    bottom: 58px;
+    transform: translateX(-50%);
+    width: min(820px, 94vw);
+    max-height: 66vh;
+    overflow-y: auto;
+    background: #FAF1E2;
+    border: 1.5px solid #B53D2A;
+    padding: 16px 20px;
+    z-index: 1002;
+    display: none;
+    color: #B53D2A;
+}
+
+.toc-drawer.open { display: block; }
+
+.toc-drawer-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px 16px;
+    margin-top: 10px;
+}
+
+.toc-jump-btn {
+    text-align: left;
+    background: transparent;
+    border: 1px dashed rgba(181, 61, 42, 0.35);
+    padding: 7px 11px;
+    color: #B53D2A;
+    font-family: 'Noto Serif SC', serif;
+    font-size: 13.5px;
+    cursor: pointer;
+}
+
+.toc-jump-btn:hover,
+.toc-jump-btn.current {
+    background: rgba(181, 61, 42, 0.12);
+    border-style: solid;
+    border-color: #B53D2A;
+}
+
+/* Teleprompter drawer (N key) */
+.notes-drawer {
+    position: fixed;
+    right: 18px;
+    bottom: 58px;
+    width: min(460px, 92vw);
+    max-height: 360px;
+    overflow-y: auto;
+    background: rgba(250, 241, 226, 0.98);
+    border: 1.5px solid #B53D2A;
+    padding: 16px 20px;
+    z-index: 1003;
+    display: none;
+    color: #8E2D1F;
+    font-family: 'Noto Serif SC', serif;
+    font-size: 14.5px;
+    line-height: 1.68;
+}
+
+.notes-drawer.open { display: block; }
+
+.notes-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+    border-bottom: 1px dashed rgba(181, 61, 42, 0.38);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #B53D2A;
+}
+
+/* ===========================================
+   INLINE EDITING AFFORDANCE (JS HOVER HOTZONE)
+   =========================================== */
+.edit-hotzone {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 80px;
+    height: 80px;
+    z-index: 10000;
+    cursor: pointer;
+}
+
+.edit-toggle {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    padding: 6px 13px;
+    border: 1.5px solid #B53D2A;
+    border-radius: 999px;
+    background: #FAF1E2;
+    color: #B53D2A;
+    font-family: 'Noto Serif SC', serif;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+    z-index: 10001;
+}
+
+.edit-toggle.show,
+.edit-toggle.active { opacity: 1; pointer-events: auto; }
+
+.edit-toolbar {
+    position: fixed;
+    top: 14px;
+    left: 138px;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 11px;
+    border: 1.5px solid #B53D2A;
+    border-radius: 999px;
+    background: #FAF1E2;
+    z-index: 10001;
+    font-size: 12px;
+    color: #B53D2A;
+}
+
+.edit-toolbar.active { display: flex; }
+
+body.editing-active [contenteditable="true"] {
+    outline: 1px dashed rgba(181, 61, 42, 0.55);
+    outline-offset: 2px;
+    cursor: text;
+}
+</style>
+</head>
+<body>
+
+<div class="edit-hotzone" title="编辑模式 (E)"></div>
+<button class="edit-toggle" id="editToggle" title="切换文案编辑模式 (E)">编辑文案 (E)</button>
+<div class="edit-toolbar" id="editToolbar">
+    <span>编辑中 · 已自动暂存</span>
+    <button class="ctrl-btn" id="btnExportHtml">另存 HTML</button>
+    <button class="ctrl-btn" id="btnResetEdit">恢复原稿</button>
+</div>
+
+<div class="deck-viewport">
+    <main class="deck-stage" id="deckStage">
+
+        <!-- ===========================================
+             SLIDE 01: COVER
+             =========================================== -->
+        <section class="slide active visible" data-title="封面 · 聚点 GatherPoint" data-note="【约 20 秒】各位老师、同学大家好，今天汇报我们的开题项目《聚点 GatherPoint》。它是一款面向 3–8 人熟人小团体的同城聚会决策应用，目标是把约饭前在群里拉扯半小时的选址内耗，变成 10 秒全员共识——让最远的人不委屈、预算最紧的不尴尬、忌口安心吃、吃完顺路有处去。">
+            <div class="cover-frame">
+                <header class="cover-top reveal d1">
+                    <div class="ed-unit">
+                        <span class="ed-badge">一</span>
+                        <span class="ed-label en-it">Edition 01 · Product Direction &amp; System Design Review</span>
+                    </div>
+                    <div style="font-size:18px;color:var(--ink-78);"><span class="en-it">2026.12</span> · 开题方案与设计评审</div>
+                </header>
+
+                <div class="cover-body">
+                    <div class="cover-left reveal d2">
+                        <div>
+                            <div class="cover-en">GatherPoint / 聚点</div>
+                            <h1 class="cover-title">把约饭选址的内耗<br>变成 10 秒全员共识</h1>
+                            <p class="cover-sub">
+                                面向 3–8 人熟人小团体的同城聚会决策应用——让住得最远的朋友不委屈、预算最紧的同学不尴尬、有忌口的人能安心吃、吃完不用在雨里临时找续摊。
+                            </p>
+                        </div>
+
+                        <div class="cover-pills">
+                            <span class="pill">距离公平 · 没人跑断腿</span>
+                            <span class="pill-sep">·</span>
+                            <span class="pill">底线守护 · 预算忌口不踩雷</span>
+                            <span class="pill-sep">·</span>
+                            <span class="pill">吃玩顺路 · 晴雨不毁局</span>
+                            <span class="pill-sep">·</span>
+                            <span class="pill">发图拍板 · 团长不背锅</span>
+                        </div>
+                    </div>
+
+                    <aside class="cover-right reveal d3">
+                        <div class="en-track" style="font-size:15px;color:var(--ink-78);">FOR 3–8 CLOSE FRIENDS</div>
+                        <div class="jumbo-glyph">聚</div>
+                        <div class="cover-stamp">
+                            <div class="en-track" style="font-size:15px;">WHY IT MATTERS · HOW WE DESIGN IT</div>
+                            <div class="cn-muted" style="font-size:18px;">痛点价值 · 真实场景 · 架构取舍 · 实测分工</div>
+                        </div>
+                    </aside>
+                </div>
+
+                <footer class="cover-footer reveal d4">
+                    <div class="stat-cell">
+                        <div class="k">WHO WE SERVE · 服务对象</div>
+                        <div class="v">3–8 人熟人小团体（跨校区同学 / 室友 / 年轻同事）</div>
+                    </div>
+                    <div class="stat-cell">
+                        <div class="k">CORE SHIFT · 体验跃迁</div>
+                        <div class="v">从 40 分钟群聊反复拉扯，压缩到 10 秒透明共识</div>
+                    </div>
+                    <div class="stat-cell">
+                        <div class="k">ARCHITECTURE · 技术形态</div>
+                        <div class="v">Android 原生端 + 免装 H5 页 + 轻量服务端中枢</div>
+                    </div>
+                    <div class="stat-cell">
+                        <div class="k">CURRENT STAGE · 开题基线</div>
+                        <div class="v">PRD v1.0 定稿、7/7 外部接口已实测跑通、4 人分工就绪</div>
+                    </div>
+                </footer>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">← → 翻页 · G 目录跳页 · N 口播提词 · E 编辑文案 · F 全屏</span>
+                <span class="pagenum">01 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 02: PROGRAMME LEDGER
+             =========================================== -->
+        <section class="slide" data-title="全册导览 · 五大核心章节" data-note="【约 15 秒】整份开题汇报分前后两半：前半程先讲清“为什么要做”和一个 5 人雨天聚会的完整产品体验；后半程重点汇报我们的端云架构、Android 端设计、4 项关键技术取舍、高频风险兜底，以及 4 个人的扎实分工和验收标准。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">目</span>
+                            <span class="ed-label">汇报导览</span>
+                        </div>
+                        <h2 class="slide-h2">汇报主线：先讲「为什么值得做」，再讲「怎么设计稳落地」</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">开题设计评审 · 共 17 页</span>
+                        <span class="rect-tag en-it">Click to Jump</span>
+                    </div>
+                </header>
+
+                <div class="toc-grid">
+                    <div class="manifesto-box reveal d2">
+                        <div>
+                            <div class="en-track" style="font-size:15px;color:var(--ink-78);">OPENING REVIEW FOCUS · 汇报重心</div>
+                            <p class="manifesto-quote">
+                                熟人相聚本该是周末最期待的事，不该在出门前就被选址耗光兴致——而好创意更需要清醒的架构与边界去兜底。
+                            </p>
+                            <p class="cn-muted" style="font-size:18.5px;">
+                                本册前一半聚焦真实生活痛点、竞品错位与完整体验故事板；后一半直面开题评审最关心的四个核心问题：<strong>端云架构怎么划、为什么这样取舍、风险怎么兜底、4 个人怎么不划水地分工落地</strong>。
+                            </p>
+                        </div>
+                        <div style="border-top:1px dashed var(--ink-32);padding-top:16px;display:flex;flex-wrap:wrap;gap:9px;">
+                            <span class="rect-tag">50% 产品与场景</span>
+                            <span class="rect-tag">50% 设计决策与分工</span>
+                            <span class="rect-tag">诚实基线：探针已过、待启开发</span>
+                        </div>
+                    </div>
+
+                    <div class="toc-ledger reveal d3">
+                        <div class="toc-item" data-jump="2">
+                            <span class="ed-badge">01</span>
+                            <div>
+                                <h3>为什么要做：群聊内耗现场与 3–8 人刚需</h3>
+                                <p>还原 40 分钟约饭消耗战，拆解人性隐形摩擦与高频熟人局的价值空白</p>
+                            </div>
+                            <span class="pill">P03 — P04</span>
+                        </div>
+                        <div class="toc-item" data-jump="4">
+                            <span class="ed-badge">02</span>
+                            <div>
+                                <h3>产品解法：双端零阻力协同与竞品错位</h3>
+                                <p>组织者 Android 端 + 同伴免装网页分工；正面对比美团、高德与微信群</p>
+                            </div>
+                            <span class="pill">P05 — P06</span>
+                        </div>
+                        <div class="toc-item" data-jump="6">
+                            <span class="ed-badge">03</span>
+                            <div>
+                                <h3>完整产品体验：5 人雨天聚会故事板与三联业态</h3>
+                                <p>走完 1+2 采集、木桶短板公平算法、透明方案卡、吃玩打包与红黑榜飞轮</p>
+                            </div>
+                            <span class="pill">P07 — P10</span>
+                        </div>
+                        <div class="toc-item" data-jump="10">
+                            <span class="ed-badge">04</span>
+                            <div>
+                                <h3>系统设计方案与关键技术取舍（ADR）</h3>
+                                <p>端云架构与 7 实体数据归属、Android Compose/MVVM 分层、4 项核心方案权衡</p>
+                            </div>
+                            <span class="pill">P11 — P13</span>
+                        </div>
+                        <div class="toc-item" data-jump="13">
+                            <span class="ed-badge">05</span>
+                            <div>
+                                <h3>答辩风险预案、实测证据与 4 人实战分工</h3>
+                                <p>6 大高频质疑直面回应、7/7 接口实测、P0–P2 验收标准与 4 人零虚浮分工</p>
+                            </div>
+                            <span class="pill">P14 — P17</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">点击右侧任意章节可直接跳转 · 按 N 打开口播提词</span>
+                <span class="pagenum">02 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 03: WHY BUILD THIS (1/2)
+             =========================================== -->
+        <section class="slide" data-title="为什么要做 (1/2) · 40 分钟约饭消耗战" data-note="【约 40 秒】先看一个大家一定经历过的场景：六点群里喊聚餐，一问去哪满屏“随便”；团长在地图和点评间来回切二十分钟，一提方案就撞上“太远、不能吃辣、月底超预算”。背后是三层真实的人性摩擦：熟人不好意思说不方便、谁热心张罗谁背锅、吃完饭站在街头没处续摊。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">1</span>
+                            <span class="ed-label">第一部分 · 为什么要做（1 / 2）</span>
+                        </div>
+                        <h2 class="slide-h2">一场普通的周末约饭，为什么总变成 40 分钟的群聊消耗战？</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">每个人的高频真实经历</span>
+                    </div>
+                </header>
+
+                <div class="timeline-strip reveal d2">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <span class="en-track" style="font-size:13.5px;color:var(--ink-78);">THE FAMILIAR 40-MINUTE SPIRAL · 每次约局都在重演的拉扯</span>
+                        <span class="cn-muted" style="font-size:15.5px;">人越多、关系越熟，越容易卡在“客气”与“信息碎片”里</span>
+                    </div>
+                    <div class="timeline-grid">
+                        <div class="tl-step">
+                            <span class="tl-time">18:00</span>
+                            <span class="tl-title">群里热情起意</span>
+                            <span class="tl-desc">「周五晚出来聚聚吧！」5 个人秒回「好呀」，气氛拉满。</span>
+                        </div>
+                        <div class="tl-step">
+                            <span class="tl-time">18:08</span>
+                            <span class="tl-title">陷入「随便」死循环</span>
+                            <span class="tl-desc">问吃啥去哪，满屏「我都行 / 听团长的」，没人愿先提要求。</span>
+                        </div>
+                        <div class="tl-step">
+                            <span class="tl-time">18:22</span>
+                            <span class="tl-title">团长切 App 忙翻天</span>
+                            <span class="tl-desc">在地图肉眼估中点、切点评翻榜单、再搜附近有没有桌游 KTV。</span>
+                        </div>
+                        <div class="tl-step">
+                            <span class="tl-time">18:36</span>
+                            <span class="tl-title">一提方案就撞雷</span>
+                            <span class="tl-desc">「我过去要 1 小时」「最近不能吃辣」「人均 140 月底有点紧」。</span>
+                        </div>
+                        <div class="tl-step">
+                            <span class="tl-time">18:45</span>
+                            <span class="tl-title">勉强凑合或流局</span>
+                            <span class="tl-desc">折腾近一小时，要么有人默默委屈，要么挑到软广店全场踩雷。</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid-3 reveal d3" style="flex:1;">
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-it">Human Friction 01</span>
+                            <span class="rect-tag">隐形委屈</span>
+                        </div>
+                        <h3 class="card-title">熟人之间，最难开口说“不方便”</h3>
+                        <p class="card-desc">
+                            嘴上说“随便”，其实人人都有真实底线：月底预算卡在 ¥80 不好意思喊贵、住最远校区不好意思嫌远、唯一不吃辣的人怕扫大家兴致只好硬忍。
+                        </p>
+                        <div class="card-box-note">
+                            <strong>真实心理困境：</strong>在微信群公开讨价还价伤感情；但没人兜底，就总有一个朋友在默默妥协。
+                        </div>
+                        <div class="card-foot">
+                            <strong>真正需要的：</strong>让每个人低压力勾选底线，由客观规则替大家体面照顾到最弱一环。
+                        </div>
+                    </article>
+
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-it">Human Friction 02</span>
+                            <span class="rect-tag">组织者背锅</span>
+                        </div>
+                        <h3 class="card-title">谁热心张罗，谁就承担全部决策压力</h3>
+                        <p class="card-desc">
+                            每个小群体里总有 1 位“热心 J 人”默默查路线、比人均、看评价、记忌口——选得好习以为常，一旦太远、踩软广雷或排队太久，心理负担全压在团长身上。
+                        </p>
+                        <div class="card-box-note">
+                            <strong>真实心理困境：</strong>「花了半小时挑店，结果既怕有人嫌远，又怕选贵了大家不好意思说。」
+                        </div>
+                        <div class="card-foot">
+                            <strong>真正需要的：</strong>用透明可见的耗时、预算与理由替组织者免责，让“为什么选这里”一目了然。
+                        </div>
+                    </article>
+
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-it">Human Friction 03</span>
+                            <span class="rect-tag">体验断层</span>
+                        </div>
+                        <h3 class="card-title">聚会从不止一顿饭，吃完最怕站在街头</h3>
+                        <p class="card-desc">
+                            好不容易挑定一家餐厅，吃完才发现周边既没有顺路桌游/KTV/咖啡馆，外面又突然下中雨——临时打车转场折腾半小时，刚热起来的聚会气氛瞬间散掉。
+                        </p>
+                        <div class="card-box-note">
+                            <strong>真实生活场景：</strong>年轻人约局往往是「2 小时吃饭 + 3 小时续摊聊天」，割裂规划让动线和预算双失控。
+                        </div>
+                        <div class="card-foot">
+                            <strong>真正需要的：</strong>出发前就把「吃 + 玩」顺路组合与总预算一并算清，晴雨都能从容衔接。
+                        </div>
+                    </article>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">聚点的出发点不是炫技，而是消灭熟人相聚前最消耗兴致的 40 分钟</span>
+                <span class="pagenum">03 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 04: WHY BUILD THIS (2/2)
+             =========================================== -->
+        <section class="slide" data-title="为什么要做 (2/2) · 3–8 人黄金切口" data-note="【约 35 秒】我们聚焦三类最高频的熟人局：跨校区老同学、同校室友社团周五晚、以及年轻同事饭搭子。为什么偏偏锁死 3 到 8 人？因为 2 人好商量、20 人靠行政拍板，唯独 3–8 人人少到彼此在乎感受、又多到靠嘴聊算不清交集，正好是现有“单人效率”平台留下的空白。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">1</span>
+                            <span class="ed-label">第一部分 · 为什么要做（2 / 2）</span>
+                        </div>
+                        <h2 class="slide-h2">为什么「3–8 人熟人局」是一个值得认真做的大切口？</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">高频刚需 × 体验空白</span>
+                    </div>
+                </header>
+
+                <div class="split-main">
+                    <div class="pain-stack reveal d2">
+                        <div class="pain-row">
+                            <span class="ed-badge">01</span>
+                            <div>
+                                <h3 class="card-title" style="margin-bottom:5px;">跨校区老同学重聚：最怕地理失衡，聚一次拖半个月</h3>
+                                <p class="card-desc">
+                                    考上同城不同大学或毕业后散落城市各区的老友，难得周末见面，最核心诉求是找个<strong>谁都不用折腾 1 小时</strong>、又能久坐深聊一整晚的地方。
+                                </p>
+                                <div class="pain-quote">典型时刻：周末跨城联谊、假期返校小聚、生日局（4–6 人）。</div>
+                            </div>
+                        </div>
+
+                        <div class="pain-row">
+                            <span class="ed-badge">02</span>
+                            <div>
+                                <h3 class="card-title" style="margin-bottom:5px;">同校室友 / 社团周五晚：最怕“又吃那几家”和吃完没处去</h3>
+                                <p class="card-desc">
+                                    虽然出发点相同，但生活费预算敏感、口味差异大（免辣 / 忌海鲜 / 控人均 ¥70 内），每次都想找<strong>吃得满足 + 走路几分钟就能玩桌游/唱 K</strong>的新组合。
+                                </p>
+                                <div class="pain-quote">典型时刻：考后放风、周五宿舍聚餐、社团部门庆功（4–8 人）。</div>
+                            </div>
+                        </div>
+
+                        <div class="pain-row">
+                            <span class="ed-badge">03</span>
+                            <div>
+                                <h3 class="card-title" style="margin-bottom:5px;">初入职场年轻同事 / 饭搭子：下班时间紧，谁都没精力慢慢挑</h3>
+                                <p class="card-desc">
+                                    下班后只想轻松喝一杯或吃顿热乎正餐，成员住址分散、对性价比和氛围要求明确，最需要<strong>10 秒出靠谱备选、发群立刻定案</strong>的轻量决策助手。
+                                </p>
+                                <div class="pain-quote">典型时刻：发薪日小聚、项目上线小庆、下班微醺局（3–6 人）。</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <aside class="info-card tinted reveal d3" style="justify-content:space-between;">
+                        <div>
+                            <div class="card-top" style="margin-bottom:14px;">
+                                <span class="en-track" style="font-size:13.5px;">THE SWEET SPOT · 为何恰好是 3–8 人？</span>
+                                <span class="rect-tag">需求本质分析</span>
+                            </div>
+
+                            <div class="info-row">
+                                <span class="info-k">SOCIAL DYNAMICS · 决策摩擦最集中的规模</span>
+                                <span class="info-v">2 人好商量，20 人靠行政拍板，唯独 3–8 人最纠结</span>
+                                <span class="cn-muted" style="font-size:15.5px;">人少到彼此在意对方感受，又多到靠嘴聊根本算不清位置、预算与忌口的交集——最需要一个客观公平的“共识裁判”。</span>
+                            </div>
+
+                            <div class="info-row">
+                                <span class="info-k">LIFE FREQUENCY · 城市日常最高频的线下社交</span>
+                                <span class="info-v">每周五、周末与发薪日反复上演</span>
+                                <span class="cn-muted" style="font-size:15.5px;">相比一年 1–2 次的跨城旅游攻略，同城熟人小聚频次高出一个数量级，且常聚的往往是同一批固定搭子。</span>
+                            </div>
+
+                            <div class="info-row">
+                                <span class="info-k">MARKET GAP · 商业平台留下的结构性空白</span>
+                                <span class="info-v">巨头都在卷“单人效率”，没人替一群熟人算总账</span>
+                                <span class="cn-muted" style="font-size:15.5px;">点评类平台靠竞价排序促成单人下单，地图类平台只管单点导航——把“公平 + 底线 + 吃玩串联”合一，正是清晰生态位。</span>
+                            </div>
+                        </div>
+
+                        <div style="border-top:1.5px solid var(--ink);padding-top:14px;margin-top:10px;">
+                            <div class="cn-h2" style="font-size:21px;">产品价值一句话</div>
+                            <p class="cn-muted" style="font-size:16.5px;margin-top:4px;">把宝贵的周末时间还给真正面对面的相聚，而不是消耗在出门前的微信群拉扯里。</p>
+                        </div>
+                    </aside>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">3–8 人熟人局：人际温度最高、触发频次最高、产品供给最空白</span>
+                <span class="pagenum">04 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 05: DUAL ROLES & ZERO COLD-START
+             =========================================== -->
+        <section class="slide" data-title="产品解法 · 双端零阻力协同" data-note="【约 30 秒】做社交类应用最大的死穴是逼全员装 App。我们做成极轻的双端协同：只有牵头的组织者装 Android 原生客户端，即便朋友全不配合，组织者单机也能 100% 跑通；其余 2–7 位同伴零安装、免登录，系统相机扫码打开网页 10 秒勾完底线即可，不碰手机号和后台定位。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">2</span>
+                            <span class="ed-label">第二部分 · 产品解法与入口</span>
+                        </div>
+                        <h2 class="slide-h2">两类角色各取最省事入口，彻底消灭冷启动阻力</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">1 个原生端 + 1 个免装网页</span>
+                    </div>
+                </header>
+
+                <div class="banner-line reveal d2">
+                    <div>
+                        <div class="en-track" style="font-size:13px;color:var(--ink-78);margin-bottom:4px;">ONE-LINE POSITIONING</div>
+                        <div class="cn-h2" style="font-size:30px;">聚点（GatherPoint）：面向 3–8 人熟人小团体的同城全服务业众意聚会决策应用</div>
+                    </div>
+                    <div style="display:flex;gap:10px;flex-shrink:0;">
+                        <span class="pill">单机可跑通</span>
+                        <span class="pill">同伴零安装</span>
+                    </div>
+                </div>
+
+                <div class="grid-2" style="flex:1;">
+                    <article class="lt-card reveal d3">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:14px;">ROLE 01 · ORGANIZER</span>
+                            <span class="pill">Android 原生客户端</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:30px;">组织者（团长 / J 人）</h3>
+                        <p class="cn-muted" style="font-size:17px;">典型画像：在微信群里牵头张罗聚餐、宿舍聚会、同事小局的发起人。</p>
+                        <ul class="bullet-list">
+                            <li><strong>1 分钟收齐意愿：</strong>支持单机快录、粘贴 5–30 条微信群聊文字由 AI 自动提取草案，或甩出免装网页让同伴自助提交。</li>
+                            <li><strong>直观地图与透明方案：</strong>原生高德地图同屏打点全员出发地与胜出商圈，并展示每人通勤耗时及 2–3 套可解释方案卡。</li>
+                            <li><strong>低摩擦微调与拍板：</strong>哪站不满意可单站左滑换店（保持同商圈同预算）；定案后本地渲染对比海报长图发群拍板。</li>
+                            <li><strong>单机 100% 保底能力：</strong>即便没有任何同伴点开链接，组织者单机照样 10 秒跑通完整流程，彻底消除冷启动死锁。</li>
+                        </ul>
+                        <div class="card-foot" style="display:flex;justify-content:space-between;align-items:center;">
+                            <span><strong>核心诉求：</strong>快、省心、有理有据不背锅</span>
+                            <span class="rect-tag">沉淀搭子档案与红黑榜</span>
+                        </div>
+                    </article>
+
+                    <article class="lt-card tinted reveal d4">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:14px;">ROLE 02 · PARTICIPANTS (2–7 人)</span>
+                            <span class="pill">免装 HTTPS 移动端网页</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:30px;">参与者（赴约同伴）</h3>
+                        <p class="cn-muted" style="font-size:17px;">典型画像：群里一起赴约的熟人，排斥为吃一顿饭下载陌生 App 或注册账号。</p>
+                        <ul class="bullet-list">
+                            <li><strong>零安装、免登录 10 秒提交：</strong>打开网页直接选昵称、大致出发地（地铁站/校区）、人均预算上限、硬忌口与饭后续摊意向。</li>
+                            <li><strong>发群即开、流畅不踩坑：</strong>引导系统相机扫码或复制链接进系统浏览器打开，避开微信内置页拦截，像填轻量投票一样顺畅。</li>
+                            <li><strong>进度回传零打扰：</strong>提交后组织者 App 实时/下拉刷新看到 <span class="code-tag">已收齐 4/5 人</span>，无需在群里接龙刷屏。</li>
+                            <li><strong>最小化隐私采集：</strong>仅记录聚会所需的大致出发地与忌口偏好，绝不索要手机号、身份证号或持续后台定位轨迹。</li>
+                        </ul>
+                        <div class="card-foot" style="display:flex;justify-content:space-between;align-items:center;">
+                            <span><strong>核心诉求：</strong>免装、隐私轻、看懂推荐理由</span>
+                            <span class="rect-tag">首屏加载 ≤ 2 秒</span>
+                        </div>
+                    </article>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">原生端承接重交互与地图海报，免装网页承接极轻协同</span>
+                <span class="pagenum">05 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 06: COMPETITOR MATRIX & POSITIONING QA
+             =========================================== -->
+        <section class="slide" data-title="竞品错位 · 为什么美团高德没解决" data-note="【约 35 秒】正面回答两个最常见的问题：第一，为什么不用美团或高德？美团是“先想好再去搜店”，高德是“已知单点去导航”，聚点补的是它们前面的群体约束求交集，定案后仍一键跳高德导航，是上下游错位互补；第二，为什么不做 AA 记账？微信群收款已零门槛做到极致，我们克制边界只把决策和避雷打透。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">2</span>
+                            <span class="ed-label">第二部分 · 竞品错位与差异化</span>
+                        </div>
+                        <h2 class="slide-h2">现有巨头围绕「单人效率」，聚点补齐「群体决策」断层</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">上下游错位互补 · 非硬刚巨头</span>
+                    </div>
+                </header>
+
+                <div class="matrix-box reveal d2">
+                    <table class="matrix-table">
+                        <thead>
+                            <tr>
+                                <th style="width:14%;">对比维度</th>
+                                <th style="width:17%;">美团 / 大众点评</th>
+                                <th style="width:17%;">高德 / 百度地图</th>
+                                <th style="width:16%;">圆周旅迹等攻略 App</th>
+                                <th style="width:15%;">微信群接龙 + 收款</th>
+                                <th style="width:21%;" class="col-gp">聚点 GatherPoint</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>核心视角</strong></td>
+                                <td>单人单品类搜店与团购交易撮合</td>
+                                <td>已知单点的路径导航与沿途搜索</td>
+                                <td>多日跨城旅游攻略收藏与排程</td>
+                                <td>纯文字沟通与事后简单均分收款</td>
+                                <td class="col-gp">3–8 人同城群体约束求交集决策</td>
+                            </tr>
+                            <tr>
+                                <td><strong>多人位置公平</strong></td>
+                                <td>无（仅支持选单一商圈或当前定位）</td>
+                                <td>缺一键多起点耗时折中，需肉眼反复测</td>
+                                <td>无多人不同出发地折中计算</td>
+                                <td>纯靠口头拉扯，极易忽略最远者</td>
+                                <td class="col-gp">木桶短板模型：压低最远耗时与极差</td>
+                            </tr>
+                            <tr>
+                                <td><strong>多约束底线过滤</strong></td>
+                                <td>仅单人筛标签，难录多人预算与硬忌口</td>
+                                <td>缺聚餐忌口与氛围筛查，仅基础评分</td>
+                                <td>偏景区打卡，非本地餐饮娱乐筛选</td>
+                                <td>埋在聊天流里，极易漏看某人忌口</td>
+                                <td class="col-gp">黑名单/忌口/最低预算/晴雨一票否决</td>
+                            </tr>
+                            <tr>
+                                <td><strong>跨业态串联</strong></td>
+                                <td>餐饮与休闲娱乐频道割裂，难控总预算</td>
+                                <td>无「正餐 + 续摊」打包动线组合</td>
+                                <td>偏跨日景点串联，年频次低</td>
+                                <td>无结构化推荐与步行距离约束</td>
+                                <td class="col-gp">正餐 + 续摊/轻社交步行 ≤ 500–800m 打包</td>
+                            </tr>
+                            <tr>
+                                <td><strong>防踩雷与协作</strong></td>
+                                <td>前排竞价软广重，分享单店难汇总意见</td>
+                                <td>混杂大量单人快餐与外卖档口</td>
+                                <td>多人协作常需多端登录或装包</td>
+                                <td>零门槛但毫无客观数据与避雷沉淀</td>
+                                <td class="col-gp">真店 + AI 去噪 + 红黑榜 + 免装网页扫码</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="grid-2 reveal d3" style="flex:1;">
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13.5px;">VALUE Q&amp;A 01</span>
+                            <span class="rect-tag">答辩高频追问</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:23px;">问：为什么用户不直接用美团或大众点评？</h3>
+                        <p class="card-desc" style="font-size:17.5px;">
+                            <strong>答：</strong>美团解决的是“想好去哪、吃什么之后去搜店买券”，且受推广排名与单人快餐干扰；聚点解决的是<strong>前置群体决策</strong>——把 5 个人的位置、最低预算、忌口、晴雨天和续摊意向丢进来，10 秒算出照顾全员的公平组合，定案后仍一键跳高德导航，是上下游互补关系。
+                        </p>
+                    </article>
+
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13.5px;">VALUE Q&amp;A 02</span>
+                            <span class="rect-tag">边界克制追问</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:23px;">问：聚会后通常要分账，为什么偏偏不做 AA 记账？</h3>
+                        <p class="card-desc" style="font-size:17.5px;">
+                            <strong>答：</strong>微信群收款在单笔聚餐均分场景已具备零安装绝对优势，强行塞入 AA 记账只会让产品变成臃肿拼盘。我们主动守住克制边界，集中精力把<strong>「聚前公平决策」</strong>与<strong>「聚后搭子档案 / 红黑榜沉淀」</strong>做到扎实闭环。
+                        </p>
+                    </article>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">用“前置群体约束求交集”建立清晰生态位</span>
+                <span class="pagenum">06 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 07: STORYBOARD 1/3 — INPUT
+             =========================================== -->
+        <section class="slide" data-title="场景故事板 (1/3) · 5 人雨天开局采集" data-note="【约 35 秒】接下来三页用真实案例走一局：周五晚中雨，5 位分散在杭州紫金港、下沙、玉泉、滨江、城西的老同学要吃饭加玩桌游。小周卡死 80 块底线、陈悦完全免辣、阿晴忌海鲜。团长可以贴群聊记录由 AI 半秒抽出草案核对，也可以甩免装网页让朋友 10 秒勾选，收齐 5/5 人即可开算。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">3</span>
+                            <span class="ed-label">第三部分 · 场景故事板 1 / 3</span>
+                        </div>
+                        <h2 class="slide-h2">实战演练：周五雨天，5 位跨校区老同学约局</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="pill">典型场景 A</span>
+                        <span class="rect-tag">1+2 混合采集</span>
+                    </div>
+                </header>
+
+                <div class="story-head-strip reveal d2">
+                    <div style="font-size:19.5px;font-weight:700;color:var(--ink-dp);">
+                        局况设定：周五晚 18:30 · 5 位分散在同城 5 处出发地的同学 · 模式「1 吃 + 1 玩打包」
+                    </div>
+                    <div style="display:flex;gap:10px;">
+                        <span class="rect-tag">和风实时预报：周五晚中雨</span>
+                        <span class="rect-tag">团队最低预算底线 Bₘᵢₙ = ¥80</span>
+                    </div>
+                </div>
+
+                <div style="flex:1;display:grid;grid-template-columns:1.08fr 0.92fr;gap:26px;">
+                    <article class="lt-card reveal d3">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13.5px;">PARTICIPANT EXPECTATIONS · 5 人差异化约束</span>
+                            <span class="rect-tag">实时汇总 5 / 5 人</span>
+                        </div>
+                        <table class="member-table">
+                            <thead>
+                                <tr>
+                                    <th style="width:15%;">成员</th>
+                                    <th style="width:20%;">出发地</th>
+                                    <th style="width:13%;">出行</th>
+                                    <th style="width:17%;">预算上限</th>
+                                    <th style="width:17%;">硬忌口</th>
+                                    <th style="width:18%;">想吃 / 续摊</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><strong>阿林(团长)</strong></td>
+                                    <td>紫金港校区</td>
+                                    <td>地铁</td>
+                                    <td>¥120</td>
+                                    <td>无</td>
+                                    <td>火锅 + 桌游</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>小周</strong></td>
+                                    <td>下沙大学城</td>
+                                    <td>地铁</td>
+                                    <td><strong>¥80 (底线)</strong></td>
+                                    <td>无</td>
+                                    <td>烤肉 / 桌游</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>陈悦</strong></td>
+                                    <td>玉泉校区</td>
+                                    <td>地铁</td>
+                                    <td>¥100</td>
+                                    <td><strong>完全不吃辣</strong></td>
+                                    <td>火锅 / 奶茶</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>老王</strong></td>
+                                    <td>滨江高新</td>
+                                    <td>驾车</td>
+                                    <td>¥110</td>
+                                    <td>无</td>
+                                    <td>热乎正餐 + 桌游</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>阿晴</strong></td>
+                                    <td>城西银泰</td>
+                                    <td>地铁</td>
+                                    <td>¥95</td>
+                                    <td><strong>忌海鲜</strong></td>
+                                    <td>清淡菜 + 室内玩</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <div class="card-foot">
+                            <strong>系统自动锁定全局底线：</strong>① 必须兼顾「完全免辣 + 非海鲜主营」；② 吃+玩打包总人均受小周最低预算 ¥80 守护（弹性上限 ¥88）；③ 预报中雨，剔除公园/露天室外项。
+                        </div>
+                    </article>
+
+                    <div style="display:flex;flex-direction:column;gap:18px;" class="reveal d4">
+                        <article class="lt-card tinted" style="flex:1;">
+                            <div class="card-top">
+                                <span class="en-track" style="font-size:13.5px;">CHANNEL 1 · 组织者单机 / 贴群聊 AI 提取</span>
+                                <span class="rect-tag">零配合保底</span>
+                            </div>
+                            <p class="cn-muted" style="font-size:16.5px;">组织者直接复制 5–30 条微信群聊天记录粘贴进输入框：</p>
+                            <div class="chat-box">
+                                小周：「我月底吃土，吃饭加玩别超 80 哈，我从下沙坐地铁过去」<br>
+                                陈悦：「玉泉出发，我真的一点辣不能吃！最好吃点暖和的」<br>
+                                阿晴：「城西过去，我对海鲜过敏，下雨不想露天乱走」
+                            </div>
+                            <p class="cn-body" style="font-size:16.5px;">
+                                → DeepSeek 约 415ms 返回结构化期望草案，团长一键核对确认（AI 异常时无缝切手动录入，绝不卡死）。
+                            </p>
+                        </article>
+
+                        <article class="lt-card" style="flex:1;">
+                            <div class="card-top">
+                                <span class="en-track" style="font-size:13.5px;">CHANNEL 2 · 免装 HTTPS 同伴填表页</span>
+                                <span class="rect-tag">10 秒自助提交</span>
+                            </div>
+                            <p class="cn-body" style="font-size:17.5px;margin-bottom:8px;">
+                                点击「邀请同伴填期望」生成短码链接与二维码，页面引导<strong>「系统相机扫码 / 复制进系统浏览器打开」</strong>以规避微信内置页拦截。
+                            </p>
+                            <div style="border-top:1px dashed var(--ink-32);padding-top:11px;display:flex;justify-content:space-between;align-items:center;margin-top:auto;">
+                                <span class="cn-muted" style="font-size:15.5px;">同伴免登录勾完地铁站/预算/忌口即提交</span>
+                                <span class="pill">收齐锁定 → 开始计算</span>
+                            </div>
+                        </article>
+                    </div>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">故事板 Step 1：把散落在群聊里的隐形条件结构化收齐</span>
+                <span class="pagenum">07 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 08: STORYBOARD 2/3 — FAIR HUB ALGORITHM
+             =========================================== -->
+        <section class="slide" data-title="场景故事板 (2/3) · 木桶短板公平选圈" data-note="【约 35 秒】收齐意愿后先算公平商圈。我们不用直线中点或纯均值，因为纯均值会制造“4 人 12 分钟、小周 58 分钟”的假公平。木桶短板模型把最远耗时权重放到 50%，叠加 30% 均值和 20% 离散度，并用两阶段漏斗把测距导流到高德 15 万/月宽裕 LBS 额度，快速选出全员最远仅 28 分钟的城中综合体。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">3</span>
+                            <span class="ed-label">第三部分 · 场景故事板 2 / 3</span>
+                        </div>
+                        <h2 class="slide-h2">木桶短板公平选圈：拒绝“4 人很近、1 人崩溃”</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">高德真实路网耗时</span>
+                        <span class="rect-tag">原生地图打点联动</span>
+                    </div>
+                </header>
+
+                <div style="flex:1;display:grid;grid-template-columns:1.05fr 0.95fr;gap:28px;">
+                    <div class="diagram-frame reveal d2">
+                        <div class="card-top" style="margin-bottom:8px;">
+                            <span class="en-track" style="font-size:13.5px;">MULTI-ORIGIN FAIR CONVERGENCE MAP</span>
+                            <span class="rect-tag">胜出商圈：城中换乘综合体</span>
+                        </div>
+
+                        <svg viewBox="0 0 820 430" width="820" height="430" fill="none" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:405px;">
+                            <circle cx="420" cy="215" r="185" stroke="#B53D2A" stroke-opacity="0.22" stroke-width="1.2" stroke-dasharray="6 6"/>
+                            <circle cx="420" cy="215" r="122" stroke="#B53D2A" stroke-opacity="0.34" stroke-width="1.2" stroke-dasharray="4 5"/>
+                            <circle cx="420" cy="215" r="64" stroke="#B53D2A" stroke-width="1.5" fill="#F2E5CF"/>
+
+                            <line x1="154" y1="84" x2="368" y2="184" stroke="#B53D2A" stroke-width="1.5" stroke-dasharray="5 5"/>
+                            <line x1="158" y1="346" x2="370" y2="246" stroke="#B53D2A" stroke-width="2.2"/>
+                            <line x1="420" y1="60" x2="420" y2="151" stroke="#B53D2A" stroke-width="1.5" stroke-dasharray="5 5"/>
+                            <line x1="664" y1="98" x2="472" y2="186" stroke="#B53D2A" stroke-width="1.5" stroke-dasharray="5 5"/>
+                            <line x1="654" y1="336" x2="470" y2="246" stroke="#B53D2A" stroke-width="1.5" stroke-dasharray="5 5"/>
+
+                            <text x="420" y="206" text-anchor="middle" fill="#8E2D1F" font-family="Noto Serif SC" font-size="22" font-weight="900">胜出商圈</text>
+                            <text x="420" y="232" text-anchor="middle" fill="#B53D2A" font-family="Fraunces" font-style="italic" font-size="16">Max 28 min</text>
+
+                            <rect x="24" y="54" width="166" height="58" fill="#FAF1E2" stroke="#B53D2A" stroke-width="1.5"/>
+                            <text x="107" y="79" text-anchor="middle" fill="#8E2D1F" font-family="Noto Serif SC" font-size="17" font-weight="700">阿林 · 紫金港</text>
+                            <text x="107" y="101" text-anchor="middle" fill="#B53D2A" font-family="Noto Serif SC" font-size="15">地铁约 24 分钟</text>
+
+                            <rect x="18" y="316" width="186" height="62" fill="#F2E5CF" stroke="#B53D2A" stroke-width="1.5"/>
+                            <text x="111" y="342" text-anchor="middle" fill="#8E2D1F" font-family="Noto Serif SC" font-size="17" font-weight="700">小周 · 下沙（短板）</text>
+                            <text x="111" y="366" text-anchor="middle" fill="#B53D2A" font-family="Noto Serif SC" font-size="15">地铁约 28 分钟（可控）</text>
+
+                            <rect x="336" y="10" width="168" height="54" fill="#FAF1E2" stroke="#B53D2A" stroke-width="1.5"/>
+                            <text x="420" y="34" text-anchor="middle" fill="#8E2D1F" font-family="Noto Serif SC" font-size="17" font-weight="700">陈悦 · 玉泉</text>
+                            <text x="420" y="54" text-anchor="middle" fill="#B53D2A" font-family="Noto Serif SC" font-size="15">地铁约 19 分钟</text>
+
+                            <rect x="630" y="66" width="168" height="58" fill="#FAF1E2" stroke="#B53D2A" stroke-width="1.5"/>
+                            <text x="714" y="91" text-anchor="middle" fill="#8E2D1F" font-family="Noto Serif SC" font-size="17" font-weight="700">老王 · 滨江</text>
+                            <text x="714" y="113" text-anchor="middle" fill="#B53D2A" font-family="Noto Serif SC" font-size="15">驾车约 22 分钟</text>
+
+                            <rect x="620" y="310" width="174" height="58" fill="#FAF1E2" stroke="#B53D2A" stroke-width="1.5"/>
+                            <text x="707" y="335" text-anchor="middle" fill="#8E2D1F" font-family="Noto Serif SC" font-size="17" font-weight="700">阿晴 · 城西</text>
+                            <text x="707" y="357" text-anchor="middle" fill="#B53D2A" font-family="Noto Serif SC" font-size="15">地铁约 16 分钟</text>
+                        </svg>
+
+                        <div style="border-top:1px dashed var(--ink-32);padding-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+                            <div>
+                                <div class="en-track" style="font-size:12.5px;color:var(--ink-78);">WINNER · 胜出综合体</div>
+                                <div class="cn-body" style="font-size:16.5px;margin-top:3px;">最远 <strong>28m</strong> ｜ 均值 <strong>21.8m</strong> ｜ 落差 <strong>12m</strong>（全员满意）</div>
+                            </div>
+                            <div style="border-left:1px dashed var(--ink-32);padding-left:16px;">
+                                <div class="en-track" style="font-size:12.5px;color:var(--ink-78);">REJECTED · 传统均值陷阱</div>
+                                <div class="cn-muted" style="font-size:16.5px;margin-top:3px;">城西某商圈：4 人 12m，但小周 <strong>58m</strong> → 直接淘汰</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div style="display:flex;flex-direction:column;justify-content:space-between;gap:16px;" class="reveal d3">
+                        <div class="formula-box">
+                            <div class="en-track" style="font-size:13.5px;color:var(--ink-78);margin-bottom:6px;">FAIRNESS COST FUNCTION · 越小越公平</div>
+                            <div class="formula-math">Cost(H) = 0.5 · max(tᵢ) + 0.3 · <span class="t-bar">t</span> + 0.2 · σ(t)</div>
+                        </div>
+
+                        <article class="lt-card">
+                            <div class="card-top">
+                                <span class="en-track" style="font-size:13.5px;">WEIGHT RATIONALE · 三项代价拆解</span>
+                                <span class="rect-tag">可解释排序</span>
+                            </div>
+                            <div class="weight-bars">
+                                <div class="w-row">
+                                    <span><strong>最远耗时</strong> max(tᵢ)</span>
+                                    <div class="w-track"><div class="w-fill" style="width:100%;"></div></div>
+                                    <span class="en-it-sb">50%</span>
+                                </div>
+                                <div class="w-row">
+                                    <span><strong>全员均值</strong> <span class="t-bar">t</span></span>
+                                    <div class="w-track"><div class="w-fill" style="width:60%;"></div></div>
+                                    <span class="en-it-sb">30%</span>
+                                </div>
+                                <div class="w-row">
+                                    <span><strong>通勤离散度</strong> σ(t)</span>
+                                    <div class="w-track"><div class="w-fill" style="width:40%;"></div></div>
+                                    <span class="en-it-sb">20%</span>
+                                </div>
+                            </div>
+                            <p class="cn-muted" style="font-size:16.5px;">
+                                木桶短板权重最高，优先保护最远成员不被牺牲；同时兼顾整体通行效率，并压缩成员之间的心理落差。
+                            </p>
+                        </article>
+
+                        <article class="lt-card tinted">
+                            <div class="card-top">
+                                <span class="en-track" style="font-size:13.5px;">TWO-STAGE FUNNEL · 两阶段省配额算路</span>
+                                <span class="rect-tag">仅耗 1 次搜索额度</span>
+                            </div>
+                            <p class="cn-body" style="font-size:16.5px;">
+                                <strong>① 粗筛：</strong>本地算几何中心，调 1 次 <span class="code-tag">/v5/place/around</span>（或命中网格缓存）拿 Top 3 候选商圈。<br>
+                                <strong>② 测距：</strong>调用 <span class="code-tag">/v3/distance</span>（走 15 万/月宽裕 LBS 额度）一次打包测完所有起点耗时，再对胜出 Top 1–2 补查公交地铁耗时并在地图打点供切换对比。
+                            </p>
+                        </article>
+                    </div>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">故事板 Step 2：用真实路网时间而非直线中点裁决公平</span>
+                <span class="pagenum">08 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 09: STORYBOARD 3/3 — HARD GATE & PLAN CARD
+             =========================================== -->
+        <section class="slide" data-title="场景故事板 (3/3) · 硬底线与透明方案卡" data-note="【约 40 秒】商圈定下后用两层漏斗筛真实商家：第一层 5 条硬底线一票否决，踢掉黑名单、单人快餐、不兼容忌口、超预算和雨天室外点；第二层给透明百分比拆解。看右边示例卡：潮汕牛肉火锅 ¥54 加室内连廊走 3 分钟到桌游吧 ¥24，正好 ¥78 守住 ¥80 底线，支持单站左滑秒换，无解则自动给松绑建议。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">3</span>
+                            <span class="ed-label">第三部分 · 场景故事板 3 / 3</span>
+                        </div>
+                        <h2 class="slide-h2">硬底线一票否决 + 透明可解释方案卡</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">输出 Top 2–3 套备选</span>
+                        <span class="rect-tag">支持单站左滑换店</span>
+                    </div>
+                </header>
+
+                <div style="flex:1;display:grid;grid-template-columns:0.96fr 1.04fr;gap:28px;">
+                    <div style="display:flex;flex-direction:column;gap:16px;" class="reveal d2">
+                        <article class="lt-card">
+                            <div class="card-top">
+                                <span class="en-track" style="font-size:13.5px;">LAYER 1 · FILTER GATE（一票否决）</span>
+                                <span class="rect-tag">5 条硬门槛</span>
+                            </div>
+                            <div>
+                                <div class="gate-item">
+                                    <span class="en-it-sb">01</span>
+                                    <div><strong>团长黑名单屏蔽：</strong>历史踩雷拉黑商家 100% 剔除。</div>
+                                </div>
+                                <div class="gate-item">
+                                    <span class="en-it-sb">02</span>
+                                    <div><strong>AI 语义去噪：</strong>滤除沙县、包子铺、纯外卖档口等单人快餐。</div>
+                                </div>
+                                <div class="gate-item">
+                                    <span class="en-it-sb">03</span>
+                                    <div><strong>硬忌口把关：</strong>含免辣则须有清汤/鸳鸯锅；忌海鲜排海鲜主营。</div>
+                                </div>
+                                <div class="gate-item">
+                                    <span class="en-it-sb">04</span>
+                                    <div><strong>最低预算守护：</strong>1 吃 + 1 玩总人均 ≤ 1.1 × Bₘᵢₙ（本局上限 ¥88）。</div>
+                                </div>
+                                <div class="gate-item">
+                                    <span class="en-it-sb">05</span>
+                                    <div><strong>晴雨强适配：</strong>预报中雨剔除室外点，锁同综合体步行 ≤ 500m。</div>
+                                </div>
+                            </div>
+                        </article>
+
+                        <article class="lt-card tinted" style="flex:1;">
+                            <div class="card-top">
+                                <span class="en-track" style="font-size:13.5px;">LAYER 2 · TRANSPARENT SCORE（100 分构成）</span>
+                                <span class="rect-tag">杜绝黑盒瞎推</span>
+                            </div>
+                            <div class="weight-bars" style="margin:2px 0 10px;gap:9px;">
+                                <div class="w-row" style="grid-template-columns:150px 1fr 56px;font-size:15.5px;">
+                                    <span>位置公平分</span>
+                                    <div class="w-track" style="height:13px;"><div class="w-fill" style="width:70%;"></div></div>
+                                    <span class="en-it-sb">35%</span>
+                                </div>
+                                <div class="w-row" style="grid-template-columns:150px 1fr 56px;font-size:15.5px;">
+                                    <span>预算契合分</span>
+                                    <div class="w-track" style="height:13px;"><div class="w-fill" style="width:50%;"></div></div>
+                                    <span class="en-it-sb">25%</span>
+                                </div>
+                                <div class="w-row" style="grid-template-columns:150px 1fr 56px;font-size:15.5px;">
+                                    <span>口味业态命中</span>
+                                    <div class="w-track" style="height:13px;"><div class="w-fill" style="width:40%;"></div></div>
+                                    <span class="en-it-sb">20%</span>
+                                </div>
+                                <div class="w-row" style="grid-template-columns:150px 1fr 56px;font-size:15.5px;">
+                                    <span>真实口碑 + 红榜天气</span>
+                                    <div class="w-track" style="height:13px;"><div class="w-fill" style="width:40%;"></div></div>
+                                    <span class="en-it-sb">15%+5%</span>
+                                </div>
+                            </div>
+                            <div class="card-foot">
+                                <strong>过度约束兜底（松绑建议）：</strong>若条件过紧无解，绝不返回空屏，而是弹出「切“仅聚餐”或放宽至 ¥95」一键重算。
+                            </div>
+                        </article>
+                    </div>
+
+                    <aside class="plan-card reveal d3">
+                        <div>
+                            <div class="card-top">
+                                <span class="en-track" style="font-size:14px;">RECOMMENDATION CARD · 示例方案 A</span>
+                                <span class="pill">综合匹配度 94%</span>
+                            </div>
+
+                            <div class="stops-row">
+                                <div class="stop-unit">
+                                    <span class="rect-tag" style="font-size:13.5px;">正餐 · 高德真实 POI</span>
+                                    <h4>某潮汕牛肉火锅</h4>
+                                    <p>人均约 ¥54 · 评分 4.7<br>清汤骨汤锅底 · 适合 4–8 人</p>
+                                </div>
+                                <div style="text-align:center;">
+                                    <div class="pill" style="padding:6px 13px;font-size:14.5px;">步行 3 min</div>
+                                    <div class="cn-muted" style="font-size:13.5px;margin-top:5px;">约 180m 室内连廊</div>
+                                </div>
+                                <div class="stop-unit">
+                                    <span class="rect-tag" style="font-size:13.5px;">室内续摊 · 真实 POI</span>
+                                    <h4>某综合体桌游吧</h4>
+                                    <p>人均约 ¥24 · 评分 4.8<br>包桌氛围佳 · 不受降雨影响</p>
+                                </div>
+                            </div>
+
+                            <div style="margin:12px 0 16px;">
+                                <div style="display:flex;justify-content:space-between;font-size:16.5px;margin-bottom:7px;">
+                                    <span><strong>总人均预算守护：</strong>正餐 ¥54 + 桌游 ¥24 = <strong>¥78</strong></span>
+                                    <span style="color:var(--ink-78);">底线 ¥80（余量 ¥2）</span>
+                                </div>
+                                <div class="w-track" style="height:18px;background:var(--paper);">
+                                    <div class="w-fill" style="width:97.5%;"></div>
+                                </div>
+                            </div>
+
+                            <div class="reason-box">
+                                <div><strong>一、公平耗时拆解：</strong>最远成员下沙 28 分钟 ｜ 全员均值 21.8 分钟 ｜ 极差 12 分钟</div>
+                                <div><strong>二、忌口与氛围兼容：</strong>纯清汤锅底照顾陈悦免辣，非海鲜主营照顾阿晴，已过滤快餐</div>
+                                <div><strong>三、实时晴雨与透明提示：</strong>周五晚预报中雨，两店均在室内；缺营业时间则明示“建议致电确认”</div>
+                            </div>
+                        </div>
+
+                        <div style="display:flex;gap:14px;margin-top:16px;padding-top:14px;border-top:1px dashed var(--ink-32);">
+                            <span class="pill" style="flex:1;justify-content:center;">↺ 左滑单站换店（守同商圈预算）</span>
+                            <span class="pill" style="flex:1;justify-content:center;">导出对比长图发微信群</span>
+                        </div>
+                    </aside>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">故事板 Step 3：每一项推荐都经得起群里 5 个人逐条核验</span>
+                <span class="pagenum">09 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 10: THREE-POOL SCOPE & RETENTION FLYWHEEL
+             =========================================== -->
+        <section class="slide" data-title="三联业态与留存飞轮 · 完整相聚闭环" data-note="【约 35 秒】这一页收束产品全貌：上面是我们锁定的「正餐 + 室内续摊 + 轻社交」三联业态池，支持仅正餐和吃玩打包双模式，并与晴雨自动联动；下面则是聚后留存飞轮——对比海报发微信群拍板、一键导航、常聚搭子档案 1 秒复用、团长红黑榜永久加权或屏蔽，外加 P2 桌面赴约小组件。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">3</span>
+                            <span class="ed-label">第三部分 · 业态边界与留存闭环</span>
+                        </div>
+                        <h2 class="slide-h2">全服务业三联池 + 越用越懂你们的熟人飞轮</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">单站 OR 1 吃 + 1 玩打包</span>
+                        <span class="rect-tag">FR-05 ~ FR-08</span>
+                    </div>
+                </header>
+
+                <div class="grid-3 reveal d2" style="flex:1;">
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-it">Pool I · Dining</span>
+                            <span class="rect-tag">默认室内 · AI 去噪</span>
+                        </div>
+                        <h3 class="card-title">正餐聚餐池</h3>
+                        <div class="pool-tags">
+                            <span>火锅 / 烤肉</span><span>川湘粤浙正餐</span><span>自助餐</span><span>日韩料理</span><span>西餐简餐</span><span>特色菜</span>
+                        </div>
+                        <p class="card-desc" style="font-size:17px;">
+                            高德召回后由服务端 AI 按 <span class="code-tag">poi_id</span> 批量标注聚会友好度、忌口兼容（鸳鸯锅/清真）与氛围，并缓存 30 天。
+                        </p>
+                        <div class="card-foot">
+                            <strong>严格过滤：</strong>自动剔除沙县、包子铺、纯外卖档口等单人快餐。
+                        </div>
+                    </article>
+
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-it">Pool II · Indoor Fun</span>
+                            <span class="rect-tag">强室内 · 雨天加权</span>
+                        </div>
+                        <h3 class="card-title">室内续摊娱乐池</h3>
+                        <div class="pool-tags">
+                            <span>桌游吧</span><span>KTV</span><span>剧本杀 / 密室</span><span>台球厅</span><span>电玩城 / 网咖</span><span>电影院</span>
+                        </div>
+                        <p class="card-desc" style="font-size:17px;">
+                            解决“吃完饭站在街头”的断层；预报降雨、大风或极端高低温时自动加权，并叠加两站人均守住总预算。
+                        </p>
+                        <div class="card-foot">
+                            <strong>动线约束：</strong>距正餐步行 ≤ 500–800m（雨天收紧至 ≤ 500m）。
+                        </div>
+                    </article>
+
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-it">Pool III · Light Social</span>
+                            <span class="rect-tag">晴雨切换室内外</span>
+                        </div>
+                        <h3 class="card-title">轻社交 / 微松弛池</h3>
+                        <div class="pool-tags">
+                            <span>咖啡馆</span><span>茶馆 / 煮茶</span><span>甜品店</span><span>清吧</span><span>展馆逛街</span><span>公园 / 江边</span>
+                        </div>
+                        <p class="card-desc" style="font-size:17px;">
+                            面向“不想太吵、想接着深聊”的熟人局，细粒度标注室内/综合体/室外标签，同起点室友局也同样顺手。
+                        </p>
+                        <div class="card-foot">
+                            <strong>天气联动：</strong>晴朗宜人释放公园江边；恶劣天气自动降权或屏蔽。
+                        </div>
+                    </article>
+                </div>
+
+                <div class="flywheel-strip reveal d3">
+                    <div class="fw-item">
+                        <span class="rect-tag" style="font-size:13.5px;">P0 · 群内拍板</span>
+                        <h4>对比海报长图 + 一键导航</h4>
+                        <p>本地渲染实拍对比海报甩进微信群定案；单店 URI 一键唤起高德/百度导航或拨号确认等位。</p>
+                    </div>
+                    <div class="fw-item">
+                        <span class="rect-tag" style="font-size:13.5px;">P1 · 1 秒复用</span>
+                        <h4>常聚搭子档案</h4>
+                        <p>将「406 宿舍团」等熟人存为固定档案，记住常用起点与忌口，下次 2 次点击即可开局。</p>
+                    </div>
+                    <div class="fw-item">
+                        <span class="rect-tag" style="font-size:13.5px;">P1 · 越用越准</span>
+                        <h4>聚会足迹 &amp; 团长红黑榜</h4>
+                        <p>聚后记录短评并打标：「★ 宝藏」后续同商圈加权；「✕ 踩雷」永久 100% 屏蔽。</p>
+                    </div>
+                    <div class="fw-item">
+                        <span class="rect-tag" style="font-size:13.5px;">P2 · 原生加分</span>
+                        <h4>桌面小组件 &amp; 离线快照</h4>
+                        <p>桌面直显赴约倒计时、天气预警与一键导航；已定案方案与足迹支持飞行模式离线翻阅。</p>
+                    </div>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">产品前半程收束 — 接下来进入系统设计、架构取舍与答辩防线</span>
+                <span class="pagenum">10 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 11: SYSTEM ARCHITECTURE & DATA OWNERSHIP (NEW!)
+             =========================================== -->
+        <section class="slide" data-title="系统架构 · 端云协同与 7 实体数据归属" data-note="【约 45 秒】从这页开始汇报系统设计。左侧是三层端云协同架构：Android 原生端和免装 H5 网页统一请求一台 2C2G 国内轻量服务端，由服务端统一代理高德、和风与 DeepSeek，客户端零敏感密钥。右侧清晰划定了 PRD 里 7 个核心实体的归属：跨人共享和省配额缓存放服务端 SQLite，涉及个人隐私与离线查看的搭子档案、足迹和红黑榜留在手机本地 Room。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">4</span>
+                            <span class="ed-label">第四部分 · 系统总体设计</span>
+                        </div>
+                        <h2 class="slide-h2">端云协同架构与数据归属：共享放云端，隐私留本机</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">客户端零敏感密钥</span>
+                        <span class="rect-tag">7 大领域实体边界</span>
+                    </div>
+                </header>
+
+                <div style="flex:1;display:grid;grid-template-columns:0.96fr 1.04fr;gap:28px;">
+                    <div class="arch-box reveal d2">
+                        <div class="card-top" style="margin-bottom:10px;">
+                            <span class="en-track" style="font-size:13.5px;">THREE-TIER LIGHTWEIGHT ARCHITECTURE</span>
+                            <span class="rect-tag">2C2G 单机稳跑</span>
+                        </div>
+
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+                            <div class="arch-tier">
+                                <div class="en-track" style="font-size:12px;color:var(--ink-78);">ANDROID NATIVE</div>
+                                <div class="cn-h2" style="font-size:20px;margin:4px 0;">组织者客户端</div>
+                                <div class="cn-muted" style="font-size:14.5px;">Kotlin + Compose + MVVM + Room + 高德 3D 地图 SDK</div>
+                            </div>
+                            <div class="arch-tier">
+                                <div class="en-track" style="font-size:12px;color:var(--ink-78);">ZERO-INSTALL H5</div>
+                                <div class="cn-h2" style="font-size:20px;margin:4px 0;">同伴免装填表页</div>
+                                <div class="cn-muted" style="font-size:14.5px;">轻量静态 H5 + 受信任 IP SSL 证书 + 短码口令接入</div>
+                            </div>
+                        </div>
+
+                        <div class="arch-arrow">↕ HTTPS REST JSON（统一契约 · 隔离密钥与第三方配额）</div>
+
+                        <div class="arch-tier mid">
+                            <div class="en-track" style="font-size:12px;color:var(--ink-78);">2C2G DOMESTIC SERVER · FASTAPI + SQLITE + HTTPX</div>
+                            <div class="cn-h2" style="font-size:21px;margin:4px 0 6px;">轻量服务端调度、缓存与算法中枢</div>
+                            <div class="cn-body" style="font-size:15.5px;">
+                                ① <strong>会话协同：</strong>管理聚会短码、收集同伴期望并触发方案计算；<br>
+                                ② <strong>配额守门：</strong>高德 <span class="code-tag">≤ 2 QPS</span> 令牌桶 + 商圈网格缓存 ≥ 7 天；和风月度 45,000 硬熔断；<br>
+                                ③ <strong>算法与降级：</strong>木桶短板算圈、5 条硬底线过滤、AI 批量打标缓存 ≥ 30 天与确定性降级。
+                            </div>
+                        </div>
+
+                        <div class="arch-arrow">↕ 合法国内直连公开接口（零爬虫 · 零伪造数据）</div>
+
+                        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;">
+                            <div class="arch-tier" style="padding:11px 13px;">
+                                <div class="cn-h2" style="font-size:17px;">高德 Web 服务</div>
+                                <div class="cn-muted" style="font-size:13.5px;">POI 2.0 + 测距/公交</div>
+                            </div>
+                            <div class="arch-tier" style="padding:11px 13px;">
+                                <div class="cn-h2" style="font-size:17px;">和风天气</div>
+                                <div class="cn-muted" style="font-size:13.5px;">实况 + 24h 逐小时</div>
+                            </div>
+                            <div class="arch-tier" style="padding:11px 13px;">
+                                <div class="cn-h2" style="font-size:17px;">DeepSeek LLM</div>
+                                <div class="cn-muted" style="font-size:13.5px;">群聊提取 + 批量打标</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div style="display:flex;flex-direction:column;gap:18px;" class="reveal d3">
+                        <article class="lt-card">
+                            <div class="card-top">
+                                <span class="en-track" style="font-size:13.5px;">CLOUD SQLITE · 服务端共享与缓存实体（4 个）</span>
+                                <span class="rect-tag">跨人协作 &amp; 省额度</span>
+                            </div>
+                            <div class="ledger-row" style="grid-template-columns:195px 1fr;">
+                                <strong>聚会局 <span class="code-tag">PartySession</span></strong>
+                                <span class="cn-body" style="font-size:16px;">短码口令、目标时段、吃玩模式、天气快照与会话状态流转。</span>
+                            </div>
+                            <div class="ledger-row" style="grid-template-columns:195px 1fr;">
+                                <strong>成员期望 <span class="code-tag">Expectation</span></strong>
+                                <span class="cn-body" style="font-size:16px;">汇总单机录入、群聊 AI 提取与 H5 网页提交的出发地/预算/忌口。</span>
+                            </div>
+                            <div class="ledger-row" style="grid-template-columns:195px 1fr;">
+                                <strong>真店缓存 <span class="code-tag">CachedPoi</span></strong>
+                                <span class="cn-body" style="font-size:16px;">合并高德真店数据（缓存 7 天）与 AI 语义标签（按 <span class="code-tag">poi_id</span> 缓存 30 天），全站复用省配额。</span>
+                            </div>
+                            <div class="ledger-row" style="grid-template-columns:195px 1fr;">
+                                <strong>方案快照 <span class="code-tag">Plan</span></strong>
+                                <span class="cn-body" style="font-size:16px;">胜出商圈、正餐+续摊配对、每人通勤耗时、总人均与透明理由列表。</span>
+                            </div>
+                        </article>
+
+                        <article class="lt-card tinted" style="flex:1;">
+                            <div class="card-top">
+                                <span class="en-track" style="font-size:13.5px;">ANDROID ROOM · 客户端本地私有实体（3 个）</span>
+                                <span class="rect-tag">隐私不上传 &amp; 离线可用</span>
+                            </div>
+                            <div class="ledger-row" style="grid-template-columns:195px 1fr;">
+                                <strong>常聚搭子 <span class="code-tag">SquadProfile</span></strong>
+                                <span class="cn-body" style="font-size:16px;">保存熟人常用起点与固定忌口，不建云端账号体系，1 秒本地复用。</span>
+                            </div>
+                            <div class="ledger-row" style="grid-template-columns:195px 1fr;">
+                                <strong>红黑榜 <span class="code-tag">Preference</span></strong>
+                                <span class="cn-body" style="font-size:16px;">团长私人口味记忆库；发起计算时仅将黑/红榜 <span class="code-tag">poi_id</span> 随请求传入过滤。</span>
+                            </div>
+                            <div class="ledger-row" style="grid-template-columns:195px 1fr;">
+                                <strong>聚会足迹 <span class="code-tag">Footprint</span></strong>
+                                <span class="cn-body" style="font-size:16px;">成行方案快照、短评与实际花费落本地 Room，地铁弱网或飞行模式照常翻阅。</span>
+                            </div>
+                        </article>
+                    </div>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">免账号体系，按协作与隐私切分端云数据</span>
+                <span class="pagenum">11 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 12: ANDROID CLIENT DESIGN (NEW!)
+             =========================================== -->
+        <section class="slide" data-title="Android 端设计 · Compose + MVVM + 端侧亮点" data-note="【约 40 秒】既然是 Android 课程项目，这页重点汇报客户端本身的设计。我们采用标准 Kotlin + Jetpack Compose + MVVM + Room 分层，做到 UI 状态单向流动、网络与本地双源解耦。下面三张卡是端侧最有工程含金量的三个模块：高德 3D 地图 SDK 的避坑封装、客户端本地 Canvas 长图海报绘制与跨 App 导航唤起，以及 Room 离线韧性与桌面小组件。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">4</span>
+                            <span class="ed-label">第四部分 · Android 客户端设计</span>
+                        </div>
+                        <h2 class="slide-h2">Android 端分层设计：现代声明式 UI + 扎实端侧能力</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">Kotlin + Jetpack Compose</span>
+                        <span class="rect-tag">MVVM + Room</span>
+                    </div>
+                </header>
+
+                <div class="mvvm-band reveal d2">
+                    <div class="mvvm-node">
+                        <div class="en-track" style="font-size:12px;color:var(--ink-78);">UI LAYER · 声明式表现层</div>
+                        <div class="cn-h2" style="font-size:21px;margin:4px 0;">Jetpack Compose + Material 3</div>
+                        <div class="cn-muted" style="font-size:15px;">开局采集、多点地图页、可解释方案卡与左滑换店手势，状态驱动零手动找 View。</div>
+                    </div>
+                    <div class="mvvm-arrow">→</div>
+                    <div class="mvvm-node">
+                        <div class="en-track" style="font-size:12px;color:var(--ink-78);">STATE LAYER · 业务编排层</div>
+                        <div class="cn-h2" style="font-size:21px;margin:4px 0;">ViewModel + StateFlow + 协程</div>
+                        <div class="cn-muted" style="font-size:15px;">分阶段进度提示（算圈 → 天气真店 → 筛选），管理重试、单站换店与松绑重算。</div>
+                    </div>
+                    <div class="mvvm-arrow">→</div>
+                    <div class="mvvm-node">
+                        <div class="en-track" style="font-size:12px;color:var(--ink-78);">DATA LAYER · 双源数据仓库</div>
+                        <div class="cn-h2" style="font-size:21px;margin:4px 0;">Repository（Retrofit + Room）</div>
+                        <div class="cn-muted" style="font-size:15px;">远端对接 FastAPI JSON 接口，本地 Room 持久存搭子、红黑榜与离线方案快照。</div>
+                    </div>
+                </div>
+
+                <div class="grid-3 reveal d3" style="flex:1;">
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13.5px;">CLIENT CORE 01</span>
+                            <span class="rect-tag">地图与空间交互</span>
+                        </div>
+                        <h3 class="card-title">高德 3D 地图 SDK 合规封装</h3>
+                        <ul class="bullet-list">
+                            <li><strong>隐私与 ABI 避坑前置：</strong>封装 <span class="code-tag">MapView</span> 生命周期，启动前先调隐私同意接口；构建配置锁定 <span class="code-tag">arm64-v8a</span>，已解决模拟器黑屏坑。</li>
+                            <li><strong>多图层状态联动：</strong>同屏展示 3–8 位出发地 Pin、胜出公平商圈与选中店铺，点选不同候选商圈实时刷新全员耗时明细。</li>
+                        </ul>
+                        <div class="card-foot">
+                            <strong>端侧价值：</strong>让“为什么这个商圈最公平”一目了然，而非冷冰冰的文字列表。
+                        </div>
+                    </article>
+
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13.5px;">CLIENT CORE 02</span>
+                            <span class="rect-tag">传播与落地闭环</span>
+                        </div>
+                        <h3 class="card-title">本地长图海报绘制与跨 App 唤起</h3>
+                        <ul class="bullet-list">
+                            <li><strong>端侧离屏渲染：</strong>基于 Android Canvas / 离屏绘制将 1–2 套方案（店图、耗时、天气、预算与理由）合成高颜值长图，不占服务端算力。</li>
+                            <li><strong>零摩擦系统联动：</strong>通过 MediaStore 存相册 / 系统 ShareSheet 甩进微信群；标准 Intent URI 一键拉起高德/百度导航或系统拨号。</li>
+                        </ul>
+                        <div class="card-foot">
+                            <strong>端侧价值：</strong>打通“决策 → 群内拍板 → 实际出发”的最后一公里。
+                        </div>
+                    </article>
+
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13.5px;">CLIENT CORE 03</span>
+                            <span class="rect-tag">留存与弱网韧性</span>
+                        </div>
+                        <h3 class="card-title">本地离线缓存与桌面小组件</h3>
+                        <ul class="bullet-list">
+                            <li><strong>结构化本地持久化：</strong>Room 管理搭子档案、红黑榜与已定案方案快照，地铁弱网或开启飞行模式后依然秒开查看。</li>
+                            <li><strong>缺项诚实兜底 UI：</strong>针对高德约 35% 缺人均/营业时间、45% 缺图，统一封装占位图与“人均待定/致电确认”组件。</li>
+                            <li><strong>P2 桌面直达：</strong>Jetpack Glance 实现待赴约倒计时与“周五一键开局”小组件。</li>
+                        </ul>
+                        <div class="card-foot">
+                            <strong>端侧价值：</strong>兼顾原生体验完整度与真实数据残缺下的体面展示。
+                        </div>
+                    </article>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">不做空心套壳：地图、海报与离线持久化全落地</span>
+                <span class="pagenum">12 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 13: KEY DESIGN DECISIONS (ADR TRADE-OFFS — NEW!)
+             =========================================== -->
+        <section class="slide" data-title="关键设计决策 · 4 项核心取舍 (ADR)" data-note="【约 45 秒】开题评审里，比“选了什么”更重要的是“为什么不选别的”。这页总结了我们团队拍板的四项核心设计取舍：一、同伴协同放弃全员装包和小程序，选免装 HTTPS 网页配贴群聊保底；二、2C2G 服务器实证 Dify 塞不下，改用 FastAPI + SQLite + httpx 直调；三、严禁大模型直接编店，限定只给高德真店批量打标缓存；四、公平点放弃直线中点和实时联想，用木桶短板加两阶段漏斗省额度。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">4</span>
+                            <span class="ed-label">第四部分 · 关键设计决策（ADR）</span>
+                        </div>
+                        <h2 class="slide-h2">关键方案取舍：我们对比了哪些路线，为什么最终这样拍板？</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">4 项架构级权衡</span>
+                    </div>
+                </header>
+
+                <div class="matrix-box reveal d2" style="flex:1;margin-bottom:18px;">
+                    <table class="matrix-table" style="height:100%;">
+                        <thead>
+                            <tr>
+                                <th style="width:16%;">核心设计议题</th>
+                                <th style="width:24%;">对比后放弃的方案</th>
+                                <th style="width:24%;" class="col-gp">我们的最终拍板</th>
+                                <th style="width:36%;">核心权衡依据（为什么更优）</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>01 · 同伴协作方式</strong></td>
+                                <td>① 逼全员安装课设 APK<br>② 另起微信小程序双端开发</td>
+                                <td class="col-gp">免装 IP HTTPS 轻网页<br>+ 粘贴群聊 AI 提取保底</td>
+                                <td>现实中没人愿为吃顿饭装陌生 App；小程序需额外主体审核与双端维护。轻网页 10 秒可填且免登录，搭配群聊粘贴做到零配合也能跑通。</td>
+                            </tr>
+                            <tr>
+                                <td><strong>02 · 服务端与 AI 编排</strong></td>
+                                <td>① Docker 自托管 Dify 工作流<br>② 拆微服务 + MySQL + Redis</td>
+                                <td class="col-gp">FastAPI + SQLite<br>+ <span class="code-tag">httpx</span> 直调单机部署</td>
+                                <td>实测 Dify 空载占 2.5–4GB 内存，2C2G 国产服务器根本塞不下；当前属于单步 JSON 结构化调用，直调最轻最稳，SQLite 足以支撑百倍并发。</td>
+                            </tr>
+                            <tr>
+                                <td><strong>03 · AI 的职责边界</strong></td>
+                                <td>直接把 5 人需求丢给大模型让它“自由推荐几家好店”</td>
+                                <td class="col-gp">高德真店召回 + AI 按 <span class="code-tag">poi_id</span> 批量打标缓存 30 天</td>
+                                <td>大模型自由推荐必然产生“编造假店、胡报人均、已倒闭”等幻觉；限定 AI 只做语义去噪与群聊抽取，既一次打标全站复用省 Token，又可确定性降级。</td>
+                            </tr>
+                            <tr>
+                                <td><strong>04 · 公平算路与配额</strong></td>
+                                <td>① 算直线几何中点 / 纯均值<br>② 输入框做边打字边联想</td>
+                                <td class="col-gp">木桶短板代价函数<br>+ 两阶段漏斗 + 网格缓存</td>
+                                <td>直线中点忽略地铁跨江绕路，纯均值牺牲最远成员；打字联想会瞬间打爆高德 5,000 次/月搜索额度。改走 15 万/月测距额度，单局冷启动仅耗 3 次搜索。</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="banner-line reveal d3" style="margin-bottom:0;padding:15px 26px;">
+                    <div class="cn-h2" style="font-size:21px;">总设计哲学：把不确定性关在笼子里——核心业务 100% 确定性可控，AI 与外部服务全部可缓存、可限流、可降级。</div>
+                    <span class="pill">克制 · 务实 · 可解释</span>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">每一项取舍均以“2C2G 可部署、免费额度零超支、答辩现场不翻车”为准绳</span>
+                <span class="pagenum">13 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 14: DEFENSE Q&A & RISK MITIGATION MATRIX (NEW!)
+             =========================================== -->
+        <section class="slide" data-title="答辩防线 · 6 大高频质疑与风险预案" data-note="【约 45 秒】为了确保方案经得起推敲，我们提前把自己放在评委席上，梳理了最容易被挑刺的 6 个风险点并做好兜底预案：微信裸 IP 拦截靠受信任证书加浏览器引导与群聊保底；高德与和风靠限流、缓存和 45000 硬熔断；AI 挂了走规则降级；数据缺项坦诚标注；预算无解给松绑建议；同时用 6 条不做清单严防范围蔓延。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">5</span>
+                            <span class="ed-label">第五部分 · 风险预案与答辩防线</span>
+                        </div>
+                        <h2 class="slide-h2">直面 6 大高频质疑：提前把每一个可能翻车的坑填平</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">事前排雷 · 确定性兜底</span>
+                    </div>
+                </header>
+
+                <div class="defense-grid reveal d2">
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-it">Risk 01 · Social Link</span>
+                            <span class="rect-tag">微信拦截风险</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:22px;">微信直接点裸 IP 链接会被拦截？</h3>
+                        <p class="card-desc" style="font-size:16.5px;">
+                            <strong>预案：</strong>① 服务器配受移动系统信任的 IP SSL 证书避开浏览器红屏；② 二维码页首强引导「系统相机扫码 / 复制进系统浏览器」；③ 极端场景用「贴微信群聊 AI 提取」100% 保底。
+                        </p>
+                    </article>
+
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-it">Risk 02 · Quota &amp; Cost</span>
+                            <span class="rect-tag">配额与扣费风险</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:22px;">高德 5,000 次不够？和风超额扣费？</h3>
+                        <p class="card-desc" style="font-size:16.5px;">
+                            <strong>预案：</strong>禁打字联想、服务端 <span class="code-tag">≤ 2 QPS</span> 限流 + 7 天商圈缓存，冷启动仅耗 3 次搜索，免费额度撑 <strong>5,000+ 局</strong>；和风在 SQLite 计次并设 <strong>45,000 硬熔断</strong>，零扣费风险。
+                        </p>
+                    </article>
+
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-it">Risk 03 · LLM Failure</span>
+                            <span class="rect-tag">AI 幻觉与宕机</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:22px;">大模型编造假店或答辩现场超时？</h3>
+                        <p class="card-desc" style="font-size:16.5px;">
+                            <strong>预案：</strong>架构层严禁 AI 生成店名，只许给高德真店打标缓存；一旦 LLM 超时或拔掉 Key，群聊切手动快录，打标自动降级为 <span class="code-tag">typecode</span> + 关键词规则过滤，主流程照常跑通。
+                        </p>
+                    </article>
+
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-it">Risk 04 · Missing Fields</span>
+                            <span class="rect-tag">真实数据残缺</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:22px;">很多小店缺人均、缺图或营业时间？</h3>
+                        <p class="card-desc" style="font-size:16.5px;">
+                            <strong>预案：</strong>实测 20 样本摸清覆盖率（评分 100%、人均 65%、照片 55%）。缺图用品类占位图，缺价格/时间坦诚标「人均待定 / 致电确认」，预算硬筛时降权次级展示，绝不造假。
+                        </p>
+                    </article>
+
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-it">Risk 05 · Over-Constrained</span>
+                            <span class="rect-tag">无解死胡同</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:22px;">预算卡太死或天气恶劣筛出 0 家店？</h3>
+                        <p class="card-desc" style="font-size:16.5px;">
+                            <strong>预案：</strong>绝不返回空白死屏；系统自动定位冲突约束并弹出「松绑建议」（如“¥40 难以覆盖吃+玩，建议切‘仅正餐’或放宽至 ¥65”），点击一键重算；天气异常则自动跳过晴雨过滤并提示。
+                        </p>
+                    </article>
+
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-it">Risk 06 · Scope Creep</span>
+                            <span class="rect-tag">6 条明确不做</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:22px;">怎么防止 3–6 周课设做大烂尾？</h3>
+                        <p class="card-desc" style="font-size:16.5px;">
+                            <strong>明确 6 不做（Non-Goals）：</strong>✕ 不做 AA 记账清算；✕ 不做 10–30 人大包间预订；✕ 不做洗车/酒店等无关业态；✕ 不做任何社媒爬虫；✕ 不做强装 App 聊天室；✕ 不做广告竞价。
+                        </p>
+                    </article>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">所有防线均对应具体代码级守门规则，非口头承诺</span>
+                <span class="pagenum">14 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 15: VERIFIED EVIDENCE & P0–P2 ROADMAP
+             =========================================== -->
+        <section class="slide" data-title="实测背书与路线图 · P0–P2 验收标准" data-note="【约 35 秒】在进入正式开发前，我们已经用最小探针把核心外部假设全部验证了一遍：高德、和风、DeepSeek 7 项接口全过；杭州真实群聊冷启动 17.2 秒产出 3 套方案，缓存后 3 秒内返回；还提前排雷了高德地图 SDK 的 x86_64 黑屏坑和公交测距接口变更。下面按 P0、P1、P2 分阶段落地，每一档都有明确的现场硬验收标准。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">5</span>
+                            <span class="ed-label">第五部分 · 前期实测与交付节奏</span>
+                        </div>
+                        <h2 class="slide-h2">核心假设已探针实测通过，按 P0–P2 分级验收落地</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">可行性收官 · 2026.12.19</span>
+                    </div>
+                </header>
+
+                <div class="kpi-4 reveal d2">
+                    <div class="kpi-tile">
+                        <div class="kpi-num">7 / 7</div>
+                        <div class="kpi-lbl">外部 API 体检全通过</div>
+                        <div class="kpi-sub">高德 4 项（161–417ms）· 和风 2 项 · DeepSeek 415ms</div>
+                    </div>
+                    <div class="kpi-tile">
+                        <div class="kpi-num">17.2 s</div>
+                        <div class="kpi-lbl">杭州群聊端到端实测</div>
+                        <div class="kpi-sub">冷启动出 2 商圈 + 3 套方案；命中网格缓存 ≤ 3s</div>
+                    </div>
+                    <div class="kpi-tile">
+                        <div class="kpi-num">arm64</div>
+                        <div class="kpi-lbl">地图与构建坑已排雷</div>
+                        <div class="kpi-sub">禁用 <span class="code-tag">x86_64</span> 治黑屏；锁定 AGP 8.12.2 + JDK 21 配方</div>
+                    </div>
+                    <div class="kpi-tile">
+                        <div class="kpi-num">type≠2</div>
+                        <div class="kpi-lbl">测距接口实测纠偏</div>
+                        <div class="kpi-sub">实测 <span class="code-tag">/v3/distance</span> 公交已下线，改走综合公交规划</div>
+                    </div>
+                </div>
+
+                <div class="grid-3 reveal d3" style="flex:1;">
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13.5px;">PHASE 1 · MUST-HAVE</span>
+                            <span class="pill">P0 答辩核心必达</span>
+                        </div>
+                        <h3 class="card-title">端到端主流程完整闭环</h3>
+                        <ul class="bullet-list">
+                            <li>1+2 混合采集（单机/贴群聊 AI 提取 + 免装 HTTPS 网页扫码）</li>
+                            <li>公平商圈漏斗计算 + 原生高德地图多起点打点切换</li>
+                            <li>三联真店召回 + AI 批量打标缓存 + 硬底线透明方案卡</li>
+                            <li>单站左滑换店 + 本地对比海报导出 + 一键唤起导航</li>
+                        </ul>
+                        <div class="card-foot">
+                            <strong>现场硬验收：</strong>任意报国内城市与 3–5 个出发点，评委扫码填表后 10 秒内出真实带图方案，断 AI 仍降级跑通。
+                        </div>
+                    </article>
+
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13.5px;">PHASE 2 · RETENTION</span>
+                            <span class="pill">P1 留存完整度</span>
+                        </div>
+                        <h3 class="card-title">搭子复用与避雷飞轮</h3>
+                        <ul class="bullet-list">
+                            <li>常聚搭子档案：Room 持久化 3–8 人常用起点与固定忌口</li>
+                            <li>聚会足迹：成行自动入档，支持聚后短评与实际人均</li>
+                            <li>团长红黑榜：宝藏加权角标，踩雷店永久 100% 屏蔽</li>
+                            <li>过度约束无解自动触发「松绑建议」一键重算</li>
+                        </ul>
+                        <div class="card-foot">
+                            <strong>实测硬验收：</strong>拉黑某高分店后重新生成确认 100% 不再出现；复用搭子档案 2 次点击内即可开局。
+                        </div>
+                    </article>
+
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13.5px;">PHASE 3 · NATIVE POLISH</span>
+                            <span class="pill">P2 原生加分</span>
+                        </div>
+                        <h3 class="card-title">桌面直达与离线韧性</h3>
+                        <ul class="bullet-list">
+                            <li>Jetpack Glance 桌面待赴约倒计时与天气预警小组件</li>
+                            <li>无待办态自动切为常聚团「周五快速开局」快捷入口</li>
+                            <li>本地离线缓存已定案聚会方案、地图快照与历史足迹</li>
+                            <li>全量单测、真实 API 体检与多机型真机回归验收</li>
+                        </ul>
+                        <div class="card-foot">
+                            <strong>实测硬验收：</strong>手机开启飞行模式后，仍可流畅查看已定案聚会方案、地图快照与聚会足迹。
+                        </div>
+                    </article>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">应急探针底座已按计划清理，正式工程将基于上述实测配方干净起步</span>
+                <span class="pagenum">15 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 16: 4-PERSON CONCRETE DIVISION & CONTRACT
+             =========================================== -->
+        <section class="slide" data-title="4 人实战分工 · 模块边界与并行契约" data-note="【约 40 秒】最后汇报我们 4 个人的具体分工：谢卓成和谢健豪作为双核主力开发，分别扛起 Android 核心客户端（架构、高德 3D 地图、方案卡与本地海报）和服务端核心中枢（FastAPI 接口、木桶短板算法、高德限流缓存与 AI 打标降级）；蒋就负责 Android 端开局采集页、Room 本地搭子与红黑榜留存及交互打磨；王轹文负责答辩现场评委扫码直连的免装 HTTPS 网页、2C2G 部署上线与全链路自动化验收。全员都有实活且模块解耦。">
+            <div class="page-wrap">
+                <header class="topbar reveal d1">
+                    <div class="topbar-left">
+                        <div class="ed-unit">
+                            <span class="ed-badge">5</span>
+                            <span class="ed-label">第五部分 · 团队分工与协作契约</span>
+                        </div>
+                        <h2 class="slide-h2">4 人实战分工：双核主力开发，四线解耦、人人可现场验收</h2>
+                    </div>
+                    <div class="topbar-right">
+                        <span class="rect-tag">主力开发 + 体验与验收闭环</span>
+                    </div>
+                </header>
+
+                <div class="grid-4 reveal d2" style="flex:1;">
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13px;">ANDROID CORE · 主力开发</span>
+                            <span class="team-slot" style="font-weight:700;color:var(--ink-dp);">谢卓成</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:22px;">Android 核心：架构、地图与海报</h3>
+                        <ul class="bullet-list" style="font-size:16px;gap:8px;">
+                            <li>搭建 Compose + MVVM + Retrofit 客户端底座与全局网络状态管理</li>
+                            <li>高德 3D 地图 SDK 合规封装（隐私前置 + <span class="code-tag">arm64</span>）、多起点与候选商圈联动</li>
+                            <li>透明可解释方案卡、单站左滑换店、本地 Canvas 对比长图绘制与一键导航</li>
+                        </ul>
+                        <div class="card-foot">
+                            <strong>可验交付件：</strong>原生公平地图联动、左滑秒换店、本地微信对比长图与一键导航。<br>
+                            <span style="color:var(--ink-78);">FR-02 / 04 端侧 · FR-05</span>
+                        </div>
+                    </article>
+
+                    <article class="lt-card tinted">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13px;">BACKEND CORE · 主力开发</span>
+                            <span class="team-slot" style="font-weight:700;color:var(--ink-dp);">谢健豪</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:22px;">服务端核心：算法、代理限流与 AI</h3>
+                        <ul class="bullet-list" style="font-size:16px;gap:8px;">
+                            <li>FastAPI + SQLite 接口契约与会话/期望核心数据流</li>
+                            <li>高德代理（<span class="code-tag">≤ 2 QPS</span> 令牌桶 + 7 天网格缓存）与和风 45,000 硬熔断</li>
+                            <li>木桶短板公平算法、5 条硬底线过滤、100 分拆解与 AI 30 天打标缓存及降级</li>
+                        </ul>
+                        <div class="card-foot">
+                            <strong>可验交付件：</strong>全量 REST API、7/7 体检通过、缓存 ≤ 3s 响应、断 AI 规则降级跑通。<br>
+                            <span style="color:var(--ink-78);">FR-02 / 03 / 04 服务端</span>
+                        </div>
+                    </article>
+
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13px;">ANDROID BIZ · 采集与留存</span>
+                            <span class="team-slot" style="font-weight:700;color:var(--ink-dp);">蒋就</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:22px;">Android 端：开局采集、留存与体验</h3>
+                        <ul class="bullet-list" style="font-size:16px;gap:8px;">
+                            <li>开局配置、单机成员快录、粘贴群聊 AI 提取核对与扫码收齐进度页</li>
+                            <li>Room 本地库实现常聚搭子档案、聚会足迹、团长红黑榜与离线查看</li>
+                            <li>缺项诚实兜底组件、松绑建议交互、P2 桌面小组件及整体视觉走查</li>
+                        </ul>
+                        <div class="card-foot">
+                            <strong>可验交付件：</strong>10s 收齐意愿、2 步复用搭子、拉黑店 100% 屏蔽、飞行模式看足迹。<br>
+                            <span style="color:var(--ink-78);">FR-01 端侧 · FR-06 / 07 / 08</span>
+                        </div>
+                    </article>
+
+                    <article class="lt-card">
+                        <div class="card-top">
+                            <span class="en-track" style="font-size:13px;">H5 · DEPLOY &amp; QA</span>
+                            <span class="team-slot" style="font-weight:700;color:var(--ink-dp);">王轹文</span>
+                        </div>
+                        <h3 class="card-title" style="font-size:22px;">免装 H5、部署上线与全链路验收</h3>
+                        <ul class="bullet-list" style="font-size:16px;gap:8px;">
+                            <li>同伴免装 HTTPS 移动端网页（短码进入、地铁选点、10s 提交、防拦截引导）</li>
+                            <li>2C2G 服务器上线运维与受信任 IP SSL 证书配置，确保手机零红屏</li>
+                            <li><span class="code-tag">pytest</span> 单测、断 AI/缺字段/无解异常真机验收，统筹 PRD 与答辩演示</li>
+                        </ul>
+                        <div class="card-foot">
+                            <strong>可验交付件：</strong>评委手机扫码秒开的 HTTPS 网页（零红屏）、自动化测试与演示脚本。<br>
+                            <span style="color:var(--ink-78);">FR-01 网页端 · 部署 &amp; QA</span>
+                        </div>
+                    </article>
+                </div>
+
+                <div class="contract-bar reveal d3">
+                    <div>
+                        <div class="en-track" style="font-size:13px;color:var(--ink-78);">COLLABORATION RULES</div>
+                        <div class="cn-h2" style="font-size:23px;margin-top:4px;">四线并行<br>协作契约</div>
+                    </div>
+                    <div class="contract-cell">
+                        <h4>1. 接口契约先行</h4>
+                        <p>第 1 周由谢健豪先定死 REST JSON 与 Mock 响应，端侧与 H5 立即并行，零互相干等。</p>
+                    </div>
+                    <div class="contract-cell">
+                        <h4>2. 端侧模块解耦</h4>
+                        <p>谢卓成管地图/方案卡/海报，蒋就管开局录入与 Room 留存，目录清晰隔离几乎零冲突。</p>
+                    </div>
+                    <div class="contract-cell">
+                        <h4>3. 三条验收红线</h4>
+                        <p>王轹文守门合入质量：必过 <span class="code-tag">pytest</span> 单测、<span class="code-tag">probe_apis</span> 体检与 Debug 构建。</p>
+                    </div>
+                </div>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">双核主力扛核心攻坚，全员均有独立可演示的工程产出</span>
+                <span class="pagenum">16 / 17</span>
+            </div>
+        </section>
+
+        <!-- ===========================================
+             SLIDE 17: CLOSING BACK COVER + OPEN DISCUSSION
+             =========================================== -->
+        <section class="slide" data-title="封底收尾 · 从聚点到见面" data-note="【约 25 秒】最后回到我们的封面和封底：封面是“聚”，封底是“见”。我们做《聚点》，归根结底就是把 40 分钟的群聊拉扯，还给面对面的那一顿饭——有清晰的人群痛点、有克制的端云架构与取舍、也有 4 个人可落地的扎实分工。汇报完毕，非常期待各位老师围绕切口边界、架构取舍和分工节奏提出宝贵建议！谢谢！">
+            <div class="cover-frame">
+                <header class="cover-top reveal d1">
+                    <div class="ed-unit">
+                        <span class="ed-badge">终</span>
+                        <span class="ed-label en-it">Closing · Back Cover &amp; Open Discussion</span>
+                    </div>
+                    <div style="font-size:18px;color:var(--ink-78);"><span class="en-it">2026.12</span> · 聚点 GatherPoint</div>
+                </header>
+
+                <div class="cover-body">
+                    <div class="cover-left reveal d2">
+                        <div>
+                            <div class="cover-en">FROM GATHERPOINT TO MEETING</div>
+                            <h2 class="cn-h1" style="font-size:74px;line-height:1.16;margin-bottom:24px;">
+                                把 40 分钟的群聊拉扯<br>还给面对面的那一顿饭
+                            </h2>
+                            <p class="cover-sub" style="font-size:24px;">
+                                下一次 3–8 人相聚，不必在地图和点评之间反复横跳，也不必有人默默妥协——让每一次约局，从 10 秒透明共识开始。
+                            </p>
+                        </div>
+
+                        <div class="close-a-takeaways">
+                            <div>
+                                <div class="tk-k">01 · WHY WE BUILD</div>
+                                <div class="tk-v">解决 3–8 人熟人局的隐形委屈、团长背锅与吃完没处去的断层</div>
+                            </div>
+                            <div style="border-left:1px dashed var(--ink-32);padding-left:20px;">
+                                <div class="tk-k">02 · HOW WE DESIGN</div>
+                                <div class="tk-v">Compose+Room 端云分治 + 木桶短板算圈 + AI 受控打标降级</div>
+                            </div>
+                            <div style="border-left:1px dashed var(--ink-32);padding-left:20px;">
+                                <div class="tk-k">03 · WHY IT LANDS</div>
+                                <div class="tk-v">7/7 真数据实测通过 + 6 大风险预案 + 4 人零虚浮并行分工</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <aside class="cover-right reveal d3">
+                        <div class="en-track" style="font-size:15px;color:var(--ink-78);">SEE YOU AT THE TABLE</div>
+                        <div class="jumbo-glyph">见</div>
+                        <div class="cover-stamp">
+                            <div class="en-track" style="font-size:15px;">THANK YOU FOR LISTENING</div>
+                            <div class="cn-muted" style="font-size:18px;">感谢各位老师与同学聆听 · 欢迎指正</div>
+                        </div>
+                    </aside>
+                </div>
+
+                <footer class="close-a-discuss reveal d4">
+                    <div style="display:flex;align-items:center;gap:14px;">
+                        <span class="en-track" style="font-size:14px;color:var(--ink-78);">OPEN Q&amp;A</span>
+                        <span class="cn-h2" style="font-size:21px;">期待围绕以下方向听取评审建议</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:12px;">
+                        <span class="pill">产品切口与场景边界</span>
+                        <span class="pill-sep">·</span>
+                        <span class="pill">架构选型与设计取舍</span>
+                        <span class="pill-sep">·</span>
+                        <span class="pill">4 人分工与 P0 验收标准</span>
+                    </div>
+                </footer>
+            </div>
+            <div class="slide-spine">
+                <span class="nav-hint-inline">封面「聚」→ 封底「见」· 聚点 GatherPoint 开题评审</span>
+                <span class="pagenum">17 / 17</span>
+            </div>
+        </section>
+
+    </main>
+</div>
+
+<!-- Floating Deck Controls (outside the fixed 1920x1080 stage) -->
+<nav class="deck-controls" aria-label="演示文稿控制栏">
+    <button class="ctrl-btn" id="btnPrev" title="上一页 (←)">← 上一页</button>
+    <span class="ctrl-progress" id="progressText">01 / 17</span>
+    <button class="ctrl-btn" id="btnNext" title="下一页 (→)">下一页 →</button>
+    <button class="ctrl-btn" id="btnToc" title="全部页面目录 (G)">目录 (G)</button>
+    <button class="ctrl-btn" id="btnNotes" title="当前页口播提词 (N)">提词 (N)</button>
+    <button class="ctrl-btn" id="btnFull" title="全屏切换 (F)">全屏</button>
+    <button class="ctrl-btn" id="btnPrint" title="打印 / 导出 PDF">导出 PDF</button>
+</nav>
+
+<!-- Quick Slide Switcher Drawer -->
+<div class="toc-drawer" id="tocDrawer" role="dialog" aria-label="快速跳转目录">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #B53D2A;padding-bottom:8px;">
+        <strong style="font-size:15.5px;">聚点 GatherPoint · 开题设计评审快速跳转（共 17 页）</strong>
+        <button class="ctrl-btn" id="btnCloseToc">关闭 (Esc)</button>
+    </div>
+    <div class="toc-drawer-grid" id="tocDrawerGrid"></div>
+</div>
+
+<!-- Speaker Notes Teleprompter Drawer (N key) -->
+<aside class="notes-drawer" id="notesDrawer" aria-label="当前页口播提词">
+    <div class="notes-head">
+        <span id="notesHeader">SPEAKER NOTES · P01 / 17</span>
+        <button class="ctrl-btn" id="btnCloseNotes">隐藏 (N)</button>
+    </div>
+    <div id="notesBody"></div>
+</aside>
+
+<script>
+/* ===========================================
+   SLIDE PRESENTATION CONTROLLER
+   Handles fixed 1920×1080 stage scaling, keyboard/wheel/touch
+   navigation, TOC drawer, speaker notes drawer (N), and inline editing.
+   =========================================== */
+class SlidePresentation {
+    constructor() {
+        this.stage = document.getElementById('deckStage');
+        this.slides = Array.from(document.querySelectorAll('.slide'));
+        this.progressEl = document.getElementById('progressText');
+        this.tocDrawer = document.getElementById('tocDrawer');
+        this.tocGrid = document.getElementById('tocDrawerGrid');
+        this.notesDrawer = document.getElementById('notesDrawer');
+        this.notesHeader = document.getElementById('notesHeader');
+        this.notesBody = document.getElementById('notesBody');
+        this.btnNotes = document.getElementById('btnNotes');
+        this.currentSlide = 0;
+        this.wheelLocked = false;
+        this.touchStartX = 0;
+        this.touchStartY = 0;
+
+        this.setupStageScale();
+        this.buildTocDrawer();
+        this.setupControls();
+        this.setupKeyboardNav();
+        this.setupWheelNav();
+        this.setupTouchNav();
+        this.setupSlideLinks();
+
+        const hashIdx = parseInt(location.hash.replace('#', ''), 10);
+        this.showSlide(Number.isFinite(hashIdx) && hashIdx >= 1 ? hashIdx - 1 : 0);
+    }
+
+    setupStageScale() {
+        const scaleStage = () => {
+            const factor = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+            const x = (window.innerWidth - 1920 * factor) / 2;
+            const y = (window.innerHeight - 1080 * factor) / 2;
+            this.stage.style.transform = `translate(${x}px, ${y}px) scale(${factor})`;
+        };
+        scaleStage();
+        window.addEventListener('resize', scaleStage);
+    }
+
+    buildTocDrawer() {
+        this.tocGrid.innerHTML = '';
+        this.slides.forEach((slide, idx) => {
+            const btn = document.createElement('button');
+            btn.className = 'toc-jump-btn';
+            const num = String(idx + 1).padStart(2, '0');
+            btn.textContent = `${num} · ${slide.dataset.title || '第 ' + num + ' 页'}`;
+            btn.addEventListener('click', () => {
+                this.showSlide(idx);
+                this.tocDrawer.classList.remove('open');
+            });
+            this.tocGrid.appendChild(btn);
+        });
+    }
+
+    toggleNotes() {
+        const isOpen = this.notesDrawer.classList.toggle('open');
+        this.btnNotes.classList.toggle('active', isOpen);
+    }
+
+    setupControls() {
+        document.getElementById('btnPrev').addEventListener('click', () => this.showSlide(this.currentSlide - 1));
+        document.getElementById('btnNext').addEventListener('click', () => this.showSlide(this.currentSlide + 1));
+        document.getElementById('btnToc').addEventListener('click', () => this.tocDrawer.classList.toggle('open'));
+        document.getElementById('btnCloseToc').addEventListener('click', () => this.tocDrawer.classList.remove('open'));
+        this.btnNotes.addEventListener('click', () => this.toggleNotes());
+        document.getElementById('btnCloseNotes').addEventListener('click', () => this.toggleNotes());
+        document.getElementById('btnPrint').addEventListener('click', () => window.print());
+        document.getElementById('btnFull').addEventListener('click', () => {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen?.();
+            } else {
+                document.exitFullscreen?.();
+            }
+        });
+    }
+
+    setupSlideLinks() {
+        document.querySelectorAll('[data-jump]').forEach((el) => {
+            el.addEventListener('click', () => {
+                if (document.body.classList.contains('editing-active')) return;
+                const target = parseInt(el.dataset.jump, 10);
+                if (Number.isFinite(target)) this.showSlide(target);
+            });
+        });
+    }
+
+    setupKeyboardNav() {
+        window.addEventListener('keydown', (e) => {
+            if (e.target.isContentEditable) return;
+
+            if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+                e.preventDefault();
+                this.showSlide(this.currentSlide + 1);
+            } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+                e.preventDefault();
+                this.showSlide(this.currentSlide - 1);
+            } else if (e.key === 'Home') {
+                e.preventDefault();
+                this.showSlide(0);
+            } else if (e.key === 'End') {
+                e.preventDefault();
+                this.showSlide(this.slides.length - 1);
+            } else if (e.key === 'g' || e.key === 'G') {
+                e.preventDefault();
+                this.tocDrawer.classList.toggle('open');
+            } else if (e.key === 'n' || e.key === 'N') {
+                e.preventDefault();
+                this.toggleNotes();
+            } else if (e.key === 'Escape') {
+                this.tocDrawer.classList.remove('open');
+                this.notesDrawer.classList.remove('open');
+                this.btnNotes.classList.remove('active');
+            } else if (e.key === 'f' || e.key === 'F') {
+                e.preventDefault();
+                document.getElementById('btnFull').click();
+            }
+        });
+    }
+
+    setupWheelNav() {
+        window.addEventListener('wheel', (e) => {
+            if (this.tocDrawer.classList.contains('open')) return;
+            if (this.notesDrawer.contains(e.target)) return;
+            if (this.wheelLocked || Math.abs(e.deltaY) < 28) return;
+            this.wheelLocked = true;
+            if (e.deltaY > 0) this.showSlide(this.currentSlide + 1);
+            else this.showSlide(this.currentSlide - 1);
+            setTimeout(() => { this.wheelLocked = false; }, 380);
+        }, { passive: true });
+    }
+
+    setupTouchNav() {
+        window.addEventListener('touchstart', (e) => {
+            if (!e.touches.length) return;
+            this.touchStartX = e.touches[0].clientX;
+            this.touchStartY = e.touches[0].clientY;
+        }, { passive: true });
+
+        window.addEventListener('touchend', (e) => {
+            if (!e.changedTouches.length) return;
+            const dx = e.changedTouches[0].clientX - this.touchStartX;
+            const dy = e.changedTouches[0].clientY - this.touchStartY;
+            if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) {
+                if (dx < 0) this.showSlide(this.currentSlide + 1);
+                else this.showSlide(this.currentSlide - 1);
+            }
+        }, { passive: true });
+    }
+
+    showSlide(index) {
+        this.currentSlide = Math.max(0, Math.min(index, this.slides.length - 1));
+        this.slides.forEach((slide, i) => {
+            const active = i === this.currentSlide;
+            slide.classList.toggle('active', active);
+            slide.classList.toggle('visible', active);
+        });
+        const cur = String(this.currentSlide + 1).padStart(2, '0');
+        const total = String(this.slides.length).padStart(2, '0');
+        this.progressEl.textContent = `${cur} / ${total}`;
+        history.replaceState(null, '', `#${this.currentSlide + 1}`);
+
+        const activeSlide = this.slides[this.currentSlide];
+        this.notesHeader.textContent = `口播提词 · P${cur} / ${total} · ${activeSlide.dataset.title || ''}`;
+        this.notesBody.textContent = activeSlide.dataset.note || '本页暂无提词。';
+
+        Array.from(this.tocGrid.children).forEach((btn, i) => {
+            btn.classList.toggle('current', i === this.currentSlide);
+        });
+    }
+}
+
+/* ===========================================
+   INLINE TEXT EDITOR (JS HOTZONE + LOCALSTORAGE)
+   =========================================== */
+class InlineDeckEditor {
+    constructor() {
+        this.storageKey = 'gatherpoint-direction-deck-edits-v3';
+        this.isActive = false;
+        this.editableSelector = 'h1, h2, h3, h4, p, li, td, .pill, .rect-tag, .info-v, .stat-cell .v, .kpi-num, .kpi-lbl, .kpi-sub, .pain-quote, .chat-box, .reason-box div, .team-slot, .tk-v';
+        this.elements = Array.from(document.querySelectorAll(this.editableSelector));
+        this.originals = this.elements.map((el) => el.innerHTML);
+
+        this.editToggle = document.getElementById('editToggle');
+        this.editToolbar = document.getElementById('editToolbar');
+        this.hotzone = document.querySelector('.edit-hotzone');
+        this.hideTimeout = null;
+
+        this.restoreSavedEdits();
+        this.bindEvents();
+    }
+
+    bindEvents() {
+        this.editToggle.addEventListener('click', () => this.toggleEditMode());
+        this.hotzone.addEventListener('click', () => this.toggleEditMode());
+
+        this.hotzone.addEventListener('mouseenter', () => {
+            clearTimeout(this.hideTimeout);
+            this.editToggle.classList.add('show');
+        });
+        this.hotzone.addEventListener('mouseleave', () => {
+            this.hideTimeout = setTimeout(() => {
+                if (!this.isActive) this.editToggle.classList.remove('show');
+            }, 400);
+        });
+        this.editToggle.addEventListener('mouseenter', () => clearTimeout(this.hideTimeout));
+        this.editToggle.addEventListener('mouseleave', () => {
+            this.hideTimeout = setTimeout(() => {
+                if (!this.isActive) this.editToggle.classList.remove('show');
+            }, 400);
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if ((e.key === 'e' || e.key === 'E') && !e.target.isContentEditable) {
+                e.preventDefault();
+                this.toggleEditMode();
+            } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && this.isActive) {
+                e.preventDefault();
+                this.exportHtml();
+            }
+        });
+
+        document.getElementById('btnExportHtml').addEventListener('click', () => this.exportHtml());
+        document.getElementById('btnResetEdit').addEventListener('click', () => this.resetEdits());
+
+        this.elements.forEach((el) => {
+            el.addEventListener('input', () => this.saveEdits());
+        });
+    }
+
+    toggleEditMode() {
+        this.isActive = !this.isActive;
+        document.body.classList.toggle('editing-active', this.isActive);
+        this.editToggle.classList.toggle('active', this.isActive);
+        this.editToolbar.classList.toggle('active', this.isActive);
+        this.editToggle.textContent = this.isActive ? '退出编辑 (E)' : '编辑文案 (E)';
+        this.elements.forEach((el) => {
+            el.setAttribute('contenteditable', this.isActive ? 'true' : 'false');
+        });
+    }
+
+    saveEdits() {
+        const snapshot = this.elements.map((el) => el.innerHTML);
+        try { localStorage.setItem(this.storageKey, JSON.stringify(snapshot)); } catch (_) {}
+    }
+
+    restoreSavedEdits() {
+        try {
+            const raw = localStorage.getItem(this.storageKey);
+            if (!raw) return;
+            const snapshot = JSON.parse(raw);
+            if (Array.isArray(snapshot) && snapshot.length === this.elements.length) {
+                snapshot.forEach((html, i) => { this.elements[i].innerHTML = html; });
+            }
+        } catch (_) {}
+    }
+
+    resetEdits() {
+        localStorage.removeItem(this.storageKey);
+        this.originals.forEach((html, i) => { this.elements[i].innerHTML = html; });
+    }
+
+    exportHtml() {
+        const wasEditing = this.isActive;
+        if (wasEditing) this.toggleEditMode();
+        const blob = new Blob(['<!DOCTYPE html>\n' + document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'gatherpoint-direction-deck.html';
+        a.click();
+        URL.revokeObjectURL(url);
+        if (wasEditing) this.toggleEditMode();
+    }
+}
+
+new SlidePresentation();
+new InlineDeckEditor();
+</script>
+</body>
+</html>

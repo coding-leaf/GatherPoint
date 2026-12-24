@@ -1,0 +1,3652 @@
+openapi: 3.1.0
+info:
+  title: GatherPoint（聚点）REST API Contract
+  version: 2.2.0
+  summary: 面向 3–8 人熟人小团体的日常出行、全服务业聚会决策与多模态本地生活 AI 助手接口契约（OpenAPI 3.1.0 单一真源）
+  description: |
+    本契约是 Android 客户端（`com.gatherpoint.mvp`，4 Tab：`出行` · `聚点` · `AI 助手` · `足迹`）、同伴免装两态 H5（`web/`）与轻量服务端（`server/` FastAPI 双轨后端）之间的唯一机器可读接口规范。
+
+    ### 全链路硬约定
+    1. **坐标系**：所有经纬度统一采用高德原生 **GCJ-02**，严禁混入 WGS-84。v2.2.0 新增端点统一使用公共对象 `Gcj02Point`（`{gcj02_lat, gcj02_lng, crs}`）；既有端点保留扁平 `gcj02_*` 字段以维持最小变更兼容。
+    2. **时间与单位**：所有时间戳统一带时区 ISO-8601（如 `2026-12-25T18:30:00+08:00`）；步行时长显式使用 `walk_seconds`（秒），通勤耗时使用 `duration_minutes`（分钟），距离使用 `distance_meters`（米）。
+    3. **多凭证鉴权**：
+       - 组织者管理接口须携带 `X-Organizer-Token`；
+       - 同伴免装 H5 使用 10 位去易混 Base32 `share_code` 访问脱敏公开端点；
+       - `X-Device-Id`（Android 首装生成 UUIDv4，存 DataStore）覆盖 Tab 1 `Travel`、Tab 3 `Assistant` 及 `/api/v1/geo/search`（配合 Nginx IP 限流防刷）；
+       - 既有 H5 表单提交与 4 态签到继续强制要求 `Idempotency-Key` 防重复写入。
+    4. **诚实兜底与缓存回显**：高德约 35% 商家缺 `avg_cost`/`opentime_raw`、约 45% 缺 `photo_urls`，缺失字段严格返回 `null` 或 `[]`，绝不填 `0` 或编造假数据；`CacheMeta` 明示缓存命中与更新时间，外部接口熔断/超限时支持 `is_stale=true` 真实旧缓存回显（严禁假数据 Mock）。
+    5. **错误与降级**：非 2xx 响应统一返回 `ErrorResponse`（封闭枚举 `code`）；LLM 异常、视觉不可用、和风熔断等可恢复退化返回 `200` 并显式列出 `degradations[]`（SSE 流则下发 `degradation` 事件）。
+    6. **多模态阅后即焚不落盘**：`POST /api/v1/ai/parse-chat-image`、`POST /api/v1/ai/chat/stream`（带图时）与 `POST /api/v1/ai/menu/analyze` 均采用 `multipart/form-data`，上传图片严格限制 `≤ 4 MB`，经 JPEG/PNG/WebP 魔数校验后仅驻留进程内存（`bytearray`），请求结束 `finally` 清零，严禁写入磁盘或图像日志。
+    7. **AI 权限红线与视觉模型**：默认 `LLM_MODEL=deepseek-flash`（原生视觉输入已确认支持，保留 `LLM_VISION_UNAVAILABLE` 运行期降级）。AI 仅允许调用只读工具并返回经过核验的真实高德 `poi_id`，严禁幻觉编店；任何创建/修改聚会操作必须通过 `session_draft` 草案卡由用户点击确认后，由客户端调用业务 REST API 执行（Human-in-the-Loop）。
+    8. **聚会生命周期与读时懒结束**：`CONFIRMED → COMPLETED` 支持组织者手动 `PATCH`，并在 `GET /api/v1/sessions/{session_id}` 与 `GET /api/v1/public/sessions/{share_code}` 读取时自动检查 `now > target_time + 12h` 执行懒切换（零后台调度器）；`COMPLETED` 状态下 H5 态 2 仅展示只读回顾与导航（隐藏签到与报桌号操作），签到接口硬返 `409 SESSION_LOCKED`。
+
+servers:
+  - url: https://{host}
+    description: 2C2G 生产/测试服务器（配置受信任 IP SSL 证书）
+    variables:
+      host:
+        default: 127.0.0.1
+  - url: http://127.0.0.1:8000
+    description: 本地 FastAPI 真实开发实例（拒绝假数据 Mock）
+
+tags:
+  - name: System
+    description: 服务健康检查与外部配额/熔断可观测状态
+  - name: Geo
+    description: 锁城手动确认地标搜索（严禁打字实时联想）
+  - name: Sessions
+    description: 聚会局生命周期管理、12h 读时懒结束与定案锁定（团长私匙鉴权）
+  - name: Participants
+    description: 组织者成员期望录入、批量导入与微信群聊文字 AI 提取
+  - name: PublicH5
+    description: 同伴免装两态 H5 公开接口（态 1 填表+确认卡 / 态 2 定案导航与 4 态轻签到或只读回顾）
+  - name: Planning
+    description: 异步方案生成 Job、阶段轮询、候选池零外呼「换一家」换店与聚中临时加场
+  - name: Travel
+    description: Tab 1 日常出行简报（含 2026 调休/预警/2h 5m 降水）、同城出行比价与双锚点周边便民
+  - name: Assistant
+    description: Tab 3 多模态生活对话 SSE（7 天记忆回读与清空）、无会话绑定的群聊截图建局解析与拍菜单参谋
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      operationId: getHealth
+      summary: 服务健康检查与外部配额/熔断状态
+      description: |
+        校验 SQLite WAL 连接，返回 `amap:search`、`amap:lbs`、`qweather:weather`、`llm` 等外部依赖的日/月配额使用情况与熔断开关状态，不返回任何敏感密钥。
+      responses:
+        '200':
+          description: 服务正常或部分外部能力处于降级/熔断态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /api/v1/geo/search:
+    post:
+      tags: [Geo]
+      operationId: searchGeoLandmarks
+      summary: 手动确认触发的锁城地标搜索（Top 5）
+      description: |
+        供组织者录入出发地、Tab 1 出行选点、首装建常聚搭子档案或同伴 H5 点击「搜索地标」按钮时调用（**严禁前端绑定 oninput 打字联想**）。
+        服务端统一调用高德 POI 2.0 `/v5/place/text` 并强制传递 `region={city}` 与 `city_limit=true` 锁死目标城市，优先命中 `geo_search_cache`（30 天），返回最多 5 条核验过的 GCJ-02 候选地标与可选 `cache` 元数据。
+      security:
+        - OrganizerTokenAuth: []
+        - ShareCodeHeaderAuth: []
+        - DeviceIdHeaderAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GeoSearchRequest'
+      responses:
+        '200':
+          description: 候选地标列表（0–5 条）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeoSearchResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+        '503':
+          $ref: '#/components/responses/QuotaExceededError'
+
+  /api/v1/sessions:
+    post:
+      tags: [Sessions]
+      operationId: createSession
+      summary: 创建新聚会局
+      description: 生成唯一 `session_id`、10 位 Base32 公开 `share_code` 与仅返回一次的团长私匙 `organizer_token`（服务端仅存 SHA-256 哈希）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSessionResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/sessions/{session_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+    get:
+      tags: [Sessions]
+      operationId: getSessionDetail
+      summary: 获取聚会局完整详情（组织者视图，含 12h 读时懒结束）
+      description: |
+        返回会话配置、全部成员期望明细、`planning_version`、最新天气快照、最近一次生成任务及已选定案 ID。
+        **读时懒切换**：若当前会话为 `CONFIRMED` 且 `now > target_time + 12h`，服务端在返回前幂等将其推进为 `COMPLETED`（零后台调度器），Android 端检测到 `COMPLETED` 后自动在本地 Room 生成足迹记录。
+      security:
+        - OrganizerTokenAuth: []
+      responses:
+        '200':
+          description: 聚会局完整详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetailResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    patch:
+      tags: [Sessions]
+      operationId: updateSession
+      summary: 修改聚会配置或手动标记聚会完成
+      description: |
+        - `COLLECTING` / `GENERATED` 状态下可修改 `title`、`city`、`target_time`、`time_slot`、`mode`；其中修改 `city`、`target_time`、`time_slot` 或 `mode` 任一算图字段时自动递增 `planning_version`（使既有方案标为 `is_stale=true`）；
+        - `CONFIRMED` 状态下禁止改配置（返 `409 SESSION_LOCKED`），仅允许将 `status` 手动推进为 `COMPLETED`（聚后自动/手动收尾归入足迹）；`COMPLETED` 状态重复提交 `COMPLETED` 幂等返回 `200`。
+      security:
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSessionRequest'
+      responses:
+        '200':
+          description: 更新后的会话详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionDetailResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/sessions/{session_id}/confirm:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+    post:
+      tags: [Sessions]
+      operationId: confirmSessionPlan
+      summary: 团长确认定案并锁定会话
+      description: |
+        在 `BEGIN IMMEDIATE` 事务内将最新成功 Job 下指定 `plan_id` 锁定为最终方案，会话状态推进为 `CONFIRMED`，冻结 `confirmed_snapshot_json` 供同伴 H5 态 2 只读邀请卡展示与 Android 本地 Room 离线快照同步。
+        定案后同伴 H5 填表提交接口硬返 `409 SESSION_LOCKED`。若已处于 `CONFIRMED`：确认同一 `plan_id` 幂等返回 `200`，确认不同 `plan_id` 返 `409 SESSION_LOCKED`；对历史过期 Job 的 `plan_id` 返 `409`。
+      security:
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmPlanRequest'
+      responses:
+        '200':
+          description: 定案成功，返回完整方案及脱敏公共快照
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmPlanResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/v1/sessions/{session_id}/participants:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+    post:
+      tags: [Participants]
+      operationId: addParticipant
+      summary: 组织者单条录入成员期望
+      description: 使用 `BEGIN IMMEDIATE` 事务校验状态（非 `CONFIRMED`/`COMPLETED`）及总人数 `< 8` 后写入并递增 `planning_version`。
+      security:
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParticipantUpsertRequest'
+      responses:
+        '201':
+          description: 添加成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParticipantMutationResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/sessions/{session_id}/participants/batch:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+    post:
+      tags: [Participants]
+      operationId: batchAddParticipants
+      summary: 批量录入成员期望（搭子档案 1 秒复用 / 群聊文字或截图提取核对确认）
+      description: |
+        在 `BEGIN IMMEDIATE` 单事务内先验会话状态（仅 `COLLECTING`/`GENERATED`）与全部入参合法性（`1..8` 条）；
+        `replace_existing=true` 时在校验通过后再清空旧成员并整组写入（任一失败整事务回滚），完成后递增 `planning_version`。
+        来自群聊截图识别的草案核对确认入库时，客户端应标记 `source: CHAT_IMAGE_AI`。
+      security:
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchParticipantsRequest'
+      responses:
+        '201':
+          description: 批量写入成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchParticipantsResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/sessions/{session_id}/participants/{participant_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+      - $ref: '#/components/parameters/ParticipantIdPath'
+    patch:
+      tags: [Participants]
+      operationId: updateParticipant
+      summary: 组织者修改单条成员期望
+      security:
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParticipantPatchRequest'
+      responses:
+        '200':
+          description: 修改成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParticipantMutationResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Participants]
+      operationId: deleteParticipant
+      summary: 组织者删除单条成员期望
+      security:
+        - OrganizerTokenAuth: []
+      responses:
+        '200':
+          description: 删除成功，返回最新 `planning_version`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParticipantDeleteResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/v1/sessions/{session_id}/parse-chat:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+    post:
+      tags: [Participants]
+      operationId: parseWeChatText
+      summary: 粘贴微信群聊文本 AI 提取成员期望草案
+      description: |
+        仅解析并返回草案列表供组织者核对微调，**不直接落库**（核对后由客户端调用 `/participants/batch` 确认入库，并标记 `source: CHAT_AI`）。
+        对提取出的出发地文本尝试锁城地理编码补齐 GCJ-02 坐标；若 LLM 不可用或超时，返回 `200`、空 `drafts` 及 `degradations: ["LLM_UNAVAILABLE_FALLBACK_RULES"]`（或超时码），引导降级为手动录入。
+      security:
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParseChatRequest'
+      responses:
+        '200':
+          description: 解析草案（含可能的降级标记与未解析坐标提示）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParseChatResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/public/sessions/{share_code}:
+    parameters:
+      - $ref: '#/components/parameters/ShareCodePath'
+    get:
+      tags: [PublicH5]
+      operationId: getPublicSession
+      summary: 同伴免装两态 H5 公开视图（态 1 填表+确认卡 / 态 2 定案导航与轻签到或只读回顾）
+      description: |
+        严格隐私脱敏且采用免投票**两态 H5** 契约：
+        - 任何状态下均**不返回**他人精确出发坐标、个人预算上限、个人硬忌口明细、群聊原文、团长红黑榜与 `organizer_token`；
+        - **读时懒切换**：若会话为 `CONFIRMED` 且 `now > target_time + 12h`，服务端返回前幂等将其推进为 `COMPLETED`（零后台调度器）；
+        - **态 1（`COLLECTING` / `GENERATED`）**：展示 10 秒填期望表单与「已提交给团长」确认卡（含 6 热门地铁站快选芯片与微信内打开引导条）；若 `status == GENERATED`，响应体附加 `has_draft_plans: true` 仅作轻量进度提示，不下发备选方案列表；
+        - **态 2（`CONFIRMED` / `COMPLETED`）**：携带冻结 `confirmed_plan`（含高德自适应导航 URI、商家地址与顺路搭子提示）；
+          - `CONFIRMED`：前端展示导航、4 态轻签到胶囊与报桌号输入框（可调 `PUT /checkin`）；
+          - `COMPLETED`：前端进入**只读回顾模式**，保留商家地址与一键导航，**隐藏签到与报桌号操作控件**（此时 `PUT /checkin` 亦硬返 `409 SESSION_LOCKED`）。
+      responses:
+        '200':
+          description: 脱敏公开聚会视图
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicSessionResponse'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '410':
+          $ref: '#/components/responses/ExpiredError'
+
+  /api/v1/public/sessions/{share_code}/participants:
+    parameters:
+      - $ref: '#/components/parameters/ShareCodePath'
+      - $ref: '#/components/parameters/IdempotencyKeyHeader'
+    post:
+      tags: [PublicH5]
+      operationId: submitPublicParticipant
+      summary: 同伴免装 H5 提交或更新自身期望
+      description: |
+        必填 `Idempotency-Key`（由 H5 存入 `localStorage`），在 `BEGIN IMMEDIATE` 事务内严格按以下顺序执行：
+        1. 校验短码未过期（否则 `410 SESSION_EXPIRED`）且状态非 `CONFIRMED`/`COMPLETED`（否则 `409 SESSION_LOCKED`）；
+        2. **先按 `(session_id, idempotency_key)` 查是否已存在记录**：若存在则更新自身记录并递增 `planning_version`（即使当前已满 8 人仍放行自改，`updated=true`）；
+        3. 若不存在则校验当前人数 `< 8`（否则 `409 PARTICIPANT_LIMIT_REACHED`）后插入并递增 `planning_version`（`updated=false`）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicParticipantSubmitRequest'
+      responses:
+        '200':
+          description: 同伴提交或更新成功（仅回显自身记录摘要，不暴露他人隐私）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicParticipantSubmitResponse'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '410':
+          $ref: '#/components/responses/ExpiredError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+
+  /api/v1/public/sessions/{share_code}/checkin:
+    parameters:
+      - $ref: '#/components/parameters/ShareCodePath'
+      - $ref: '#/components/parameters/IdempotencyKeyHeader'
+    put:
+      tags: [PublicH5]
+      operationId: upsertSessionCheckin
+      summary: 赴约 4 态轻签到与报桌号（仅 CONFIRMED 可用，纯点击禁 GPS）
+      description: |
+        **仅 `CONFIRMED` 状态允许签到**（`COLLECTING`/`GENERATED` 或已结束 `COMPLETED` 均返 `409 SESSION_LOCKED`；超 7 天返 `410 SESSION_EXPIRED`）。
+        在 `BEGIN IMMEDIATE` 事务内**先按 `(session_id, Idempotency-Key)` 查是否已签到**：存在则幂等更新本人到达状态（未出发/在路上/5分钟到/已落座）及可选 40 字桌号暗号；不存在则校验 `COUNT(*) < 8`（否则返 `409 PARTICIPANT_LIMIT_REACHED`）后再插入，返回最新全员签到列表（最多 8 条）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckinUpsertRequest'
+      responses:
+        '200':
+          description: 签到更新成功，返回全员签到状态板
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckinBoardResponse'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '410':
+          $ref: '#/components/responses/ExpiredError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/sessions/{session_id}/generate:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+    post:
+      tags: [Planning]
+      operationId: startPlanGeneration
+      summary: 触发异步公平选圈与方案生成（含红黑榜透传与过约束松绑）
+      description: |
+        - 至少须有 **3 位活跃成员（`is_active == true`）**参与计算（否则返 `422 INSUFFICIENT_PARTICIPANTS`）；
+        - **幂等防连点**：若当前会话已有 `QUEUED`/`RUNNING` 任务直接复用返回原 `job_id`；若 `force_recalculate=false` 且请求指纹（`city + target_time + time_slot + mode + planning_version + active_participant_ids + whitelist + blacklist + relaxation_patch`）与最近成功 Job 一致，直接秒返该已完成 `job_id`；
+        - 客户端通过 `whitelist_poi_ids` / `blacklist_poi_ids` 临时透传 Room 本地红黑榜，服务端仅用于当次加权/100%屏蔽，不持久化为云端用户画像；
+        - 若因过约束触发 `CONFLICT`，前端可将 `relaxation_options[].patch_payload` 原样放入 `relaxation_patch` 重新调用本接口。
+      security:
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GeneratePlansRequest'
+      responses:
+        '202':
+          description: 任务已受理（或已命中同指纹完成态）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationJobResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/QuotaExceededError'
+
+  /api/v1/sessions/{session_id}/jobs/{job_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+      - $ref: '#/components/parameters/JobIdPath'
+    get:
+      tags: [Planning]
+      operationId: getGenerationJob
+      summary: 轮询异步方案生成进度与结果
+      description: |
+        客户端按 `poll_after_ms`（推荐 1s→2s 退避、总计封顶 45s）轮询：
+        - `QUEUED`/`RUNNING`：返回真实后端阶段 `stage` 与 `progress_percent`；
+        - `SUCCEEDED`：直接内联 `result`（天气、候选商圈、Top 2–3 套方案、`is_stale` 与 `degradations[]`），省去二次拉取；
+        - `CONFLICT`：返回 `conflict`（含冲突原因与结构化 `relaxation_options[]`）；
+        - `FAILED`：返回结构化 `error`。
+      security:
+        - OrganizerTokenAuth: []
+      responses:
+        '200':
+          description: 任务实时状态与终态负载
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationJobResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/sessions/{session_id}/plans:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+    get:
+      tags: [Planning]
+      operationId: getSessionPlans
+      summary: 获取聚会局当前已生成的候选商圈与方案列表
+      description: 用于重进结果页、复制比选文案发群或切换候选商圈查看，返回最新一次成功生成的商圈、方案、`is_stale` 标志与降级提示。
+      security:
+        - OrganizerTokenAuth: []
+      responses:
+        '200':
+          description: 方案结果集合
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlansResultBundle'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/sessions/{session_id}/plans/{plan_id}/swap:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+      - $ref: '#/components/parameters/PlanIdPath'
+    post:
+      tags: [Planning]
+      operationId: swapPlanPoi
+      summary: 单站「换一家」换店（纯候选池读库重算，0 外部 API 消耗）
+      description: |
+        由方案卡显式 `48dp`「换一家」按钮触发。在 `BEGIN IMMEDIATE` 事务内复核会话状态仍为 `GENERATED`（防与 `confirm` 并发竞态），并基于 `generation_jobs.effective_constraints_json` 与 `candidate_pool_json` 纯读库切出下一家满足联合预算与雨天步行约束的真实备选店，确定性重算并落库总人均、`same_mall_complex`（须双非空 `indoor_cpid` 相等，单吃恒 `false`）、`walk_seconds_between`、透明拆解分与理由。
+        - 对 `DINING_ONLY` 方案请求 `target=AFTER` 返回 `422 VALIDATION_ERROR`；
+        - **严禁触发任何高德或 LLM 外部网络调用**；候选池耗尽时返 `409 NO_MORE_SWAP_CANDIDATES`。
+      security:
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwapPlanRequest'
+      responses:
+        '200':
+          description: 换店后的更新方案与剩余候选数量
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwapPlanResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/sessions/{session_id}/after-party:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+    post:
+      tags: [Planning]
+      operationId: getAfterPartySuggestions
+      summary: 聚中「临时加场」续摊快捞（透传本地红黑榜、纯读定案商圈缓存池，0 额外高德搜索配额）
+      description: |
+        仅 `CONFIRMED` 状态可用。接受客户端从本地 Room 临时透传的 `blacklist_poi_ids` / `whitelist_poi_ids`（不上云持久化），围绕已定案正餐商家的 GCJ-02 坐标，直接读取服务端既有 `hub_grid_cache` 与 `cached_poi_profiles` 中距离 `≤ 500m`（雨天）或 `≤ 800m`（晴天）的室内娱乐与轻社交真店（先剔除已选店与黑名单，再按红榜/同商场/步行秒数排序），返回最多 5 家，**严禁触发新的高德搜索调用**。
+      security:
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AfterPartyRequest'
+      responses:
+        '200':
+          description: 临时加场推荐列表（0–5 家）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AfterPartyResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/travel/briefing:
+    get:
+      tags: [Travel]
+      operationId: getTravelBriefing
+      summary: Tab 1 每日出行简报（2026 调休胶囊、预警、实况、2h 5m 降水与生活指数）
+      description: |
+        按 `city` 与可选 `gcj02_lat`/`gcj02_lng` 返回紧凑出门决策卡所需全部字段。
+        - `holiday` 来自服务端本地 `chinesecalendar` 离线计算（2026 节假日/调休，**零外部 API 消耗**）；
+        - 天气预警、实况、2h 分钟级降水与生活指数走和风天气专属 `API Host` 并受 `geohash5/6` 分级缓存与日/月硬熔断保护；
+        - **熔断/异常诚实降级**：当和风天气触发配额熔断或上游超时时，仍返回 `200`，优先回显真实旧缓存（`cache.is_stale=true`）或将天气字段置 `null`，同时保持本地 `holiday` 完整可用并在 `degradations[]` 列出原因。
+      security:
+        - DeviceIdHeaderAuth: []
+      parameters:
+        - name: city
+          in: query
+          required: true
+          description: 目标城市名称（如 `杭州市`）
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 32
+        - name: gcj02_lat
+          in: query
+          required: false
+          description: 可选：GCJ-02 纬度（须与 `gcj02_lng` 成对传入，用于精准 2h 5m 降水与预警）
+          schema:
+            type: number
+            format: double
+            minimum: -90
+            maximum: 90
+        - name: gcj02_lng
+          in: query
+          required: false
+          description: 可选：GCJ-02 经度（须与 `gcj02_lat` 成对传入）
+          schema:
+            type: number
+            format: double
+            minimum: -180
+            maximum: 180
+      responses:
+        '200':
+          description: 出行简报数据（含可能的真实旧缓存或部分降级标记）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TravelBriefingResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+
+  /api/v1/travel/commute:
+    post:
+      tags: [Travel]
+      operationId: compareCommuteOptions
+      summary: Tab 1 同城起终点出行比价（1 主推 + 多备选）
+      description: |
+        使用显式 `Gcj02Point` 起终点比较地铁公交、打车、自驾、骑行/小电驴或步行方案。
+        服务端优先命中 `commute_cache`（按网格与时段桶缓存），对缺失渠道在 `degradations[]` 诚实标注（如 `AMAP_TRANSIT_UNAVAILABLE`、`AMAP_BICYCLING_UNAVAILABLE`），并返回可直接拉起高德 App 的 `amap_nav_uri`。
+      security:
+        - DeviceIdHeaderAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TravelCommuteRequest'
+      responses:
+        '200':
+          description: 出行比价结果（1 套主推方案 + 备选方案列表）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TravelCommuteResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+        '503':
+          $ref: '#/components/responses/QuotaExceededError'
+
+  /api/v1/travel/nearby:
+    post:
+      tags: [Travel]
+      operationId: searchNearbyFacilities
+      summary: Tab 1 / 定案详情双锚点周边便民查询
+      description: |
+        支持显式双锚点（`DESTINATION` 目的地周边 / `CURRENT_LOCATION` 我当前附近）查询停车场、24h 药店、充电桩或公厕。
+        服务端按 `geohash6 + category` 缓存以保护高德配额；高德缺失营业时间时 `opentime_display` 诚实返回 `"营业时间建议致电确认"`。
+      security:
+        - DeviceIdHeaderAuth: []
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TravelNearbyRequest'
+      responses:
+        '200':
+          description: 周边便民设施列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TravelNearbyResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+        '503':
+          $ref: '#/components/responses/QuotaExceededError'
+
+  /api/v1/ai/parse-chat-image:
+    post:
+      tags: [Assistant]
+      operationId: parseWeChatScreenshot
+      summary: 微信群聊截图多模态解析草案（不绑定 session_id，避免空聚会）
+      description: |
+        独立于具体聚会局，支持用户在未建局前直接上传微信群聊截图，由 `LLM_MODEL=deepseek-flash` 原生视觉能力提取成员期望草案（`ParticipantDraft[]`）与标题/模式建议。
+        - **防止产生空局**：确认草案后，客户端再调用 `POST /api/v1/sessions` + `POST /api/v1/sessions/{id}/participants/batch`（标记 `source: CHAT_IMAGE_AI`）；
+        - **阅后即焚不落盘**：`image` 限制 `≤ 4 MB` 且须通过 JPEG/PNG/WebP 魔数校验，服务端仅驻留内存 `bytearray`，处理结束 `finally` 清零，严禁落盘与写日志；
+        - 若传了可选 `session_id` 作为既有聚会上下文提示，则须同时携带有效 `X-Organizer-Token`。
+      security:
+        - DeviceIdHeaderAuth: []
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ParseChatImageForm'
+      responses:
+        '200':
+          description: 解析出的成员草案与建局建议（含可能的降级标记）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParseChatImageResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLargeError'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaTypeError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+        '503':
+          $ref: '#/components/responses/QuotaExceededError'
+
+  /api/v1/ai/chat/stream:
+    post:
+      tags: [Assistant]
+      operationId: streamAssistantChat
+      summary: Tab 3 多模态生活对话 SSE 流式核查（支持文本 + 可选本地生活图片）
+      description: |
+        基于 `LLM_MODEL=deepseek-flash` 与 LangGraph（独立 `data/langgraph_checkpoints.db`，按 `X-Device-Id` 隔离，7 天记忆 TTL）提供实时流式核查问答。
+        - **支持多模态本地生活图**：可选上传 `image`（`≤ 4 MB`，JPEG/PNG/WebP 魔数校验，纯内存阅后即焚不落盘），覆盖群聊截图、菜单、餐厅、菜品、商家截图与出行图片；
+        - **严格 Human-in-the-Loop**：LangGraph **仅挂载只读工具**（天气、高德真实 POI、出行比价、聚会详情只读查询）；当识别到建局/改局意图时仅下发 `session_draft` 事件草案卡，绝不自动写入业务库，须用户点击确认后由客户端调用 `POST /api/v1/sessions` 或 `PATCH /api/v1/sessions/{session_id}`；
+        - **无幻觉编店**：`poi_cards` 事件仅包含高德真实核验 `poi_id`；
+        - **不支持 SSE `Last-Event-ID` 断点续传**：若流中断，客户端展示友好提示并提供重试或调用 `GET /api/v1/ai/threads/{thread_id}` 回读历史。
+      security:
+        - DeviceIdHeaderAuth: []
+        - DeviceIdHeaderAuth: []
+          OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssistantChatStreamForm'
+      responses:
+        '200':
+          description: 'SSE 事件流（`Content-Type: text/event-stream`），每帧 `event` 与 `data` JSON 严格匹配 `AiStreamEvent` 联合模型'
+          headers:
+            Cache-Control:
+              description: 禁用代理与客户端缓存
+              schema:
+                type: string
+                const: no-cache
+            X-Accel-Buffering:
+              description: 禁用 Nginx 缓冲以保证实时流式推送
+              schema:
+                type: string
+                const: 'no'
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/AiStreamEvent'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLargeError'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaTypeError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+        '503':
+          $ref: '#/components/responses/QuotaExceededError'
+
+  /api/v1/ai/threads/{thread_id}:
+    parameters:
+      - $ref: '#/components/parameters/ThreadIdPath'
+    get:
+      tags: [Assistant]
+      operationId: getAssistantThread
+      summary: 回读设备隔离的 7 天 AI 对话线程历史
+      description: 仅返回属于当前 `X-Device-Id` 的 LangGraph Checkpoint 历史消息与元数据（超 7 天或归属不符返 `404 THREAD_NOT_FOUND`）。
+      security:
+        - DeviceIdHeaderAuth: []
+      responses:
+        '200':
+          description: 对话线程历史记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantThreadResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    delete:
+      tags: [Assistant]
+      operationId: deleteAssistantThread
+      summary: 主动清空设备隔离的 AI 对话线程记忆
+      description: 物理删除当前 `X-Device-Id` 下指定 `thread_id` 在 `langgraph_checkpoints.db` 中的全部检查点记录（归属不符或不存在返 `404 THREAD_NOT_FOUND`）。
+      security:
+        - DeviceIdHeaderAuth: []
+      responses:
+        '200':
+          description: 已清空指定线程记忆
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssistantThreadDeleteResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/ai/menu/analyze:
+    post:
+      tags: [Assistant]
+      operationId: analyzeMenuPhoto
+      summary: 拍菜单智能参谋（SESSION 聚会联动 / SOLO 独立单人）
+      description: |
+        使用 `LLM_MODEL=deepseek-flash` 原生视觉能力识别菜单图片并按忌口规则分入 `AVOID`（忌口避雷）/ `ADJUST`（需嘱微调）/ `SAFE`（放心推荐）三桶，支持外语菜名直译并生成全屏纯黑服务员忌口卡摘要（`WaiterCardSummary`）。
+        - **`mode=SOLO`**：仅需 `X-Device-Id`，可传 `hard_avoid_tags_json` 与 `guest_count`；
+        - **`mode=SESSION`**：须同时携带 `X-Organizer-Token`、`X-Device-Id` 与必填 `session_id`，自动拉取该聚会全员硬忌口与人数；
+        - **诚实定价**：菜价模糊或缺失时 `price_yuan` 严格返 `null`、`price_display` 默认为 `"待核实"`；
+        - **阅后即焚不落盘**：`image` 限制 `≤ 4 MB` 且经魔数校验，仅驻留进程内存并在 `finally` 清零。
+      security:
+        - DeviceIdHeaderAuth: []
+        - OrganizerTokenAuth: []
+          DeviceIdHeaderAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MenuAnalyzeForm'
+      responses:
+        '200':
+          description: 3 桶菜品分析结果与服务员忌口卡摘要
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MenuAnalyzeResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLargeError'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaTypeError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+        '503':
+          $ref: '#/components/responses/QuotaExceededError'
+
+components:
+  securitySchemes:
+    OrganizerTokenAuth:
+      type: apiKey
+      in: header
+      name: X-Organizer-Token
+      description: 创建聚会局时一次性颁发的团长私匙，存放在组织者 Android 本地 Room。
+    ShareCodeHeaderAuth:
+      type: apiKey
+      in: header
+      name: X-Share-Code
+      description: 10 位去易混 Base32 公开短码，供免装 H5 调用 `/api/v1/geo/search` 时鉴权防刷。
+    DeviceIdHeaderAuth:
+      type: apiKey
+      in: header
+      name: X-Device-Id
+      description: Android 客户端首次安装生成的 UUIDv4（存 DataStore），用于 Tab 1 `Travel`、Tab 3 `Assistant` 及 `/api/v1/geo/search` 设备级隔离与防刷（配合 Nginx 严格 IP 限流）。缺失或非合法 UUIDv4 时返 `401 DEVICE_ID_REQUIRED`。
+
+  parameters:
+    SessionIdPath:
+      name: session_id
+      in: path
+      required: true
+      description: 聚会局唯一 ID（UUID）
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 64
+    ParticipantIdPath:
+      name: participant_id
+      in: path
+      required: true
+      description: 成员期望记录 ID
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 64
+    ShareCodePath:
+      name: share_code
+      in: path
+      required: true
+      description: 10 位去易混字符 Base32 公开短码（不含 0/O/1/I）
+      schema:
+        type: string
+        pattern: '^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{10}$'
+    JobIdPath:
+      name: job_id
+      in: path
+      required: true
+      description: 异步生成任务 ID
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 64
+    PlanIdPath:
+      name: plan_id
+      in: path
+      required: true
+      description: 推荐方案 ID
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 64
+    ThreadIdPath:
+      name: thread_id
+      in: path
+      required: true
+      description: AI 对话线程 ID（按 X-Device-Id 严格隔离，7 天记忆 TTL）
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 64
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 客户端为单次同伴填表或 4 态签到生成的幂等键（建议 UUIDv4，按 share_code 持久化于浏览器 localStorage）
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+
+  responses:
+    UnauthorizedError:
+      description: 凭证缺失或无效
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFoundError:
+      description: 目标资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ConflictError:
+      description: 业务状态冲突（如已定案/已结束锁表、满 8 人、候选池耗尽）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ExpiredError:
+      description: 聚会公开短码已超过 7 天有效期
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    PayloadTooLargeError:
+      description: 上传图片体积超过 4 MB 内存安全上限（`IMAGE_TOO_LARGE`）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnsupportedMediaTypeError:
+      description: 上传文件非受支持图片类型或魔数校验失败（`UNSUPPORTED_MEDIA_TYPE`）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ValidationError:
+      description: 请求参数或业务前置校验失败
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimitedError:
+      description: 触发请求频率限制
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    QuotaExceededError:
+      description: 外部接口触达日/月度安全硬熔断上限或上游不可用
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    # =========================================================================
+    # 一、公共几何坐标与缓存元数据（v2.2.0）
+    # =========================================================================
+    Gcj02Point:
+      type: object
+      description: 显式 GCJ-02 坐标点对象（v2.2.0 新增端点统一复用，严禁混入 WGS-84）
+      required: [gcj02_lat, gcj02_lng]
+      properties:
+        gcj02_lat:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        gcj02_lng:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+        crs:
+          type: string
+          const: GCJ-02
+          default: GCJ-02
+
+    CacheMeta:
+      type: object
+      description: 服务端缓存命中与真实快照回显元数据（答辩断网/熔断时标明数据来源与更新时间，严禁 Mock）
+      required: [cache_hit, cache_bucket, cached_at, ttl_seconds_remaining, is_stale]
+      properties:
+        cache_hit:
+          type: boolean
+        cache_bucket:
+          type: string
+          examples: ['geohash5', 'geohash6', 'city_date', 'geo_search', 'commute_grid']
+        cached_at:
+          type: string
+          format: date-time
+        ttl_seconds_remaining:
+          type: integer
+          minimum: 0
+        is_stale:
+          type: boolean
+          description: true 表示上游熔断/失败时回显了过期真实缓存快照
+
+    # =========================================================================
+    # 二、封闭业务枚举（端云严格对齐）
+    # =========================================================================
+    SessionMode:
+      type: string
+      enum: [DINING_ONLY, COMBO]
+      description: DINING_ONLY=仅正餐；COMBO=正餐+室内续摊/轻社交打包
+
+    TimeSlot:
+      type: string
+      enum: [LUNCH, AFTERNOON_TEA, DINNER, LATE_NIGHT]
+
+    SessionStatus:
+      type: string
+      enum: [COLLECTING, GENERATED, CONFIRMED, COMPLETED]
+      description: 严守 4 态（CONFIRMED 支持手动 PATCH 或超 target_time + 12h 读时懒切为 COMPLETED）
+
+    TravelMode:
+      type: string
+      enum: [TRANSIT, TAXI, DRIVING, WALKING]
+      description: 聚会成员与偏好出行方式封闭枚举（含打车 TAXI）
+
+    CommuteMode:
+      type: string
+      enum: [TRANSIT, TAXI, DRIVING, BICYCLING, EBIKE, WALKING]
+      description: Tab 1 同城出行比价返回的具体交通方式枚举
+
+    ParticipantSource:
+      type: string
+      enum: [MANUAL, CHAT_AI, CHAT_IMAGE_AI, WEB_FORM]
+
+    MenuAnalyzeMode:
+      type: string
+      enum: [SESSION, SOLO]
+
+    MenuBucket:
+      type: string
+      enum: [AVOID, ADJUST, SAFE]
+
+    NearbyAnchorType:
+      type: string
+      enum: [DESTINATION, CURRENT_LOCATION]
+
+    NearbyCategory:
+      type: string
+      enum: [PARKING, PHARMACY_24H, EV_CHARGER, RESTROOM]
+
+    CategoryGroup:
+      type: string
+      enum: [DINING, ENTERTAINMENT, LIGHT_SOCIAL]
+
+    IndoorFlag:
+      type: string
+      enum: [INDOOR, OUTDOOR, MALL_COMPLEX, UNKNOWN]
+
+    TagSource:
+      type: string
+      enum: [LLM, RULE_FALLBACK]
+
+    JobStatus:
+      type: string
+      enum: [QUEUED, RUNNING, SUCCEEDED, CONFLICT, FAILED]
+
+    JobStage:
+      type: string
+      enum: [INIT, CALC_HUB, FETCH_WEATHER_AND_POI, AI_TAGGING, RANKING, DONE]
+
+    SwapTarget:
+      type: string
+      enum: [DINING, AFTER]
+
+    CheckinStatus:
+      type: string
+      enum: [NOT_STARTED, ON_THE_WAY, ARRIVING_SOON, ARRIVED]
+      description: 赴约 4 态轻签到（纯点击，严禁后台 GPS 定位）
+
+    CarpoolHintType:
+      type: string
+      enum: [SAME_AREA_BUDDY, DRIVE_PICKUP_MATCH]
+
+    WeatherAlertSeverity:
+      type: string
+      enum: [MINOR, MODERATE, SEVERE, EXTREME, UNKNOWN]
+
+    HardAvoidTag:
+      type: string
+      enum:
+        - NO_SPICY
+        - NO_SEAFOOD
+        - HALAL
+        - NO_BEEF_LAMB
+        - VEGETARIAN
+        - NO_ALCOHOL
+      description: 成员硬忌口封闭词典（一票否决底线）
+
+    DietaryCompatTag:
+      type: string
+      enum:
+        - COMPAT_NO_SPICY
+        - COMPAT_NO_SEAFOOD
+        - COMPAT_HALAL
+        - COMPAT_NO_BEEF_LAMB
+        - COMPAT_VEGETARIAN
+        - COMPAT_NO_ALCOHOL
+      description: 商家忌口兼容封闭词典（与 HardAvoidTag 1:1 对应）
+
+    PreferCategory:
+      type: string
+      enum:
+        - HOTPOT
+        - BBQ
+        - SICHUAN_HUNAN
+        - CANTON_ZHEJIANG
+        - REGIONAL_CN
+        - BUFFET
+        - JAPANESE_KOREAN
+        - WESTERN
+        - KTV
+        - BOARD_GAME
+        - BILLIARDS
+        - ARCADE_CAFE
+        - CINEMA
+        - COFFEE_TEA_DESSERT
+        - LOUNGE_BAR
+        - MUSEUM_PARK
+      description: 三联业态偏好封闭词典（与高德官方 typecode 精确映射）
+
+    VibeTag:
+      type: string
+      enum:
+        - GOOD_FOR_CHAT
+        - LIVELY
+        - QUIET_COZY
+        - PRIVATE_BOOTH
+        - LATE_NIGHT_OK
+        - MALL_INDOOR
+        - STUDENT_BUDGET
+        - GROUP_FAVORITE
+      description: 聚会氛围标签封闭词典
+
+    DegradationCode:
+      type: string
+      enum:
+        - LLM_UNAVAILABLE_FALLBACK_RULES
+        - LLM_TIMEOUT_FALLBACK_RULES
+        - WEATHER_QUOTA_CIRCUIT_OPEN
+        - WEATHER_UNAVAILABLE_SKIPPED
+        - WEATHER_OUT_OF_7D_RANGE
+        - AMAP_TRANSIT_FALLBACK_DRIVE
+        - COST_UNKNOWN_INCLUDED
+        - WEATHER_ALERT_UNAVAILABLE
+        - WEATHER_MINUTELY_UNAVAILABLE
+        - HOLIDAY_DATA_UNAVAILABLE
+        - AMAP_NEARBY_UNAVAILABLE
+        - AMAP_TRANSIT_UNAVAILABLE
+        - AMAP_BICYCLING_UNAVAILABLE
+        - AMAP_QUOTA_CIRCUIT_OPEN
+        - LLM_VISION_UNAVAILABLE
+        - IMAGE_PARTIAL_READ
+        - STREAM_INTERRUPTED
+        - STALE_CACHE_FALLBACK
+      description: 200 部分成功或 SSE 流场景下的结构化降级码，客户端据此展示诚实提示条
+
+    RelaxationActionType:
+      type: string
+      enum:
+        - SWITCH_TO_DINING_ONLY
+        - RAISE_MIN_BUDGET
+        - RELAX_SOFT_PREFERENCES
+        - INCLUDE_UNKNOWN_COST
+        - ALLOW_LONGER_WALK
+
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - UNAUTHORIZED_ORGANIZER
+        - DEVICE_ID_REQUIRED
+        - SESSION_NOT_FOUND
+        - SESSION_EXPIRED
+        - SESSION_LOCKED
+        - PARTICIPANT_LIMIT_REACHED
+        - PARTICIPANT_NOT_FOUND
+        - INSUFFICIENT_PARTICIPANTS
+        - JOB_NOT_FOUND
+        - PLAN_NOT_FOUND
+        - NO_MORE_SWAP_CANDIDATES
+        - CONSTRAINTS_UNSATISFIABLE
+        - AMAP_QUOTA_EXCEEDED
+        - AMAP_DIRECTION_FAILED
+        - IMAGE_TOO_LARGE
+        - UNSUPPORTED_MEDIA_TYPE
+        - IMAGE_UNREADABLE
+        - THREAD_NOT_FOUND
+        - AI_PROVIDER_UNAVAILABLE
+        - EXTERNAL_UPSTREAM_ERROR
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+
+    AiStreamEventType:
+      type: string
+      enum:
+        - meta
+        - step_start
+        - step_done
+        - text_delta
+        - poi_cards
+        - session_draft
+        - degradation
+        - done
+        - error
+
+    # =========================================================================
+    # 三、统一错误与系统健康模型
+    # =========================================================================
+    ErrorDetail:
+      type: object
+      required: [code, message, retryable, request_id]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          description: 人类可读简短说明（前端按 code 分支，不得解析此字符串做逻辑判断）
+        retryable:
+          type: boolean
+        details:
+          type: [object, 'null']
+          additionalProperties: true
+        request_id:
+          type: string
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+
+    QuotaStatusItem:
+      type: object
+      required: [provider, quota_bucket, year_month, call_count, hard_limit, circuit_open]
+      properties:
+        provider:
+          type: string
+          examples: ['amap', 'qweather', 'llm']
+        quota_bucket:
+          type: string
+          description: 序列化格式为 `f"{provider}:{quota_bucket}"`（与服务端分桶映射一致）；默认硬熔断上限：`amap:search` 4,500/月・200/日（`≤2.0 QPS`）、`amap:lbs` 120,000/月・5,000/日（`type=2` 已下线）、`qweather:weather` 全端点共享桶 45,000/月・1,800/日、`llm` 日软限可配。
+          examples: ['amap:search', 'amap:lbs', 'qweather:weather', 'llm']
+        year_month:
+          type: string
+          examples: ['2026-12']
+        call_count:
+          type: integer
+          minimum: 0
+        hard_limit:
+          type: integer
+          minimum: 1
+        day_key:
+          type: [string, 'null']
+          examples: ['2026-12-24']
+        day_call_count:
+          type: [integer, 'null']
+          minimum: 0
+        day_hard_limit:
+          type: [integer, 'null']
+          minimum: 1
+        circuit_open:
+          type: boolean
+
+    HealthResponse:
+      type: object
+      required: [status, sqlite_wal, llm_configured, weather_configured, quotas, server_time]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        sqlite_wal:
+          type: boolean
+        llm_configured:
+          type: boolean
+        weather_configured:
+          type: boolean
+        quotas:
+          type: array
+          description: 包含 amap:search、amap:lbs、qweather:weather、llm 等分桶的配额与熔断状态
+          items:
+            $ref: '#/components/schemas/QuotaStatusItem'
+        server_time:
+          type: string
+          format: date-time
+
+    # =========================================================================
+    # 四、地标搜索（GCJ-02）
+    # =========================================================================
+    GeoSearchRequest:
+      type: object
+      required: [city, keyword]
+      properties:
+        city:
+          type: string
+          minLength: 2
+          maxLength: 32
+          examples: ['杭州市']
+        keyword:
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: ['文泽路地铁站']
+
+    GeoCandidate:
+      type: object
+      required: [name, address, district, gcj02_lat, gcj02_lng]
+      properties:
+        poi_id:
+          type: [string, 'null']
+        name:
+          type: string
+          examples: ['文泽路(地铁站)']
+        address:
+          type: string
+        district:
+          type: string
+        gcj02_lat:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        gcj02_lng:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+
+    GeoSearchResponse:
+      type: object
+      required: [city, keyword, cache_hit, candidates]
+      properties:
+        city:
+          type: string
+        keyword:
+          type: string
+        cache_hit:
+          type: boolean
+        cache:
+          anyOf:
+            - $ref: '#/components/schemas/CacheMeta'
+            - type: 'null'
+        candidates:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/GeoCandidate'
+
+    # =========================================================================
+    # 五、天气、商家与方案领域模型
+    # =========================================================================
+    WeatherSnapshot:
+      type: object
+      required: [city, text, temp_c, precip_mm, is_rainy_or_extreme, advice, fetched_at]
+      properties:
+        city:
+          type: string
+        text:
+          type: string
+          examples: ['中雨']
+        icon_code:
+          type: [string, 'null']
+        temp_c:
+          type: number
+        precip_mm:
+          type: number
+          minimum: 0
+        wind_scale:
+          type: [string, 'null']
+        is_rainy_or_extreme:
+          type: boolean
+          description: true 时触发室外点一票否决与室内步行 ≤ 500m 强约束
+        advice:
+          type: string
+          examples: ['预报中雨，已优先锁定室内综合体并限制两站步行 ≤ 500 米']
+        fetched_at:
+          type: string
+          format: date-time
+
+    PoiDetail:
+      type: object
+      required:
+        - poi_id
+        - name
+        - category_group
+        - typecode
+        - gcj02_lat
+        - gcj02_lng
+        - address
+        - photo_urls
+        - cost_display
+        - opentime_display
+        - indoor_flag
+        - dietary_tags
+        - vibe_tags
+        - amap_nav_uri
+      properties:
+        poi_id:
+          type: string
+          description: 高德真实 POI ID（严禁 AI 虚构）
+        name:
+          type: string
+        category_group:
+          $ref: '#/components/schemas/CategoryGroup'
+        typecode:
+          type: string
+        gcj02_lat:
+          type: number
+          format: double
+        gcj02_lng:
+          type: number
+          format: double
+        business_area:
+          type: [string, 'null']
+        indoor_cpid:
+          type: [string, 'null']
+          description: 高德 indoor.cpid 所属大型商场综合体父 POI ID（用于雨天同商场实锤判定）
+        floor_display:
+          type: [string, 'null']
+          description: 高德 indoor.truefloor 真实楼层，如 "L4"、"B1"
+        address:
+          type: string
+        tel:
+          type: [string, 'null']
+        rating:
+          type: [number, 'null']
+        avg_cost:
+          type: [integer, 'null']
+          description: 真实人均（元）；高德缺失时严格返回 null，不写 0
+        cost_display:
+          type: string
+          description: 前端直接展示文案，如 "¥54/人" 或 "人均待定"
+        photo_urls:
+          type: array
+          items:
+            type: string
+            format: uri
+          description: 高德实拍图列表，缺失时为空数组 []
+        opentime_raw:
+          type: [string, 'null']
+        opentime_display:
+          type: string
+          description: 如 "10:30-22:00" 或 "营业时间建议致电确认"
+        is_group_friendly:
+          type: [boolean, 'null']
+        indoor_flag:
+          $ref: '#/components/schemas/IndoorFlag'
+        dietary_tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/DietaryCompatTag'
+        vibe_tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/VibeTag'
+        tag_source:
+          anyOf:
+            - $ref: '#/components/schemas/TagSource'
+            - type: 'null'
+        is_whitelisted:
+          type: boolean
+          default: false
+          description: 仅组织者视图返回，标明是否命中本次透传的团长红榜
+        amap_nav_uri:
+          type: string
+          format: uri
+          description: 高德自适应导航链接（https://uri.amap.com/navigation?to=lon,lat,name&mode=car&policy=0&src=gatherpoint&callnative=1）
+
+    PublicPoiCard:
+      type: object
+      description: 同伴 H5 定案只读页使用的商家卡片（剔除团长红黑榜等私人标记）
+      required:
+        - poi_id
+        - name
+        - category_group
+        - gcj02_lat
+        - gcj02_lng
+        - address
+        - photo_urls
+        - cost_display
+        - opentime_display
+        - indoor_flag
+        - amap_nav_uri
+      properties:
+        poi_id:
+          type: string
+        name:
+          type: string
+        category_group:
+          $ref: '#/components/schemas/CategoryGroup'
+        gcj02_lat:
+          type: number
+          format: double
+        gcj02_lng:
+          type: number
+          format: double
+        business_area:
+          type: [string, 'null']
+        indoor_cpid:
+          type: [string, 'null']
+        floor_display:
+          type: [string, 'null']
+        address:
+          type: string
+        tel:
+          type: [string, 'null']
+        rating:
+          type: [number, 'null']
+        avg_cost:
+          type: [integer, 'null']
+        cost_display:
+          type: string
+        photo_urls:
+          type: array
+          items:
+            type: string
+            format: uri
+        opentime_display:
+          type: string
+        indoor_flag:
+          $ref: '#/components/schemas/IndoorFlag'
+        vibe_tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/VibeTag'
+        amap_nav_uri:
+          type: string
+          format: uri
+
+    MemberCommute:
+      type: object
+      required: [participant_id, nickname, origin_name, travel_mode, duration_minutes, distance_meters]
+      properties:
+        participant_id:
+          type: string
+        nickname:
+          type: string
+        origin_name:
+          type: string
+        travel_mode:
+          $ref: '#/components/schemas/TravelMode'
+        duration_minutes:
+          type: integer
+          minimum: 1
+        distance_meters:
+          type: integer
+          minimum: 0
+
+    PublicMemberCommute:
+      type: object
+      description: H5 脱敏通勤项（仅含昵称、出行方式与预估分钟数，不暴露具体出发地点与坐标）
+      required: [nickname, travel_mode, duration_minutes]
+      properties:
+        nickname:
+          type: string
+        travel_mode:
+          $ref: '#/components/schemas/TravelMode'
+        duration_minutes:
+          type: integer
+          minimum: 1
+
+    HubCandidateSummary:
+      type: object
+      required:
+        - hub_id
+        - hub_name
+        - gcj02_lat
+        - gcj02_lng
+        - fairness_cost
+        - max_commute_minutes
+        - avg_commute_minutes
+        - commute_stddev_minutes
+        - member_commutes
+      properties:
+        hub_id:
+          type: string
+        hub_name:
+          type: string
+        gcj02_lat:
+          type: number
+          format: double
+        gcj02_lng:
+          type: number
+          format: double
+        fairness_cost:
+          type: number
+          description: 木桶短板代价函数 0.5*max + 0.3*avg + 0.2*stddev（越小越公平）
+        max_commute_minutes:
+          type: integer
+        avg_commute_minutes:
+          type: number
+        commute_stddev_minutes:
+          type: number
+        member_commutes:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberCommute'
+
+    ScoreBreakdown:
+      type: object
+      required:
+        - fairness_score
+        - budget_score
+        - preference_score
+        - quality_score
+        - bonus_score
+      properties:
+        fairness_score:
+          type: integer
+          minimum: 0
+          maximum: 35
+        budget_score:
+          type: integer
+          minimum: 0
+          maximum: 25
+        preference_score:
+          type: integer
+          minimum: 0
+          maximum: 20
+        quality_score:
+          type: integer
+          minimum: 0
+          maximum: 15
+        bonus_score:
+          type: integer
+          minimum: 0
+          maximum: 5
+
+    CarpoolHint:
+      type: object
+      description: 纯几何计算的顺路搭子友好提示（脱敏，不含精确经纬度）
+      required: [hint_type, member_nicknames, message]
+      properties:
+        hint_type:
+          $ref: '#/components/schemas/CarpoolHintType'
+        member_nicknames:
+          type: array
+          minItems: 2
+          items:
+            type: string
+        message:
+          type: string
+          examples: ['小周与陈悦同区域出发，可结伴坐地铁同行', '老陈驾车出发，顺路可捎阿晴']
+
+    CheckinItem:
+      type: object
+      required: [nickname, status, updated_at]
+      properties:
+        nickname:
+          type: string
+        status:
+          $ref: '#/components/schemas/CheckinStatus'
+        seat_note:
+          type: [string, 'null']
+          maxLength: 40
+          examples: ['4楼A18靠窗已占座']
+        updated_at:
+          type: string
+          format: date-time
+
+    RecommendationPlan:
+      type: object
+      required:
+        - plan_id
+        - session_id
+        - hub_id
+        - hub_name
+        - hub_gcj02_lat
+        - hub_gcj02_lng
+        - rank_order
+        - dining_poi
+        - same_mall_complex
+        - member_commutes
+        - cost_complete_flag
+        - total_cost_display
+        - match_score
+        - score_breakdown
+        - explain_reasons
+        - carpool_hints
+        - dining_swap_remaining
+        - after_swap_remaining
+      properties:
+        plan_id:
+          type: string
+        session_id:
+          type: string
+        hub_id:
+          type: string
+        hub_name:
+          type: string
+        hub_gcj02_lat:
+          type: number
+          format: double
+        hub_gcj02_lng:
+          type: number
+          format: double
+        rank_order:
+          type: integer
+          minimum: 1
+        dining_poi:
+          $ref: '#/components/schemas/PoiDetail'
+        after_poi:
+          anyOf:
+            - $ref: '#/components/schemas/PoiDetail'
+            - type: 'null'
+        same_mall_complex:
+          type: boolean
+          default: false
+          description: true 表示正餐与续摊命中相同高德 indoor.cpid（同综合体室内零淋雨）
+        walk_seconds_between:
+          type: [integer, 'null']
+          minimum: 0
+          description: COMBO 模式两店估算步行秒数（DINING_ONLY 为 null）
+        member_commutes:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberCommute'
+        total_cost_estimate:
+          type: [integer, 'null']
+          description: 全站均有人均时为精确合计；存在缺价店时为已知部分或 null，须结合 cost_complete_flag
+        cost_complete_flag:
+          type: boolean
+        total_cost_display:
+          type: string
+          examples: ['人均约 ¥78（守住最低预算 ¥80）', '正餐 ¥54 + 续摊人均待定']
+        match_score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        score_breakdown:
+          $ref: '#/components/schemas/ScoreBreakdown'
+        explain_reasons:
+          type: array
+          items:
+            type: string
+        carpool_hints:
+          type: array
+          items:
+            $ref: '#/components/schemas/CarpoolHint'
+        dining_swap_remaining:
+          type: integer
+          minimum: 0
+        after_swap_remaining:
+          type: integer
+          minimum: 0
+
+    PublicConfirmedPlan:
+      type: object
+      description: 冻结后供同伴 H5 态 2 只读邀请卡/回顾页展示的脱敏定案快照
+      required:
+        - plan_id
+        - hub_name
+        - hub_gcj02_lat
+        - hub_gcj02_lng
+        - dining_poi
+        - same_mall_complex
+        - cost_complete_flag
+        - total_cost_display
+        - match_score
+        - explain_reasons
+        - carpool_hints
+        - member_commutes
+        - confirmed_at
+      properties:
+        plan_id:
+          type: string
+        hub_name:
+          type: string
+        hub_gcj02_lat:
+          type: number
+          format: double
+        hub_gcj02_lng:
+          type: number
+          format: double
+        weather_summary:
+          type: [string, 'null']
+        weather_is_rainy:
+          type: boolean
+          default: false
+        dining_poi:
+          $ref: '#/components/schemas/PublicPoiCard'
+        after_poi:
+          anyOf:
+            - $ref: '#/components/schemas/PublicPoiCard'
+            - type: 'null'
+        same_mall_complex:
+          type: boolean
+          default: false
+        walk_seconds_between:
+          type: [integer, 'null']
+        total_cost_estimate:
+          type: [integer, 'null']
+        cost_complete_flag:
+          type: boolean
+        total_cost_display:
+          type: string
+        match_score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        explain_reasons:
+          type: array
+          items:
+            type: string
+        carpool_hints:
+          type: array
+          items:
+            $ref: '#/components/schemas/CarpoolHint'
+        member_commutes:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicMemberCommute'
+        confirmed_at:
+          type: string
+          format: date-time
+
+    # =========================================================================
+    # 六、聚会局与成员期望请求/响应模型
+    # =========================================================================
+    CreateSessionRequest:
+      type: object
+      required: [city, target_time, time_slot, mode]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 40
+          default: 周五小聚
+        city:
+          type: string
+          minLength: 2
+          maxLength: 32
+          examples: ['杭州市']
+        target_time:
+          type: string
+          format: date-time
+          examples: ['2026-12-25T18:30:00+08:00']
+        time_slot:
+          $ref: '#/components/schemas/TimeSlot'
+        mode:
+          $ref: '#/components/schemas/SessionMode'
+
+    SessionSummary:
+      type: object
+      required:
+        - session_id
+        - share_code
+        - join_url
+        - title
+        - city
+        - target_time
+        - time_slot
+        - mode
+        - status
+        - planning_version
+        - created_at
+        - updated_at
+        - expires_at
+      properties:
+        session_id:
+          type: string
+        share_code:
+          type: string
+          pattern: '^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{10}$'
+        join_url:
+          type: string
+          format: uri
+          description: 拼装自 PUBLIC_BASE_URL 的 HTTPS 免装填表/定案只读链接
+        title:
+          type: string
+        city:
+          type: string
+        target_time:
+          type: string
+          format: date-time
+        time_slot:
+          $ref: '#/components/schemas/TimeSlot'
+        mode:
+          $ref: '#/components/schemas/SessionMode'
+        status:
+          $ref: '#/components/schemas/SessionStatus'
+        planning_version:
+          type: integer
+          minimum: 0
+          description: 成员期望增删改或 city/target_time/time_slot/mode 变更均递增
+        selected_plan_id:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+
+    CreateSessionResponse:
+      type: object
+      required: [session, organizer_token]
+      properties:
+        session:
+          $ref: '#/components/schemas/SessionSummary'
+        organizer_token:
+          type: string
+          description: 仅在创建接口明文返回一次，客户端须立即持久化至本地 Room local_sessions
+
+    ParticipantItem:
+      type: object
+      required:
+        - id
+        - session_id
+        - nickname
+        - origin_name
+        - origin_gcj02_lat
+        - origin_gcj02_lng
+        - travel_mode
+        - budget_max
+        - hard_avoid_tags
+        - prefer_categories
+        - is_active
+        - source
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        session_id:
+          type: string
+        nickname:
+          type: string
+        origin_name:
+          type: string
+        origin_gcj02_lat:
+          type: number
+          format: double
+        origin_gcj02_lng:
+          type: number
+          format: double
+        travel_mode:
+          $ref: '#/components/schemas/TravelMode'
+        budget_max:
+          type: integer
+          minimum: 10
+          maximum: 5000
+        hard_avoid_tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/HardAvoidTag'
+        prefer_categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreferCategory'
+        is_active:
+          type: boolean
+          default: true
+          description: false 表示临时缺席/鸽子，不参与方案计算但保留档案记录
+        source:
+          $ref: '#/components/schemas/ParticipantSource'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SessionDetailResponse:
+      type: object
+      required: [session, participants, checkins]
+      properties:
+        session:
+          $ref: '#/components/schemas/SessionSummary'
+        participants:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/ParticipantItem'
+        weather_snapshot:
+          anyOf:
+            - $ref: '#/components/schemas/WeatherSnapshot'
+            - type: 'null'
+        latest_job:
+          anyOf:
+            - $ref: '#/components/schemas/GenerationJobBrief'
+            - type: 'null'
+        checkins:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/CheckinItem'
+
+    UpdateSessionRequest:
+      type: object
+      properties:
+        title:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 40
+        city:
+          type: [string, 'null']
+          minLength: 2
+          maxLength: 32
+        target_time:
+          type: [string, 'null']
+          format: date-time
+        time_slot:
+          anyOf:
+            - $ref: '#/components/schemas/TimeSlot'
+            - type: 'null'
+        mode:
+          anyOf:
+            - $ref: '#/components/schemas/SessionMode'
+            - type: 'null'
+        status:
+          anyOf:
+            - type: string
+              const: COMPLETED
+            - type: 'null'
+          description: 仅支持从 CONFIRMED 手动推进至 COMPLETED（使用标准 JSON Schema anyOf+const 与 Pydantic v2 保持一致）
+
+    ParticipantUpsertRequest:
+      type: object
+      required:
+        - nickname
+        - origin_name
+        - origin_gcj02_lat
+        - origin_gcj02_lng
+        - travel_mode
+        - budget_max
+      properties:
+        nickname:
+          type: string
+          minLength: 1
+          maxLength: 24
+        origin_name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        origin_gcj02_lat:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        origin_gcj02_lng:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+        travel_mode:
+          $ref: '#/components/schemas/TravelMode'
+        budget_max:
+          type: integer
+          minimum: 10
+          maximum: 5000
+        hard_avoid_tags:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/HardAvoidTag'
+        prefer_categories:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/PreferCategory'
+        is_active:
+          type: boolean
+          default: true
+        source:
+          $ref: '#/components/schemas/ParticipantSource'
+          default: MANUAL
+
+    ParticipantPatchRequest:
+      type: object
+      description: 局部修改成员期望；注意 `origin_name`、`origin_gcj02_lat`、`origin_gcj02_lng` 三字段须原子更新（提供其一则三者均须非空，否则返 422）
+      properties:
+        nickname:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 24
+        origin_name:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 64
+        origin_gcj02_lat:
+          type: [number, 'null']
+          format: double
+          minimum: -90
+          maximum: 90
+        origin_gcj02_lng:
+          type: [number, 'null']
+          format: double
+          minimum: -180
+          maximum: 180
+        travel_mode:
+          anyOf:
+            - $ref: '#/components/schemas/TravelMode'
+            - type: 'null'
+        budget_max:
+          type: [integer, 'null']
+          minimum: 10
+          maximum: 5000
+        hard_avoid_tags:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/HardAvoidTag'
+        prefer_categories:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/PreferCategory'
+        is_active:
+          type: [boolean, 'null']
+          description: 临时鸽子/空降激活开关，变更会递增 planning_version
+
+    ParticipantMutationResponse:
+      type: object
+      required: [participant, planning_version, participant_count]
+      properties:
+        participant:
+          $ref: '#/components/schemas/ParticipantItem'
+        planning_version:
+          type: integer
+        participant_count:
+          type: integer
+          minimum: 0
+          maximum: 8
+
+    BatchParticipantsRequest:
+      type: object
+      required: [participants]
+      properties:
+        replace_existing:
+          type: boolean
+          default: false
+        participants:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/ParticipantUpsertRequest'
+
+    BatchParticipantsResponse:
+      type: object
+      required: [participants, planning_version, participant_count]
+      properties:
+        participants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ParticipantItem'
+        planning_version:
+          type: integer
+        participant_count:
+          type: integer
+          minimum: 0
+          maximum: 8
+
+    ParticipantDeleteResponse:
+      type: object
+      required: [deleted_id, planning_version, participant_count]
+      properties:
+        deleted_id:
+          type: string
+        planning_version:
+          type: integer
+        participant_count:
+          type: integer
+          minimum: 0
+          maximum: 8
+
+    ParseChatRequest:
+      type: object
+      required: [raw_text]
+      properties:
+        raw_text:
+          type: string
+          minLength: 4
+          maxLength: 4000
+          description: 组织者复制粘贴的 5–30 条微信群聊原文
+
+    ParticipantDraft:
+      type: object
+      required: [nickname, travel_mode, hard_avoid_tags, prefer_categories, needs_origin_confirm]
+      properties:
+        nickname:
+          type: string
+        origin_text:
+          type: [string, 'null']
+        origin_name:
+          type: [string, 'null']
+        origin_gcj02_lat:
+          type: [number, 'null']
+          format: double
+        origin_gcj02_lng:
+          type: [number, 'null']
+          format: double
+        travel_mode:
+          $ref: '#/components/schemas/TravelMode'
+        budget_max:
+          type: [integer, 'null']
+        hard_avoid_tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/HardAvoidTag'
+        prefer_categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/PreferCategory'
+        needs_origin_confirm:
+          type: boolean
+          description: true 表示未能自动精准匹配 GCJ-02 坐标，须团长点搜确认
+
+    ParseChatResponse:
+      type: object
+      required: [drafts, degradations]
+      properties:
+        drafts:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/ParticipantDraft'
+        degradations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DegradationCode'
+
+    # =========================================================================
+    # 七、同伴免装两态 H5 脱敏模型
+    # =========================================================================
+    PublicSessionResponse:
+      type: object
+      required:
+        - share_code
+        - title
+        - city
+        - target_time
+        - time_slot
+        - mode
+        - status
+        - expires_at
+        - participant_count
+        - max_participants
+        - submitted_nicknames
+        - quick_landmarks
+        - checkins
+      properties:
+        share_code:
+          type: string
+        title:
+          type: string
+        city:
+          type: string
+        target_time:
+          type: string
+          format: date-time
+        time_slot:
+          $ref: '#/components/schemas/TimeSlot'
+        mode:
+          $ref: '#/components/schemas/SessionMode'
+        status:
+          $ref: '#/components/schemas/SessionStatus'
+        expires_at:
+          type: string
+          format: date-time
+        participant_count:
+          type: integer
+          minimum: 0
+          maximum: 8
+        max_participants:
+          type: integer
+          const: 8
+        submitted_nicknames:
+          type: array
+          items:
+            type: string
+          description: 仅下发已提交昵称列表，严禁下发他人坐标、预算或忌口
+        quick_landmarks:
+          type: array
+          items:
+            $ref: '#/components/schemas/GeoCandidate'
+          description: 开局城市 6 个常用热门地铁站快捷芯片（可选）
+        has_draft_plans:
+          type: boolean
+          default: false
+          description: 态 1 轻量提示：true 表示团长已生成初版方案但尚未最终定案，仍可补填或修改本人期望
+        confirmed_plan:
+          anyOf:
+            - $ref: '#/components/schemas/PublicConfirmedPlan'
+            - type: 'null'
+          description: 仅 status 为 CONFIRMED/COMPLETED 时非空；COMPLETED 时展示只读回顾与导航
+        checkins:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/CheckinItem'
+          description: CONFIRMED 时展示并可写；COMPLETED 时仅供只读参考（前端隐藏签到与报桌号操作）
+
+    CheckinUpsertRequest:
+      type: object
+      required: [nickname, status]
+      properties:
+        nickname:
+          type: string
+          minLength: 1
+          maxLength: 24
+        status:
+          $ref: '#/components/schemas/CheckinStatus'
+        seat_note:
+          type: [string, 'null']
+          maxLength: 40
+          description: 可选桌号/暗号，如 "4楼A18靠窗"
+
+    CheckinBoardResponse:
+      type: object
+      required: [checkins]
+      properties:
+        checkins:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/CheckinItem'
+
+    AfterPartyRequest:
+      type: object
+      properties:
+        whitelist_poi_ids:
+          type: array
+          default: []
+          maxItems: 200
+          items:
+            type: string
+        blacklist_poi_ids:
+          type: array
+          default: []
+          maxItems: 500
+          items:
+            type: string
+
+    AfterPartyCandidate:
+      type: object
+      required: [poi, same_mall_complex, walk_seconds]
+      properties:
+        poi:
+          $ref: '#/components/schemas/PoiDetail'
+        same_mall_complex:
+          type: boolean
+        walk_seconds:
+          type: integer
+          minimum: 0
+
+    AfterPartyResponse:
+      type: object
+      required: [session_id, anchor_dining_name, cache_only, candidates]
+      properties:
+        session_id:
+          type: string
+        anchor_dining_name:
+          type: string
+        cache_only:
+          type: boolean
+          const: true
+          description: 恒为 true，明示本次临时加场 0 外部高德搜索消耗
+        candidates:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/AfterPartyCandidate'
+
+    PublicParticipantSubmitRequest:
+      type: object
+      required:
+        - nickname
+        - origin_name
+        - origin_gcj02_lat
+        - origin_gcj02_lng
+        - travel_mode
+        - budget_max
+      properties:
+        nickname:
+          type: string
+          minLength: 1
+          maxLength: 24
+        origin_name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        origin_gcj02_lat:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+        origin_gcj02_lng:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+        travel_mode:
+          $ref: '#/components/schemas/TravelMode'
+        budget_max:
+          type: integer
+          minimum: 10
+          maximum: 5000
+        hard_avoid_tags:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/HardAvoidTag'
+        prefer_categories:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/PreferCategory'
+
+    PublicParticipantSubmitResponse:
+      type: object
+      required: [participant_id, nickname, updated, participant_count, max_participants]
+      properties:
+        participant_id:
+          type: string
+        nickname:
+          type: string
+        updated:
+          type: boolean
+          description: false=首次提交；true=凭同一 Idempotency-Key 更新了自身记录
+        participant_count:
+          type: integer
+          minimum: 1
+          maximum: 8
+        max_participants:
+          type: integer
+          const: 8
+
+    # =========================================================================
+    # 八、异步生成、轮询、松绑重算、「换一家」换店与定案模型
+    # =========================================================================
+    RelaxationPatch:
+      type: object
+      description: 过约束松绑补丁（可直接取自 RelaxationOption.patch_payload 回传）
+      properties:
+        override_mode:
+          anyOf:
+            - $ref: '#/components/schemas/SessionMode'
+            - type: 'null'
+        override_min_budget:
+          type: [integer, 'null']
+          minimum: 10
+          maximum: 5000
+        allow_unknown_cost:
+          type: [boolean, 'null']
+        max_walk_meters:
+          type: [integer, 'null']
+          minimum: 300
+          maximum: 2000
+        ignore_soft_preferences:
+          type: [boolean, 'null']
+
+    RelaxationOption:
+      type: object
+      required: [action_type, label, description, patch_payload]
+      properties:
+        action_type:
+          $ref: '#/components/schemas/RelaxationActionType'
+        label:
+          type: string
+          examples: ['切换为“仅正餐”', '将预算底线放宽至 ¥65']
+        description:
+          type: string
+        patch_payload:
+          $ref: '#/components/schemas/RelaxationPatch'
+
+    ConflictPayload:
+      type: object
+      required: [reason, relaxation_options]
+      properties:
+        reason:
+          type: string
+          examples: ['当前最低预算 ¥40 无法覆盖吃+玩室内组合']
+        relaxation_options:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/RelaxationOption'
+
+    GeneratePlansRequest:
+      type: object
+      properties:
+        whitelist_poi_ids:
+          type: array
+          default: []
+          maxItems: 200
+          items:
+            type: string
+          description: 团长本地 Room 红榜 poi_id 临时透传（当次加权，不上云持久化）
+        blacklist_poi_ids:
+          type: array
+          default: []
+          maxItems: 500
+          items:
+            type: string
+          description: 团长本地 Room 黑名单 poi_id 临时透传（当次 100% 屏蔽，不上云持久化）
+        force_recalculate:
+          type: boolean
+          default: false
+        relaxation_patch:
+          anyOf:
+            - $ref: '#/components/schemas/RelaxationPatch'
+            - type: 'null'
+
+    GenerationJobBrief:
+      type: object
+      required: [job_id, status, stage, progress_percent, planning_version_snapshot, created_at]
+      properties:
+        job_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/JobStatus'
+        stage:
+          $ref: '#/components/schemas/JobStage'
+        progress_percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+        planning_version_snapshot:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+
+    PlansResultBundle:
+      type: object
+      required:
+        - session_id
+        - job_id
+        - planning_version_snapshot
+        - current_planning_version
+        - is_stale
+        - candidate_hubs
+        - plans
+        - degradations
+      properties:
+        session_id:
+          type: string
+        job_id:
+          type: string
+        planning_version_snapshot:
+          type: integer
+        current_planning_version:
+          type: integer
+        is_stale:
+          type: boolean
+          description: true 表示计算启动后成员期望或城市/时段/模式已发生变更，前端应提示“可一键重算”
+        weather_snapshot:
+          anyOf:
+            - $ref: '#/components/schemas/WeatherSnapshot'
+            - type: 'null'
+        candidate_hubs:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/HubCandidateSummary'
+        plans:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecommendationPlan'
+        degradations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DegradationCode'
+
+    GenerationJobResponse:
+      type: object
+      required:
+        - job_id
+        - session_id
+        - status
+        - stage
+        - progress_percent
+        - planning_version_snapshot
+        - poll_after_ms
+        - degradations
+        - created_at
+        - updated_at
+      properties:
+        job_id:
+          type: string
+        session_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/JobStatus'
+        stage:
+          $ref: '#/components/schemas/JobStage'
+        stage_message:
+          type: [string, 'null']
+          examples: ['正在计算公平商圈...', '拉取天气与真实店铺中...', '智能筛选忌口与口碑中...']
+        progress_percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+        planning_version_snapshot:
+          type: integer
+        poll_after_ms:
+          type: integer
+          minimum: 500
+          maximum: 5000
+          default: 1000
+        degradations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DegradationCode'
+        result:
+          anyOf:
+            - $ref: '#/components/schemas/PlansResultBundle'
+            - type: 'null'
+          description: status=SUCCEEDED 时内联返回方案集合
+        conflict:
+          anyOf:
+            - $ref: '#/components/schemas/ConflictPayload'
+            - type: 'null'
+          description: status=CONFLICT 时返回过约束原因与松绑选项
+        error:
+          anyOf:
+            - $ref: '#/components/schemas/ErrorDetail'
+            - type: 'null'
+          description: status=FAILED 时返回结构化错误
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+
+    SwapPlanRequest:
+      type: object
+      required: [target]
+      properties:
+        target:
+          $ref: '#/components/schemas/SwapTarget'
+        exclude_poi_ids:
+          type: array
+          default: []
+          description: 客户端当前已看过的同站 poi_id 列表（避免立刻循环回同一家）
+          items:
+            type: string
+
+    SwapPlanResponse:
+      type: object
+      required: [plan, remaining_candidates_count]
+      properties:
+        plan:
+          $ref: '#/components/schemas/RecommendationPlan'
+        remaining_candidates_count:
+          type: integer
+          minimum: 0
+
+    ConfirmPlanRequest:
+      type: object
+      required: [plan_id]
+      properties:
+        plan_id:
+          type: string
+
+    ConfirmPlanResponse:
+      type: object
+      required: [session, confirmed_plan, public_confirmed_plan]
+      properties:
+        session:
+          $ref: '#/components/schemas/SessionSummary'
+        confirmed_plan:
+          $ref: '#/components/schemas/RecommendationPlan'
+        public_confirmed_plan:
+          $ref: '#/components/schemas/PublicConfirmedPlan'
+
+    # =========================================================================
+    # 九、Tab 1 出行简报、比价与周边便民模型（v2.2.0）
+    # =========================================================================
+    HolidayInfo:
+      type: object
+      description: 服务端本地 chinesecalendar 离线计算的 2026 节假日/调休胶囊信息
+      required: [date, weekday_label, badge_text, is_workday, is_holiday, is_in_lieu]
+      properties:
+        date:
+          type: string
+          format: date
+        weekday_label:
+          type: string
+          examples: ['周五', '周六']
+        holiday_name:
+          type: [string, 'null']
+          examples: ['国庆节', '中秋节', null]
+        badge_text:
+          type: string
+          examples: ['明日正常休', '周六调休上班', '元旦假期第 1 天']
+        is_workday:
+          type: boolean
+        is_holiday:
+          type: boolean
+        is_in_lieu:
+          type: boolean
+
+    WeatherAlertItem:
+      type: object
+      required: [alert_id, title, severity, text]
+      properties:
+        alert_id:
+          type: string
+        title:
+          type: string
+          examples: ['暴雨蓝色预警']
+        severity:
+          $ref: '#/components/schemas/WeatherAlertSeverity'
+        type_name:
+          type: [string, 'null']
+          examples: ['暴雨', '大风']
+        text:
+          type: string
+        issued_at:
+          type: [string, 'null']
+          format: date-time
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+
+    TravelCurrentWeather:
+      type: object
+      required: [temp_c, text, precip_mm]
+      properties:
+        temp_c:
+          type: number
+        feels_like_c:
+          type: [number, 'null']
+        text:
+          type: string
+          examples: ['阴', '小雨']
+        icon_code:
+          type: [string, 'null']
+        precip_mm:
+          type: number
+          minimum: 0
+        humidity_percent:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 100
+        wind_dir:
+          type: [string, 'null']
+        wind_scale:
+          type: [string, 'null']
+
+    MinutelyPrecipBar:
+      type: object
+      required: [fx_time, precip_mm, level]
+      properties:
+        fx_time:
+          type: string
+          format: date-time
+        precip_mm:
+          type: number
+          minimum: 0
+        level:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: 0=无雨，1=小雨，2=中雨，3=大雨/暴雨（用于迷你降水柱状图/曲线）
+
+    AirQualitySummary:
+      type: object
+      required: [aqi, category]
+      properties:
+        aqi:
+          type: integer
+          minimum: 0
+        category:
+          type: string
+          examples: ['优', '良', '轻度污染']
+        pm2p5:
+          type: [number, 'null']
+
+    LifeIndexItem:
+      type: object
+      required: [type_code, name, category]
+      properties:
+        type_code:
+          type: string
+          examples: ['3', '7', '9']
+        name:
+          type: string
+          examples: ['穿衣指数', '过敏指数', '感冒指数']
+        category:
+          type: string
+          examples: ['较冷', '极低', '较易发']
+        text:
+          type: [string, 'null']
+
+    TravelBriefingResponse:
+      type: object
+      required:
+        - city
+        - query_date
+        - alerts
+        - minutely_bars
+        - indices
+        - cache
+        - degradations
+      properties:
+        city:
+          type: string
+        query_date:
+          type: string
+          format: date
+        holiday:
+          anyOf:
+            - $ref: '#/components/schemas/HolidayInfo'
+            - type: 'null'
+          description: 和风熔断时仍保持本地 holiday 完整可用；仅异常时置 null 并附 HOLIDAY_DATA_UNAVAILABLE
+        alerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeatherAlertItem'
+        current:
+          anyOf:
+            - $ref: '#/components/schemas/TravelCurrentWeather'
+            - type: 'null'
+        action_headline:
+          type: [string, 'null']
+          examples: ['20 分钟后转小雨 · 建议带伞']
+        minutely_summary:
+          type: [string, 'null']
+          examples: ['未来 2 小时局部有小雨']
+        minutely_bars:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/MinutelyPrecipBar'
+        aqi:
+          anyOf:
+            - $ref: '#/components/schemas/AirQualitySummary'
+            - type: 'null'
+        sunset_time:
+          type: [string, 'null']
+          examples: ['17:42']
+        indices:
+          type: array
+          items:
+            $ref: '#/components/schemas/LifeIndexItem'
+        cache:
+          $ref: '#/components/schemas/CacheMeta'
+        degradations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DegradationCode'
+
+    TravelCommuteRequest:
+      type: object
+      required: [city, origin, destination]
+      properties:
+        city:
+          type: string
+          minLength: 2
+          maxLength: 32
+        origin:
+          $ref: '#/components/schemas/Gcj02Point'
+        origin_name:
+          type: [string, 'null']
+          maxLength: 64
+        destination:
+          $ref: '#/components/schemas/Gcj02Point'
+        destination_name:
+          type: [string, 'null']
+          maxLength: 64
+        prefer_mode:
+          anyOf:
+            - $ref: '#/components/schemas/TravelMode'
+            - type: 'null'
+
+    TravelCommuteOption:
+      type: object
+      required:
+        - mode
+        - label
+        - duration_minutes
+        - distance_meters
+        - cost_display
+        - summary
+        - line_names
+        - amap_nav_uri
+      properties:
+        mode:
+          $ref: '#/components/schemas/CommuteMode'
+        label:
+          type: string
+          examples: ['地铁公交', '打车', '骑行', '自驾']
+        duration_minutes:
+          type: integer
+          minimum: 1
+        distance_meters:
+          type: integer
+          minimum: 0
+        cost_yuan:
+          type: [integer, 'null']
+          minimum: 0
+        cost_display:
+          type: string
+          examples: ['¥4', '约 ¥26', '价格待定']
+        summary:
+          type: string
+          examples: ['1 号线直达 · 末班 22:45']
+        line_names:
+          type: array
+          items:
+            type: string
+        first_train:
+          type: [string, 'null']
+          examples: ['06:00']
+        last_train:
+          type: [string, 'null']
+          examples: ['22:45']
+        traffic_status:
+          type: [string, 'null']
+          examples: ['畅通', '轻度拥堵']
+        transfer_count:
+          type: [integer, 'null']
+          minimum: 0
+        walk_seconds:
+          type: [integer, 'null']
+          minimum: 0
+        amap_nav_uri:
+          type: string
+          format: uri
+        recommended_reason:
+          type: [string, 'null']
+          examples: ['雨天省时且费用最低']
+
+    TravelCommuteResponse:
+      type: object
+      required: [city, origin, destination, recommended, alternatives, cache, degradations]
+      properties:
+        city:
+          type: string
+        origin:
+          $ref: '#/components/schemas/Gcj02Point'
+        destination:
+          $ref: '#/components/schemas/Gcj02Point'
+        recommended:
+          $ref: '#/components/schemas/TravelCommuteOption'
+        alternatives:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/TravelCommuteOption'
+        cache:
+          $ref: '#/components/schemas/CacheMeta'
+        degradations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DegradationCode'
+
+    TravelNearbyRequest:
+      type: object
+      required: [city, anchor_type, anchor, category]
+      properties:
+        city:
+          type: string
+          minLength: 2
+          maxLength: 32
+        anchor_type:
+          $ref: '#/components/schemas/NearbyAnchorType'
+        anchor:
+          $ref: '#/components/schemas/Gcj02Point'
+        anchor_name:
+          type: [string, 'null']
+          maxLength: 64
+        category:
+          $ref: '#/components/schemas/NearbyCategory'
+        radius_meters:
+          type: integer
+          minimum: 200
+          maximum: 5000
+          default: 1500
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 5
+
+    NearbyFacilityItem:
+      type: object
+      required:
+        - poi_id
+        - name
+        - address
+        - location
+        - distance_meters
+        - walk_seconds
+        - opentime_display
+        - amap_nav_uri
+      properties:
+        poi_id:
+          type: string
+        name:
+          type: string
+        address:
+          type: string
+        location:
+          $ref: '#/components/schemas/Gcj02Point'
+        distance_meters:
+          type: integer
+          minimum: 0
+        walk_seconds:
+          type: integer
+          minimum: 0
+        opentime_raw:
+          type: [string, 'null']
+        opentime_display:
+          type: string
+          default: 营业时间建议致电确认
+          examples: ['24 小时营业', '营业时间建议致电确认']
+        tel:
+          type: [string, 'null']
+        parking_spaces_display:
+          type: [string, 'null']
+        amap_nav_uri:
+          type: string
+          format: uri
+
+    TravelNearbyResponse:
+      type: object
+      required: [anchor_type, anchor, category, items, cache, degradations]
+      properties:
+        anchor_type:
+          $ref: '#/components/schemas/NearbyAnchorType'
+        anchor_name:
+          type: [string, 'null']
+        anchor:
+          $ref: '#/components/schemas/Gcj02Point'
+        category:
+          $ref: '#/components/schemas/NearbyCategory'
+        items:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/NearbyFacilityItem'
+        cache:
+          $ref: '#/components/schemas/CacheMeta'
+        degradations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DegradationCode'
+
+    # =========================================================================
+    # 十、Tab 3 多模态 AI 助手、截图建局与拍菜单模型（v2.2.0）
+    # =========================================================================
+    ParseChatImageForm:
+      type: object
+      required: [image]
+      properties:
+        image:
+          type: string
+          contentMediaType: image/*
+          description: 微信群聊截图（≤ 4 MB，JPEG/PNG/WebP 魔数校验，纯内存阅后即焚不落盘）
+        city:
+          type: string
+          minLength: 2
+          maxLength: 32
+          description: 可选：目标城市，用于锁城地理编码补齐出发地 GCJ-02 坐标
+        session_id:
+          type: string
+          minLength: 8
+          maxLength: 64
+          description: 可选：既有聚会 ID 上下文（传递时须同时携带有效 X-Organizer-Token；不传则独立无会话解析防空局）
+
+    ParseChatImageResponse:
+      type: object
+      required: [drafts, degradations]
+      properties:
+        drafts:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/ParticipantDraft'
+        title_suggestion:
+          type: [string, 'null']
+          maxLength: 40
+        mode_suggestion:
+          anyOf:
+            - $ref: '#/components/schemas/SessionMode'
+            - type: 'null'
+        target_time_hint:
+          type: [string, 'null']
+          examples: ['本周六 18:30']
+        degradations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DegradationCode'
+
+    AssistantChatStreamForm:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: 用户本轮提问文本
+        thread_id:
+          type: string
+          minLength: 8
+          maxLength: 64
+          description: 可选：续接既有 7 天记忆线程；留空则服务端创建新线程并在 meta 事件回传
+        city:
+          type: string
+          minLength: 2
+          maxLength: 32
+          description: 可选：当前锁选城市
+        current_gcj02_lat:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+          description: 可选：当前 GCJ-02 纬度（须与 current_gcj02_lng 成对传入）
+        current_gcj02_lng:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+          description: 可选：当前 GCJ-02 经度（须与 current_gcj02_lat 成对传入）
+        session_id:
+          type: string
+          minLength: 8
+          maxLength: 64
+          description: 可选：显式关联当前选中的聚会局上下文（只读查询，须同时携带 X-Organizer-Token）
+        image:
+          type: string
+          contentMediaType: image/*
+          description: 可选：本地生活图片（≤ 4 MB，JPEG/PNG/WebP 魔数校验，支持群聊截图/菜单/餐厅/菜品/商家截图/出行图，纯内存阅后即焚不落盘）
+
+    AiSessionDraftCard:
+      type: object
+      description: Human-in-the-Loop 结构化聚会草案卡（AI 绝不自动写业务库，须用户点击确认后由客户端调用 REST API 执行）
+      required:
+        - draft_id
+        - action_type
+        - title
+        - city
+        - participants
+        - requires_user_confirmation
+        - summary
+      properties:
+        draft_id:
+          type: string
+        action_type:
+          type: string
+          enum: [CREATE_SESSION, UPDATE_SESSION]
+        target_session_id:
+          type: [string, 'null']
+        title:
+          type: string
+          maxLength: 40
+        city:
+          type: string
+        target_time:
+          type: [string, 'null']
+          format: date-time
+        time_slot:
+          anyOf:
+            - $ref: '#/components/schemas/TimeSlot'
+            - type: 'null'
+        mode:
+          anyOf:
+            - $ref: '#/components/schemas/SessionMode'
+            - type: 'null'
+        participants:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/ParticipantDraft'
+        requires_user_confirmation:
+          type: boolean
+          const: true
+        summary:
+          type: string
+
+    AiMetaEventData:
+      type: object
+      required: [thread_id, model, created_at, has_image]
+      properties:
+        thread_id:
+          type: string
+        model:
+          type: string
+          examples: ['deepseek-flash']
+        created_at:
+          type: string
+          format: date-time
+        has_image:
+          type: boolean
+
+    AiStepStartEventData:
+      type: object
+      required: [step_id, tool_name, label]
+      properties:
+        step_id:
+          type: string
+        tool_name:
+          type: string
+          examples: ['get_weather_briefing', 'search_amap_poi', 'compare_commute']
+        label:
+          type: string
+          examples: ['正在核查杭州周末天气']
+
+    AiStepDoneEventData:
+      type: object
+      required: [step_id, tool_name, label, status, duration_ms]
+      properties:
+        step_id:
+          type: string
+        tool_name:
+          type: string
+        label:
+          type: string
+        status:
+          type: string
+          enum: [ok, degraded, error]
+        duration_ms:
+          type: integer
+          minimum: 0
+        summary:
+          type: [string, 'null']
+
+    AiTextDeltaEventData:
+      type: object
+      required: [delta]
+      properties:
+        delta:
+          type: string
+
+    AiPoiCardsEventData:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/PoiDetail'
+
+    AiDegradationEventData:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/DegradationCode'
+        message:
+          type: string
+
+    AiDoneEventData:
+      type: object
+      required: [thread_id, step_count, finished_at, degradations]
+      properties:
+        thread_id:
+          type: string
+        step_count:
+          type: integer
+          minimum: 0
+        finished_at:
+          type: string
+          format: date-time
+        degradations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DegradationCode'
+
+    AiMetaStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: meta
+        data:
+          $ref: '#/components/schemas/AiMetaEventData'
+
+    AiStepStartStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: step_start
+        data:
+          $ref: '#/components/schemas/AiStepStartEventData'
+
+    AiStepDoneStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: step_done
+        data:
+          $ref: '#/components/schemas/AiStepDoneEventData'
+
+    AiTextDeltaStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: text_delta
+        data:
+          $ref: '#/components/schemas/AiTextDeltaEventData'
+
+    AiPoiCardsStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: poi_cards
+        data:
+          $ref: '#/components/schemas/AiPoiCardsEventData'
+
+    AiSessionDraftStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: session_draft
+        data:
+          $ref: '#/components/schemas/AiSessionDraftCard'
+
+    AiDegradationStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: degradation
+        data:
+          $ref: '#/components/schemas/AiDegradationEventData'
+
+    AiDoneStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: done
+        data:
+          $ref: '#/components/schemas/AiDoneEventData'
+
+    AiErrorStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: error
+        data:
+          $ref: '#/components/schemas/ErrorDetail'
+
+    AiStreamEvent:
+      description: SSE 响应单帧事件联合模型（`text/event-stream` 的每条事件与 `event` 字段一一对应）
+      discriminator:
+        propertyName: event
+        mapping:
+          meta: '#/components/schemas/AiMetaStreamEvent'
+          step_start: '#/components/schemas/AiStepStartStreamEvent'
+          step_done: '#/components/schemas/AiStepDoneStreamEvent'
+          text_delta: '#/components/schemas/AiTextDeltaStreamEvent'
+          poi_cards: '#/components/schemas/AiPoiCardsStreamEvent'
+          session_draft: '#/components/schemas/AiSessionDraftStreamEvent'
+          degradation: '#/components/schemas/AiDegradationStreamEvent'
+          done: '#/components/schemas/AiDoneStreamEvent'
+          error: '#/components/schemas/AiErrorStreamEvent'
+      oneOf:
+        - $ref: '#/components/schemas/AiMetaStreamEvent'
+        - $ref: '#/components/schemas/AiStepStartStreamEvent'
+        - $ref: '#/components/schemas/AiStepDoneStreamEvent'
+        - $ref: '#/components/schemas/AiTextDeltaStreamEvent'
+        - $ref: '#/components/schemas/AiPoiCardsStreamEvent'
+        - $ref: '#/components/schemas/AiSessionDraftStreamEvent'
+        - $ref: '#/components/schemas/AiDegradationStreamEvent'
+        - $ref: '#/components/schemas/AiDoneStreamEvent'
+        - $ref: '#/components/schemas/AiErrorStreamEvent'
+
+    AssistantMessageItem:
+      type: object
+      required: [message_id, role, content, has_image, created_at]
+      properties:
+        message_id:
+          type: string
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        has_image:
+          type: boolean
+          description: 仅记录布尔占位，服务端绝不保存用户上传的原始图片
+        step_count:
+          type: integer
+          minimum: 0
+          default: 0
+        poi_cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/PoiDetail'
+        session_draft:
+          anyOf:
+            - $ref: '#/components/schemas/AiSessionDraftCard'
+            - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+
+    AssistantThreadResponse:
+      type: object
+      required: [thread_id, device_scoped, updated_at, expires_at, messages]
+      properties:
+        thread_id:
+          type: string
+        device_scoped:
+          type: boolean
+          const: true
+        updated_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssistantMessageItem'
+
+    AssistantThreadDeleteResponse:
+      type: object
+      required: [thread_id, deleted, deleted_at]
+      properties:
+        thread_id:
+          type: string
+        deleted:
+          type: boolean
+        deleted_at:
+          type: string
+          format: date-time
+
+    MenuAnalyzeForm:
+      type: object
+      required: [image, mode]
+      properties:
+        image:
+          type: string
+          contentMediaType: image/*
+          description: 实体菜单照片（≤ 4 MB，JPEG/PNG/WebP 魔数校验，纯内存阅后即焚不落盘）
+        mode:
+          $ref: '#/components/schemas/MenuAnalyzeMode'
+        session_id:
+          type: string
+          minLength: 8
+          maxLength: 64
+          description: mode=SESSION 时必填，且须携带 X-Organizer-Token
+        hard_avoid_tags_json:
+          type: string
+          description: 可选：mode=SOLO 时的 HardAvoidTag JSON 数组字符串（如 `["NO_SPICY","NO_SEAFOOD"]`）
+        guest_count:
+          type: integer
+          minimum: 1
+          maximum: 8
+          description: 可选：用餐人数（SESSION 模式默认取活跃成员数，SOLO 模式默认 1）
+
+    MenuDishItem:
+      type: object
+      required: [dish_name, bucket, reason, price_display]
+      properties:
+        dish_name:
+          type: string
+          examples: ['麻婆豆腐', 'Truffle Fries']
+        translated_name:
+          type: [string, 'null']
+          examples: ['松露薯条', null]
+        bucket:
+          $ref: '#/components/schemas/MenuBucket'
+        reason:
+          type: string
+          examples: ['含辣椒红油，命中“不吃辣”硬忌口']
+        price_yuan:
+          type: [number, 'null']
+          minimum: 0
+          description: 菜单价格模糊或缺失时严格返回 null
+        price_display:
+          type: string
+          default: 待核实
+          examples: ['¥48', '待核实']
+        waiter_instruction:
+          type: [string, 'null']
+          examples: ['请免辣、不放蒜蓉']
+
+    WaiterCardSummary:
+      type: object
+      description: 供 Android 全屏纯黑（#111111）高对比服务员忌口大字卡直接渲染
+      required: [guest_count, headline, hard_avoid_labels, adjust_notes, avoid_dish_names]
+      properties:
+        guest_count:
+          type: integer
+          minimum: 1
+          maximum: 8
+        headline:
+          type: string
+          examples: ['5 位客人忌口提醒']
+        hard_avoid_labels:
+          type: array
+          items:
+            type: string
+          examples: [['不吃辣', '海鲜过敏']]
+        adjust_notes:
+          type: array
+          items:
+            type: string
+        avoid_dish_names:
+          type: array
+          items:
+            type: string
+
+    MenuAnalyzeResponse:
+      type: object
+      required:
+        - mode
+        - guest_count
+        - applied_hard_avoid_tags
+        - dishes
+        - waiter_card
+        - degradations
+      properties:
+        mode:
+          $ref: '#/components/schemas/MenuAnalyzeMode'
+        session_id:
+          type: [string, 'null']
+        guest_count:
+          type: integer
+          minimum: 1
+          maximum: 8
+        applied_hard_avoid_tags:
+          type: array
+          items:
+            $ref: '#/components/schemas/HardAvoidTag'
+        dishes:
+          type: array
+          items:
+            $ref: '#/components/schemas/MenuDishItem'
+        waiter_card:
+          $ref: '#/components/schemas/WaiterCardSummary'
+        degradations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DegradationCode'

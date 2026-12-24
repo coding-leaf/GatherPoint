@@ -1,0 +1,8 @@
+# Archived Tasks Index (coding-leaf)
+
+| Date | Slug | Title | Artifact |
+| :--- | :--- | :--- | :--- |
+| 2026-12-19 | pre-dev-research | Android 课设需求调研与选题定案 | [plan.md](2026-12-14-pre-dev-research/plan.md) |
+| 2026-12-22 | architecture-and-contract | 系统架构、技术栈锁版、数据模型与 OpenAPI 接口契约设计 | [plan.md](2026-12-21-architecture-and-contract/plan.md) |
+| 2026-12-22 | v2-life-agent-design | v2.0 双轨同城生活与聚会 Agent 架构及契约定稿 | [plan.md](2026-12-22-v2-life-agent-design/plan.md) |
+| 2026-12-24 | v2-architecture-and-contract | v2.2.0 需求、架构与接口契约同步升级（v2-architecture-and-contract） | [plan.md](2026-12-24-v2-architecture-and-contract/plan.md) |

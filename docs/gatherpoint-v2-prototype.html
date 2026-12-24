@@ -1,0 +1,2964 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>聚点 GatherPoint v2.1 · 双端高保真交互原型</title>
+  <style>
+    :root {
+      --bg-stage: #EAE6DE;
+      --bg-canvas: #F6F4EF;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #EFECE6;
+      --brand: #C2410C;
+      --brand-pressed: #9A3412;
+      --brand-tint: #FFF1E8;
+      --text-primary: #1C1917;
+      --text-secondary: #57534E;
+      --text-muted: #6B6560;
+      --safe-bg: #E8F5EE;
+      --safe-fg: #146C4B;
+      --warn-bg: #FEF3C7;
+      --warn-fg: #92400E;
+      --danger-bg: #FEE2E2;
+      --danger-fg: #B91C1C;
+      --shadow-card: 0 2px 10px rgba(28, 25, 23, 0.06);
+      --shadow-float: 0 8px 24px rgba(28, 25, 23, 0.14);
+      --shadow-phone: 0 22px 54px rgba(28, 25, 23, 0.16), 0 2px 8px rgba(28, 25, 23, 0.08);
+      --r-card: 16px;
+      --r-btn: 12px;
+      --r-pill: 999px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-stage);
+      color: var(--text-primary);
+      font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      overflow-x: hidden;
+    }
+
+    .tnum { font-variant-numeric: tabular-nums; }
+
+    /* Top Workbench Toolbar (Demo Simulator Controls — Outside Phones) */
+    .wb-header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(246, 244, 239, 0.94);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(28, 25, 23, 0.08);
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .wb-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+    .wb-logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--brand);
+      color: #FFFFFF;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 15px;
+    }
+
+    .wb-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .wb-seg {
+      display: inline-flex;
+      background: var(--bg-subtle);
+      padding: 3px;
+      border-radius: var(--r-pill);
+      gap: 2px;
+      flex-wrap: wrap;
+    }
+    .wb-seg button {
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: var(--r-pill);
+      cursor: pointer;
+      transition: background-color 160ms var(--ease), color 160ms var(--ease);
+    }
+    .wb-seg button.active {
+      background: var(--bg-surface);
+      color: var(--brand);
+      font-weight: 600;
+      box-shadow: 0 1px 4px rgba(28, 25, 23, 0.08);
+    }
+
+    .wb-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: var(--r-pill);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      user-select: none;
+      border: 1.5px solid transparent;
+      transition: border-color 160ms var(--ease), color 160ms var(--ease), background-color 160ms var(--ease);
+    }
+    .wb-toggle.on {
+      border-color: var(--brand);
+      color: var(--brand);
+      background: var(--brand-tint);
+      font-weight: 600;
+    }
+
+    /* Main Dual-Phone Stage */
+    .stage {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 16px 40px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 36px;
+      flex-wrap: wrap;
+    }
+
+    .device-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .device-caption {
+      width: 360px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 36px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .device-caption span.sub {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    .stage-mini-seg {
+      display: inline-flex;
+      background: rgba(255, 255, 255, 0.72);
+      padding: 3px;
+      border-radius: var(--r-pill);
+      gap: 2px;
+      box-shadow: 0 1px 4px rgba(28, 25, 23, 0.06);
+    }
+    .stage-mini-seg button {
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: var(--r-pill);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 160ms var(--ease), color 160ms var(--ease);
+    }
+    .stage-mini-seg button.active {
+      background: var(--brand);
+      color: #FFFFFF;
+    }
+
+    /* Phone Shell: Exact 360px content width */
+    .phone {
+      width: 360px;
+      height: 760px;
+      border-radius: 34px;
+      background: var(--bg-canvas);
+      box-shadow: var(--shadow-phone);
+      border: 6px solid #24211E;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Android Status Bar */
+    .status-bar {
+      height: 30px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      background: transparent;
+      flex-shrink: 0;
+      z-index: 25;
+      position: relative;
+    }
+    .status-icons {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-primary);
+    }
+
+    /* Viewport */
+    .app-viewport {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .scroll-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 16px 20px;
+      scrollbar-width: none;
+    }
+    .scroll-body::-webkit-scrollbar { display: none; }
+
+    /* Shared Mobile Typography & Surfaces */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 16px 8px;
+      min-height: 48px;
+      flex-shrink: 0;
+      background: var(--bg-canvas);
+      z-index: 10;
+      gap: 8px;
+    }
+    .page-title {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 0;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border-radius: var(--r-card);
+      box-shadow: var(--shadow-card);
+      padding: 14px;
+      margin-bottom: 12px;
+      border: 1.5px solid transparent;
+      transition: border-color 160ms var(--ease), transform 160ms var(--ease);
+    }
+    .card.selected { border-color: var(--brand); }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: var(--r-pill);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+    .pill-safe { background: var(--safe-bg); color: var(--safe-fg); }
+    .pill-warn { background: var(--warn-bg); color: var(--warn-fg); }
+    .pill-danger { background: var(--danger-bg); color: var(--danger-fg); }
+    .pill-muted { background: var(--bg-subtle); color: var(--text-secondary); }
+    .pill-brand { background: var(--brand-tint); color: var(--brand); }
+
+    .btn {
+      min-height: 48px;
+      padding: 0 16px;
+      border-radius: var(--r-btn);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      border: 0;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background-color 160ms var(--ease), transform 120ms var(--ease);
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: var(--brand); color: #FFFFFF; }
+    .btn-primary:hover { background: var(--brand-pressed); }
+    .btn-secondary { background: var(--bg-subtle); color: var(--text-primary); }
+    .btn-secondary:hover { background: #E4DFD5; }
+    .btn-tint { background: var(--brand-tint); color: var(--brand); }
+    .btn-outline-danger { background: var(--danger-bg); color: var(--danger-fg); }
+    .btn-compact {
+      min-height: 36px;
+      padding: 0 12px;
+      font-size: 13px;
+      border-radius: var(--r-pill);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .seg-control {
+      display: grid;
+      background: var(--bg-subtle);
+      padding: 3px;
+      border-radius: var(--r-pill);
+      gap: 2px;
+    }
+    .seg-2 { grid-template-columns: 1fr 1fr; }
+    .seg-3 { grid-template-columns: 1fr 1fr 1fr; }
+    .seg-control button {
+      min-height: 38px;
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      border-radius: var(--r-pill);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 160ms var(--ease), color 160ms var(--ease);
+    }
+    .seg-control button.active {
+      background: var(--bg-surface);
+      color: var(--brand);
+      font-weight: 700;
+      box-shadow: 0 1px 4px rgba(28, 25, 23, 0.08);
+    }
+
+    /* Offline / Degraded slim banners */
+    .state-banner {
+      padding: 7px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .banner-gray { background: var(--bg-subtle); color: var(--text-secondary); }
+    .banner-warn { background: var(--warn-bg); color: var(--warn-fg); }
+    .banner-danger { background: var(--danger-bg); color: var(--danger-fg); }
+
+    /* Bottom Navigation Bar (Material 3) */
+    .bottom-nav {
+      height: 70px;
+      background: var(--bg-surface);
+      box-shadow: 0 -2px 12px rgba(28, 25, 23, 0.06);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      align-items: center;
+      padding: 0 8px 4px;
+      flex-shrink: 0;
+      z-index: 20;
+    }
+    .nav-item {
+      border: 0;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      min-height: 54px;
+      cursor: pointer;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .nav-item .nav-pill {
+      width: 52px;
+      height: 28px;
+      border-radius: var(--r-pill);
+      display: grid;
+      place-items: center;
+      transition: background-color 160ms var(--ease), color 160ms var(--ease);
+    }
+    .nav-item.active { color: var(--brand); font-weight: 700; }
+    .nav-item.active .nav-pill { background: var(--brand-tint); color: var(--brand); }
+
+    /* Tab 1 Specifics */
+    .weather-top {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .temp-big {
+      font-size: 32px;
+      font-weight: 800;
+      line-height: 1.05;
+      letter-spacing: -0.03em;
+      color: var(--text-primary);
+    }
+    .expand-row {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--bg-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      min-height: 36px;
+    }
+    .indices-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .index-tile {
+      background: var(--bg-canvas);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+    }
+    .index-tile b { display: block; font-size: 13px; color: var(--text-primary); margin-bottom: 2px; }
+
+    .route-inputs {
+      background: var(--bg-subtle);
+      border-radius: 14px;
+      padding: 6px 12px;
+      margin-bottom: 10px;
+    }
+    .route-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 40px;
+    }
+    .route-row + .route-row {
+      border-top: 1px solid rgba(28, 25, 23, 0.07);
+    }
+    .route-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 99px;
+      flex-shrink: 0;
+    }
+    .route-row input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+      outline: none;
+    }
+
+    .commute-alt {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--bg-canvas);
+      margin-top: 8px;
+      min-height: 48px;
+      cursor: pointer;
+      border: 1.5px solid transparent;
+    }
+    .commute-alt.active { border-color: var(--brand); background: var(--brand-tint); }
+
+    .util-strip {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      scrollbar-width: none;
+    }
+    .util-strip::-webkit-scrollbar { display: none; }
+    .util-chip {
+      flex-shrink: 0;
+      min-height: 38px;
+      padding: 0 13px;
+      border-radius: var(--r-pill);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-card);
+      border: 1.5px solid transparent;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .util-chip.active {
+      background: var(--brand-tint);
+      color: var(--brand);
+      border-color: var(--brand);
+    }
+
+    /* Tab 2 Lobby Member List */
+    .member-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--bg-subtle);
+    }
+    .member-row:last-child { border-bottom: 0; padding-bottom: 0; }
+    .avatar-dot {
+      width: 32px;
+      height: 32px;
+      border-radius: 99px;
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: #FFFFFF;
+      flex-shrink: 0;
+    }
+
+    /* Tab 2 Full-bleed Map + 3-Stop BottomSheet */
+    .map-screen {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      background: #E7E3D8;
+    }
+    .map-float-top {
+      position: absolute;
+      top: 8px;
+      left: 12px;
+      right: 12px;
+      z-index: 12;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .map-title-pill {
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      box-shadow: var(--shadow-float);
+      border-radius: var(--r-pill);
+      padding: 8px 13px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 0;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .map-pin-tip {
+      position: absolute;
+      top: 56px;
+      left: 14px;
+      right: 14px;
+      z-index: 11;
+      background: rgba(28, 25, 23, 0.9);
+      color: #FFFFFF;
+      border-radius: 12px;
+      padding: 9px 12px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .bottom-sheet {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: var(--bg-canvas);
+      border-radius: 22px 22px 0 0;
+      box-shadow: 0 -8px 28px rgba(28, 25, 23, 0.14);
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      transition: height 220ms var(--ease);
+    }
+    .sheet-stop-low { height: 28%; }
+    .sheet-stop-mid { height: 58%; }
+    .sheet-stop-high { height: 88%; }
+
+    .sheet-handle-bar {
+      padding: 8px 16px 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .sheet-grabber {
+      width: 38px;
+      height: 4px;
+      border-radius: 99px;
+      background: #CFC8BC;
+      margin: 0 auto;
+    }
+    .sheet-controls {
+      padding: 0 16px 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .icon-btn-48 {
+      width: 44px;
+      height: 44px;
+      border-radius: var(--r-btn);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-card);
+      border: 0;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      color: var(--text-primary);
+      flex-shrink: 0;
+    }
+
+    /* Compact <=230px Plan Card */
+    .plan-card {
+      background: var(--bg-surface);
+      border-radius: var(--r-card);
+      box-shadow: var(--shadow-card);
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      border: 1.5px solid transparent;
+    }
+    .plan-card.active { border-color: var(--brand); }
+    .plan-row1 {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .plan-name {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .score-badge {
+      flex-shrink: 0;
+      padding: 3px 8px;
+      border-radius: var(--r-pill);
+      background: var(--brand-tint);
+      color: var(--brand);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .plan-row2 {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      margin-bottom: 8px;
+    }
+    .thumb-56 {
+      width: 56px;
+      height: 56px;
+      border-radius: 12px;
+      flex-shrink: 0;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      background: var(--brand-tint);
+      color: var(--brand);
+    }
+    .plan-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .plan-line-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .plan-line-core {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .plan-reason {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 10px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .plan-actions {
+      display: grid;
+      grid-template-columns: 1fr 1.45fr;
+      gap: 8px;
+    }
+
+    /* Overlay Modals inside Phone */
+    .phone-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(28, 25, 23, 0.52);
+      z-index: 40;
+      display: none;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+    .phone-overlay.open { display: flex; }
+    .modal-sheet {
+      background: var(--bg-canvas);
+      border-radius: 22px 22px 0 0;
+      max-height: 86%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Pure Black High-Contrast Waiter Dietary Card */
+    .waiter-fullscreen {
+      position: absolute;
+      inset: 0;
+      background: #111111;
+      color: #FFFFFF;
+      z-index: 45;
+      display: none;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 28px 20px 24px;
+    }
+    .waiter-fullscreen.open { display: flex; }
+
+    /* Interactive Notification Shade */
+    .notif-shade {
+      position: absolute;
+      inset: 0;
+      background: rgba(28, 25, 23, 0.58);
+      backdrop-filter: blur(4px);
+      z-index: 48;
+      padding: 36px 12px 16px;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .notif-shade.open { display: flex; }
+    .notif-card {
+      background: #FFFFFF;
+      border-radius: 18px;
+      padding: 14px;
+      box-shadow: var(--shadow-float);
+    }
+
+    /* Tab 3 AI Agent */
+    .chat-bubble-user {
+      align-self: flex-end;
+      background: var(--brand);
+      color: #FFFFFF;
+      padding: 10px 14px;
+      border-radius: 16px 16px 4px 16px;
+      font-size: 14px;
+      max-width: 86%;
+      margin-left: auto;
+      margin-bottom: 10px;
+    }
+    .agent-step-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: var(--r-pill);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-bottom: 8px;
+      border: 0;
+      font-family: inherit;
+    }
+    .chat-input-bar {
+      padding: 8px 12px;
+      background: var(--bg-surface);
+      box-shadow: 0 -2px 10px rgba(28, 25, 23, 0.06);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .chat-input-bar input {
+      flex: 1;
+      min-width: 0;
+      min-height: 44px;
+      border: 0;
+      background: var(--bg-subtle);
+      border-radius: var(--r-pill);
+      padding: 0 14px;
+      font-family: inherit;
+      font-size: 14px;
+      color: var(--text-primary);
+      outline: none;
+    }
+
+    /* Menu Buckets */
+    .bucket-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .bucket-btn {
+      min-height: 40px;
+      border: 1.5px solid transparent;
+      border-radius: 12px;
+      background: var(--bg-surface);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      color: var(--text-secondary);
+      box-shadow: var(--shadow-card);
+    }
+    .bucket-btn.active-danger { background: var(--danger-bg); color: var(--danger-fg); border-color: var(--danger-fg); }
+    .bucket-btn.active-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-fg); }
+    .bucket-btn.active-safe { background: var(--safe-bg); color: var(--safe-fg); border-color: var(--safe-fg); }
+
+    /* H5 Clean Browser Bar (No debug controls inside phone!) */
+    .h5-chrome {
+      background: var(--bg-surface);
+      padding: 6px 12px 8px;
+      border-bottom: 1px solid var(--bg-subtle);
+      flex-shrink: 0;
+    }
+    .h5-url {
+      background: var(--bg-subtle);
+      border-radius: var(--r-pill);
+      padding: 6px 12px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .chip-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+    .sel-chip {
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: var(--r-pill);
+      border: 1.5px solid transparent;
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .sel-chip.active {
+      background: var(--brand-tint);
+      color: var(--brand);
+      border-color: var(--brand);
+      font-weight: 700;
+    }
+
+    /* Checkin 4-state bar */
+    .checkin-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .checkin-btn {
+      min-height: 44px;
+      border-radius: 10px;
+      border: 1.5px solid transparent;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 2px;
+    }
+    .checkin-btn.active {
+      background: var(--brand-tint);
+      color: var(--brand);
+      border-color: var(--brand);
+    }
+
+    /* Sticky Bottom CTA Bar (Prevents scroll peek below button) */
+    .sticky-cta-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 12px 16px 14px;
+      background: linear-gradient(to bottom, rgba(246, 244, 239, 0.15) 0%, var(--bg-canvas) 28%);
+      z-index: 12;
+    }
+
+    /* Toast */
+    .phone-toast {
+      position: absolute;
+      bottom: 84px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      background: rgba(28, 25, 23, 0.92);
+      color: #FFFFFF;
+      padding: 9px 16px;
+      border-radius: var(--r-pill);
+      font-size: 13px;
+      font-weight: 500;
+      max-width: 320px;
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 60;
+      transition: opacity 180ms var(--ease), transform 180ms var(--ease);
+    }
+    .phone-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Progress bar for 5-dim breakdown */
+    .bar-track {
+      height: 6px;
+      border-radius: 99px;
+      background: var(--bg-subtle);
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: var(--brand);
+    }
+
+    /* Photo collage in Journal */
+    .photo-strip {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .photo-tile {
+      height: 76px;
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding: 6px 8px;
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    @media (max-width: 820px) {
+      .stage { padding: 16px 10px 32px; gap: 24px; }
+      .wb-header { padding: 10px 12px; }
+      .wb-seg { border-radius: 14px; }
+      .phone, .device-caption { width: min(360px, calc(100vw - 20px)); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Top Workbench Simulator Bar (Outside Phones) -->
+  <header class="wb-header">
+    <div class="wb-brand">
+      <div class="wb-logo">聚</div>
+      <span>聚点 GatherPoint · 双端交互原型</span>
+    </div>
+    <div class="wb-controls">
+      <div class="wb-seg" id="scenarioSeg" role="tablist" aria-label="异常状态测试">
+        <button class="active" data-mode="normal">正常态</button>
+        <button data-mode="missing">缺图/缺价</button>
+        <button data-mode="degraded">AI降级</button>
+        <button data-mode="conflict">约束冲突</button>
+        <button data-mode="offline">飞行离线</button>
+      </div>
+      <button class="wb-toggle" id="btnNotifToggle">通知栏预览</button>
+      <button class="wb-toggle on" id="btnWechatToggle">微信内打开引导</button>
+    </div>
+  </header>
+
+  <!-- Dual Real-Scale Interactive Stage -->
+  <main class="stage">
+    <!-- LEFT PHONE: Android Organizer App -->
+    <section class="device-col">
+      <div class="device-caption">
+        <span>团长端 · Android 客户端</span>
+        <span class="sub">360×760dp</span>
+      </div>
+
+      <div class="phone" id="androidPhone">
+        <div class="status-bar">
+          <span class="tnum">18:05</span>
+          <div class="status-icons" id="androidStatusIcons">
+            <span id="statusNetLabel">5G</span>
+            <span>92%</span>
+          </div>
+        </div>
+
+        <!-- Global Offline Banner -->
+        <div class="state-banner banner-gray" id="offlineBanner" style="display:none;">
+          <span>当前处于离线状态 · 展示已保存的定案与足迹</span>
+          <span class="pill pill-muted">离线可读</span>
+        </div>
+
+        <!-- Dynamic Tab Viewport -->
+        <div class="app-viewport" id="androidViewport"></div>
+
+        <!-- Material 3 Bottom Navigation Bar -->
+        <nav class="bottom-nav" id="androidNav" aria-label="主导航">
+          <button class="nav-item" data-tab="travel">
+            <span class="nav-pill">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            </span>
+            <span>出行</span>
+          </button>
+          <button class="nav-item active" data-tab="gather">
+            <span class="nav-pill">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            </span>
+            <span>聚点</span>
+          </button>
+          <button class="nav-item" data-tab="agent">
+            <span class="nav-pill">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10.7l-5 3.6 1.9 5.7L12 16.5 7.1 20 9 14.3l-5-3.6 6.1-1.9z"/></svg>
+            </span>
+            <span>AI 助手</span>
+          </button>
+          <button class="nav-item" data-tab="footprint">
+            <span class="nav-pill">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+            </span>
+            <span>足迹</span>
+          </button>
+        </nav>
+
+        <!-- In-Phone BottomSheet Overlay -->
+        <div class="phone-overlay" id="detailOverlay"></div>
+
+        <!-- Full-Screen Pure Black Waiter Dietary Card -->
+        <div class="waiter-fullscreen" id="waiterCard">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;">
+              <span class="pill" style="background:#262626;color:#E5E5E5;">屏幕已自动提亮 · 递给服务员查看</span>
+              <button id="btnCloseWaiter" style="min-height:44px;min-width:44px;border-radius:99px;border:0;background:#262626;color:#FFF;font-size:18px;cursor:pointer;">✕</button>
+            </div>
+            <div style="font-size:20px;font-weight:600;color:#D4D4D4;margin-bottom:8px;" id="waiterHeader">您好，我们共 5 位客人</div>
+            <div style="font-size:32px;font-weight:800;line-height:1.25;margin-bottom:24px;">点菜请务必避开以下忌口：</div>
+
+            <div style="display:flex;flex-direction:column;gap:14px;" id="waiterList">
+              <div style="background:#2A1215;border:2px solid #EF4444;border-radius:16px;padding:16px;">
+                <div style="font-size:24px;font-weight:800;color:#EF4444;margin-bottom:4px;">1. 完全不能吃辣（1 位）</div>
+                <div style="font-size:16px;color:#FCA5A5;">锅底须选清汤/鸳鸯锅，炒菜请免辣椒、花椒与辣油</div>
+              </div>
+              <div style="background:#2A1215;border:2px solid #EF4444;border-radius:16px;padding:16px;">
+                <div style="font-size:24px;font-weight:800;color:#EF4444;margin-bottom:4px;">2. 严禁海鲜过敏（1 位）</div>
+                <div style="font-size:16px;color:#FCA5A5;">忌鱼虾蟹贝，请确认底汤与蘸料不含虾皮、蚝油</div>
+              </div>
+            </div>
+          </div>
+          <button class="btn" id="btnCloseWaiterBottom" style="background:#FFFFFF;color:#111111;width:100%;font-size:16px;">看完返回点菜参谋</button>
+        </div>
+
+        <!-- Interactive Android Notification Shade -->
+        <div class="notif-shade" id="notifShade">
+          <div style="display:flex;justify-content:space-between;align-items:center;color:#FFF;padding:0 6px 4px;font-size:13px;">
+            <span>手机通知栏 · 出发前提醒</span>
+            <button id="btnCloseNotif" style="border:0;background:rgba(255,255,255,0.2);color:#FFF;border-radius:99px;padding:4px 12px;cursor:pointer;font-size:12px;">收起</button>
+          </div>
+          <div class="notif-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--brand);font-weight:700;">
+                <span style="width:18px;height:18px;border-radius:5px;background:var(--brand);color:#FFF;display:inline-grid;place-items:center;font-size:11px;">聚</span>
+                <span>聚点 · 赴约提醒</span>
+              </div>
+              <span style="font-size:12px;color:var(--text-muted);" class="tnum">刚刚</span>
+            </div>
+            <div style="font-size:15px;font-weight:700;color:var(--text-primary);margin-bottom:4px;" id="notifTitle">18:30 湖滨潮汕牛肉锅 · 最晚 17:55 出发</div>
+            <div style="font-size:13px;color:var(--text-secondary);margin-bottom:12px;" id="notifSub">15 分钟后转小雨，记得带伞｜桌号：4楼A18靠窗</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <button class="btn btn-secondary" id="notifActOnWay" style="min-height:42px;">已在路上</button>
+              <button class="btn btn-primary" id="notifActNav" style="min-height:42px;">一键导航</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="phone-toast" id="androidToast"></div>
+      </div>
+    </section>
+
+    <!-- RIGHT PHONE: Companion Zero-Install Two-State H5 (Clean Inside, Switcher Outside!) -->
+    <section class="device-col">
+      <div class="device-caption">
+        <span>同伴端 · 免装网页</span>
+        <div class="stage-mini-seg" id="h5StateSeg" aria-label="同伴端阶段切换">
+          <button class="active" data-h5="form">填期望</button>
+          <button data-h5="confirmed">定案导航</button>
+        </div>
+      </div>
+
+      <div class="phone" id="h5Phone">
+        <div class="status-bar">
+          <span class="tnum">18:05</span>
+          <div class="status-icons"><span>5G</span><span>84%</span></div>
+        </div>
+
+        <!-- Clean Mobile Browser Address Bar -->
+        <div class="h5-chrome">
+          <div class="h5-url">
+            <span class="tnum">https://120.26.xx.xx/s/GP7K9M3W2X</span>
+            <span style="color:var(--safe-fg);font-weight:600;">安全连接</span>
+          </div>
+        </div>
+
+        <!-- Conditional WeChat UA Banner -->
+        <div class="state-banner banner-warn" id="wechatBanner">
+          <span>点右上角 ··· 在浏览器打开更顺畅</span>
+          <button id="btnCopyH5Link" style="border:0;background:var(--warn-fg);color:#FFF;border-radius:99px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;flex-shrink:0;">复制链接</button>
+        </div>
+
+        <div class="app-viewport" id="h5Viewport"></div>
+        <div class="phone-toast" id="h5Toast"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // =========================================================================
+    // Shared Live Cross-Device Prototype State (Zero External Deps)
+    // =========================================================================
+    const state = {
+      scenario: 'normal', // normal | missing | degraded | conflict | offline
+      wechatUA: true,
+      androidTab: 'gather', // travel | gather | agent | footprint
+      gatherView: 'lobby', // lobby | results | confirmed
+      gatherMode: 'combo', // dining | combo
+      gatherTime: '今晚 18:30',
+      hasPendingUpdate: false,
+      sheetStop: 'mid', // low | mid | high
+      sortMode: 'fair', // fair | budget | rating
+      activeHubIdx: 0,
+      selectedPin: null,
+      selectedPlanId: 'plan_1',
+      confirmedPlanId: null,
+      // Tab 1: Travel
+      travelCity: '杭州市',
+      travelOrigin: '我的位置（武林广场）',
+      travelDest: '湖滨银泰 in77',
+      weatherExpanded: false,
+      activeCommute: 'transit',
+      utilAnchor: 'dest', // dest | current
+      activeUtilIdx: 0,
+      // Tab 3: AI Agent
+      agentSubTab: 'chat', // chat | menu
+      agentStepsExpanded: false,
+      agentSummaryExpanded: false,
+      agentRunning: false,
+      agentChatImported: false,
+      menuScope: 'party', // party | solo
+      menuBucket: 'danger', // danger | warn | safe
+      // Tab 4: Footprint
+      footprintSubTab: 'map', // map | squad
+      footprintViewMode: 'map', // map | journal
+      footprintEmptyDemo: false,
+      // Companion H5 (Two States Only: form -> confirmed; Zero web-voting ping-pong!)
+      h5State: 'form', // form | confirmed
+      h5ExpandedCats: false,
+      h5Editing: false,
+      h5Form: {
+        nickname: '小周',
+        origin: '文泽路地铁站',
+        travel: 'TRANSIT',
+        budget: 80,
+        avoids: ['NO_SPICY'],
+        cats: ['HOTPOT', 'BOARD_GAME']
+      },
+      h5Submitted: false,
+      seatNote: '4楼A18靠窗',
+      checkins: [
+        { nickname: '老陈', status: 'ARRIVED', note: '4楼A18靠窗', time: '18:02' },
+        { nickname: '陈悦', status: 'ON_THE_WAY', note: null, time: '18:04' },
+        { nickname: '阿晴', status: 'ARRIVING_SOON', note: null, time: '18:05' },
+        { nickname: '小周', status: 'NOT_STARTED', note: null, time: '17:58' }
+      ],
+      squadMembers: [
+        { name: '我(团长)', short: '我', color: '#92400E', origin: '武林广场', mode: '地铁', budget: 100, avoid: '无忌口', active: true, filled: true },
+        { name: '陈悦', short: '悦', color: '#146C4B', origin: '玉泉校区', mode: '地铁', budget: 80, avoid: '免辣', active: true, filled: true },
+        { name: '阿晴', short: '晴', color: '#2563EB', origin: '城西银泰', mode: '打车', budget: 120, avoid: '忌海鲜', active: true, filled: true },
+        { name: '老陈', short: '陈', color: '#7C3AED', origin: '滨江高教', mode: '自驾', budget: 120, avoid: '无忌口', active: true, filled: true },
+        { name: '小周', short: '周', color: '#C2410C', origin: '文泽路站', mode: '地铁', budget: 80, avoid: '免辣', active: true, filled: false }
+      ]
+    };
+
+    const hubs = [
+      { id: 'hub_hubin', name: '湖滨银泰 in77', shortName: '湖滨银泰', x: 184, y: 176, maxMin: 28, avgMin: 21.8, subwayEnd: '22:45' },
+      { id: 'hub_wulin', name: '武林广场国大', shortName: '武林广场', x: 204, y: 108, maxMin: 32, avgMin: 24.0, subwayEnd: '22:50' },
+      { id: 'hub_chengxi', name: '城西银泰城', shortName: '城西银泰', x: 108, y: 112, maxMin: 41, avgMin: 26.5, subwayEnd: '22:35' }
+    ];
+
+    const memberPins = [
+      { id: 'p1', name: '小周', short: '周', origin: '下沙文泽路', x: 316, y: 156, min: 28, taxi: 36, line: '1号线直达·11站', color: '#C2410C' },
+      { id: 'p2', name: '陈悦', short: '悦', origin: '玉泉校区', x: 66, y: 204, min: 19, taxi: 18, line: '3号线→1号线', color: '#146C4B' },
+      { id: 'p3', name: '阿晴', short: '晴', origin: '城西银泰', x: 42, y: 126, min: 24, taxi: 25, line: '2号线→1号线', color: '#2563EB' },
+      { id: 'p4', name: '老陈', short: '陈', origin: '滨江高教', x: 256, y: 214, min: 21, taxi: 22, line: '自驾11km·畅通', color: '#7C3AED' },
+      { id: 'p5', name: '我', short: '我', origin: '武林广场', x: 286, y: 86, min: 14, taxi: 14, line: '1号线直达·2站', color: '#92400E' }
+    ];
+
+    const swapPools = {
+      plan_1: [
+        { dining: '潮汕鲜切牛肉火锅(湖滨银泰店)', cost: 54, rating: 4.8, floor: 'L4', after: '谜境桌游馆(in77 C区)', afterCost: 24, walkMin: 3, sameMall: true, reason: '清汤/鸳鸯锅兼顾免辣与忌海鲜 · 两店同楼零淋雨' },
+        { dining: '杭帮小院家常菜(湖滨店)', cost: 52, rating: 4.7, floor: 'L3', after: '谜境桌游馆(in77 C区)', afterCost: 24, walkMin: 4, sameMall: true, reason: '江南清淡菜零辣低海鲜风险 · 预算稳稳守住 ¥80' },
+        { dining: '老灶炭火烤肉馆(延安路店)', cost: 58, rating: 4.6, floor: 'L2', after: '星聚会 KTV(湖滨店)', afterCost: 22, walkMin: 5, sameMall: false, reason: '大桌友好氛围热闹 · 步行 5 分钟衔接中包 KTV' }
+      ],
+      plan_2: [
+        { dining: '浙里味私房菜(龙翔桥店)', cost: 48, rating: 4.6, floor: 'L2', after: '慢时光围炉茶社', afterCost: 20, walkMin: 4, sameMall: true, reason: '全员人均仅 ¥68 最省钱 · 同综合体室内适合叙旧聊天' },
+        { dining: '云南野生菌土鸡锅(湖滨店)', cost: 51, rating: 4.7, floor: 'L4', after: '慢时光围炉茶社', afterCost: 20, walkMin: 3, sameMall: true, reason: '纯菌菇清汤对免辣和忌海鲜极其友好 · 性价比高' }
+      ],
+      plan_3: [
+        { dining: '粤式打边炉啫啫煲(in77店)', cost: 62, rating: 4.9, floor: 'L5', after: '万象台球俱乐部', afterCost: 22, walkMin: 4, sameMall: true, reason: '商圈口碑 Top1 4.9 分 · 略超 ¥4 在弹性容差内' }
+      ]
+    };
+
+    const planMeta = [
+      { id: 'plan_1', swapIdx: 0, score: 93, fair: 33, budget: 24, pref: 18, qual: 14, bonus: 4, votesPrefer: 2, votesVeto: 0, subwayEnd: '22:45', maxMin: 28 },
+      { id: 'plan_2', swapIdx: 0, score: 89, fair: 31, budget: 25, pref: 16, qual: 13, bonus: 4, votesPrefer: 1, votesVeto: 0, subwayEnd: '22:45', maxMin: 28 },
+      { id: 'plan_3', swapIdx: 0, score: 87, fair: 31, budget: 19, pref: 18, qual: 15, bonus: 4, votesPrefer: 0, votesVeto: 1, subwayEnd: '22:45', maxMin: 29 }
+    ];
+
+    const utilDatabase = {
+      dest: [
+        { cat: '停车场', name: '湖滨银泰地下车库 B2 入口', dist: '距目的地 120m', extra: '剩余车位充裕 · 10元/小时' },
+        { cat: '24h 药店', name: '海王星辰健康药房(延安路店)', dist: '距目的地 210m', extra: '24 小时营业 · 步行 3 分钟' },
+        { cat: '充电桩', name: '国家电网快充站(平海路)', dist: '距目的地 340m', extra: '8 桩空闲 · 地下车库免淋雨' },
+        { cat: '公厕', name: '龙翔桥地铁站 C 口公共卫生间', dist: '距目的地 90m', extra: '商场通道直达 · 无需出站' }
+      ],
+      current: [
+        { cat: '停车场', name: '国大城市广场地下车库', dist: '距当前位置 85m', extra: '步行 2 分钟 · 入口在体育场路' },
+        { cat: '24h 药店', name: '老百姓大药房(武林广场店)', dist: '距当前位置 150m', extra: '24 小时夜间窗口开放' },
+        { cat: '充电桩', name: '特来电超充站(武林银泰)', dist: '距当前位置 260m', extra: '6 桩可用 · 支持快充' },
+        { cat: '公厕', name: '武林广场地铁站 B 口公厕', dist: '距当前位置 60m', extra: '步行 1 分钟' }
+      ]
+    };
+
+    const menuItemsParty = {
+      danger: [
+        { name: '鲜虾蟹籽烧卖 / Shrimp Shumai', price: '¥36', note: '含虾蟹贝类 · 触犯阿晴【忌海鲜】' },
+        { name: '招牌沸腾水煮牛肉', price: '¥68', note: '重辣红油锅底 · 触犯陈悦/小周【完全免辣】' },
+        { name: '蚝油生菜', price: '¥22', note: '默认淋蚝油（贝类提取）· 建议直接避开' }
+      ],
+      warn: [
+        { name: '手打潮汕牛肉丸', price: '¥38', note: '本身安全 · 须嘱咐沙茶酱另放（防含虾米）' },
+        { name: '干炒牛河', price: '¥32', note: '默认可能加辣椒圈或蚝油 · 可嘱清炒免辣' },
+        { name: 'Truffle Fries 黑松露薯条', price: '待核实', note: '菜单未标价 · 建议先向服务员确认价格' }
+      ],
+      safe: [
+        { name: '吊龙伴鲜切牛肉（双拼大份）', price: '¥78', note: '5 人必点主菜 · 清汤涮煮全员零忌口' },
+        { name: '牛骨萝卜玉米清汤锅底', price: '¥38', note: '绝对免辣无海鲜 · 暖胃适配雨夜' },
+        { name: '湿炒芥蓝牛肉', price: '¥42', note: '粤式咸鲜口味 · 5 人分食性价比高' },
+        { name: '鲜炸脆豆腐皮 + 菌菇拼盘', price: '¥34', note: '凑单均衡素菜 · 预算守在人均 ¥76 内' }
+      ]
+    };
+
+    const menuItemsSolo = {
+      danger: [
+        { name: '招牌沸腾水煮牛肉', price: '¥68', note: '超大盆 3–4 人份 · 单人点菜容易浪费' }
+      ],
+      warn: [
+        { name: 'Truffle Fries 黑松露薯条', price: '待核实', note: '菜单未标价 · 点前建议问清价格' },
+        { name: '干炒牛河', price: '¥32', note: '常规分量较足 · 怕腻可嘱少油' }
+      ],
+      safe: [
+        { name: '单人吊龙鲜牛肉套餐', price: '¥56', note: '含清汤小锅与配菜 · 1 人吃刚好不超预算' },
+        { name: '手打牛肉丸（半份）', price: '¥20', note: '可点半份 · 搭配单人锅最划算' },
+        { name: '白灼菜心', price: '¥18', note: '清爽解腻 · 出餐快' }
+      ]
+    };
+
+    // Toast helpers
+    let toastTimers = {};
+    function showToast(which, msg) {
+      const el = document.getElementById(which === 'h5' ? 'h5Toast' : 'androidToast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimers[which]);
+      toastTimers[which] = setTimeout(() => el.classList.remove('show'), 2300);
+    }
+
+    function getCurrentPlanData(pm) {
+      const list = swapPools[pm.id];
+      return list[pm.swapIdx % list.length];
+    }
+
+    function getSortedPlans() {
+      const arr = [...planMeta];
+      if (state.sortMode === 'budget') {
+        arr.sort((a, b) => {
+          const da = getCurrentPlanData(a), db = getCurrentPlanData(b);
+          return (da.cost + da.afterCost) - (db.cost + db.afterCost);
+        });
+      } else if (state.sortMode === 'rating') {
+        arr.sort((a, b) => getCurrentPlanData(b).rating - getCurrentPlanData(a).rating);
+      } else {
+        arr.sort((a, b) => b.score - a.score);
+      }
+      return arr;
+    }
+
+    function renderThumb56(isMissing, idx) {
+      if (isMissing) {
+        return `<div class="thumb-56" title="暂无门店实拍图">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 11h18v2a7 7 0 0 1-14 0v-2"/><path d="M8 7c0-1.5 1-2.5 1-4"/><path d="M12 7c0-1.5 1-2.5 1-4"/><path d="M16 7c0-1.5 1-2.5 1-4"/><path d="M7 20h10"/>
+          </svg>
+        </div>`;
+      }
+      const palettes = [
+        ['#9A3412', '#EA580C', '#FED7AA'],
+        ['#14532D', '#15803D', '#DCFCE7'],
+        ['#7C2D12', '#D97706', '#FEF3C7']
+      ];
+      const [c1, c2, c3] = palettes[idx % palettes.length];
+      return `<div class="thumb-56" style="background:linear-gradient(135deg,${c1},${c2});">
+        <svg width="56" height="56" viewBox="0 0 56 56">
+          <circle cx="28" cy="30" r="17" fill="${c3}" opacity="0.92"/>
+          <circle cx="28" cy="30" r="12" fill="${c2}" opacity="0.35"/>
+          <circle cx="23" cy="27" r="3" fill="${c1}"/>
+          <circle cx="32" cy="26" r="3.5" fill="#B91C1C"/>
+          <circle cx="28" cy="34" r="3" fill="#15803D"/>
+          <path d="M20 12 Q22 8 20 5 M28 11 Q30 7 28 4 M36 12 Q38 8 36 5" stroke="#FFFFFF" stroke-width="1.8" fill="none" stroke-linecap="round" opacity="0.8"/>
+        </svg>
+      </div>`;
+    }
+
+    function renderStaticMapSVG(hubName) {
+      return `<svg viewBox="0 0 328 156" style="width:100%;height:146px;border-radius:12px;display:block;background:#EBE6DA;">
+        <path d="M0 112 Q85 95 160 120 T328 104 L328 156 L0 156 Z" fill="#D5E3E8"/>
+        <ellipse cx="78" cy="76" rx="46" ry="38" fill="#CBE0EA"/>
+        <text x="64" y="80" font-size="11" fill="#4A6B7C" font-weight="600">西湖</text>
+        <path d="M18 32 L310 56 M140 0 L158 156 M244 0 L226 156" stroke="#FFFFFF" stroke-width="4" opacity="0.85"/>
+        <path d="M36 28 Q128 74 176 74" stroke="#C2410C" stroke-width="2.5" stroke-dasharray="5 3" fill="none"/>
+        <path d="M294 42 Q232 62 176 74" stroke="#146C4B" stroke-width="2.5" stroke-dasharray="5 3" fill="none"/>
+        <path d="M240 132 Q206 96 176 74" stroke="#2563EB" stroke-width="2.5" stroke-dasharray="5 3" fill="none"/>
+        <circle cx="36" cy="28" r="5" fill="#C2410C"/>
+        <circle cx="294" cy="42" r="5" fill="#146C4B"/>
+        <circle cx="240" cy="132" r="5" fill="#2563EB"/>
+        <circle cx="176" cy="74" r="14" fill="rgba(194,65,12,0.18)"/>
+        <circle cx="176" cy="74" r="7" fill="#C2410C" stroke="#FFF" stroke-width="2"/>
+        <rect x="122" y="88" width="112" height="24" rx="12" fill="#1C1917"/>
+        <text x="178" y="104" text-anchor="middle" font-size="11" fill="#FFFFFF" font-weight="700">${hubName}</text>
+      </svg>`;
+    }
+
+    // =========================================================================
+    // Render Android Phone Tabs
+    // =========================================================================
+    function renderAndroid() {
+      const vp = document.getElementById('androidViewport');
+      const isOffline = state.scenario === 'offline';
+      document.getElementById('offlineBanner').style.display = isOffline ? 'flex' : 'none';
+      document.getElementById('statusNetLabel').textContent = isOffline ? '飞行' : '5G';
+
+      document.querySelectorAll('#androidNav .nav-item').forEach(b => {
+        b.classList.toggle('active', b.dataset.tab === state.androidTab);
+      });
+
+      if (state.androidTab === 'travel') renderTabTravel(vp);
+      else if (state.androidTab === 'gather') renderTabGather(vp);
+      else if (state.androidTab === 'agent') renderTabAgent(vp);
+      else renderTabFootprint(vp);
+    }
+
+    // =========================================================================
+    // TAB 1: 出行（日常出行决策 + 出发/目的地比价 + 锚点清晰的周边便民）
+    // =========================================================================
+    function renderTabTravel(vp) {
+      const rainBars = [12, 22, 48, 72, 85, 76, 54, 30, 14, 6, 4, 4];
+      const svgBars = rainBars.map((h, i) => `<rect x="${i*14}" y="${28 - h*0.26}" width="10" height="${Math.max(3, h*0.26)}" rx="3" fill="${h > 40 ? '#C2410C' : '#D6CFC4'}"/>`).join('');
+
+      const destShort = state.travelDest.split(' ')[0];
+      const isWestLake = state.travelDest.includes('西湖');
+      const routes = isWestLake ? {
+        transit: { title: '地铁 1 号线 → 凤起路 C 口步行', meta: '24 分钟 · 末班 22:50 · 顺畅', cost: '¥3', tag: '最稳推荐' },
+        bike: { title: '骑行 / 小电驴（沿湖绿道）', meta: '19 分钟 · 4.2km · 建议雨停后骑', cost: '¥2', tag: '沿途顺路' },
+        taxi: { title: '实时出租车 / 网约车估价', meta: '16 分钟 · 北山街轻微缓行', cost: '约 ¥21', tag: '直达免淋雨' }
+      } : {
+        transit: { title: '地铁 1 号线 → 龙翔桥 C 口', meta: '28 分钟 · 末班 22:45 · 顺畅', cost: '¥4', tag: '最稳推荐' },
+        bike: { title: '骑行 / 小电驴（避限行路线）', meta: '22 分钟 · 5.4km · 建议雨停后骑', cost: '¥2', tag: '短途灵活' },
+        taxi: { title: '实时出租车 / 网约车估价', meta: '18 分钟 · 延安路轻度缓行', cost: '约 ¥24', tag: '直达免淋雨' }
+      };
+      const primary = routes[state.activeCommute];
+      const alts = Object.entries(routes).filter(([k]) => k !== state.activeCommute);
+
+      const utilList = utilDatabase[state.utilAnchor];
+      const selectedUtil = utilList[state.activeUtilIdx] || utilList[0];
+
+      vp.innerHTML = `
+        <div class="top-bar">
+          <button id="btnCityToggle" style="border:0;background:transparent;padding:0;font-family:inherit;display:flex;align-items:center;gap:4px;cursor:pointer;">
+            <span class="page-title">${state.travelCity} ▾</span>
+          </button>
+          <span class="pill pill-muted">周五 · 明日正常休</span>
+        </div>
+
+        <div class="scroll-body">
+          <!-- Card 1: Compact Weather Decision Card -->
+          <div class="card">
+            <div class="weather-top">
+              <div>
+                <div class="temp-big tnum">14°</div>
+                <div style="font-size:12px;color:var(--text-muted);">阴转小雨 · 空气优</div>
+              </div>
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:13.5px;font-weight:700;color:var(--brand);margin-bottom:6px;white-space:nowrap;">20 分钟后小雨 · 记得带伞</div>
+                <svg viewBox="0 0 166 30" style="width:100%;height:28px;display:block;">${svgBars}</svg>
+                <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);" class="tnum">
+                  <span>现在</span><span>+30分</span><span>+1h</span><span>+2h</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="expand-row" id="btnExpandWeather">
+              <span>穿衣较冷 · 花粉极低 · 日落 17:42</span>
+              <span style="color:var(--brand);font-weight:700;">${state.weatherExpanded ? '收起 ▴' : '更多指数 ▾'}</span>
+            </div>
+
+            ${state.weatherExpanded ? `
+              <div class="indices-grid">
+                <div class="index-tile"><b>穿衣建议 · 较冷</b>薄羽绒或风衣加毛衣</div>
+                <div class="index-tile"><b>花粉过敏 · 极低</b>室外短行无过敏风险</div>
+                <div class="index-tile"><b>日落晚霞 · 17:42</b>今日云厚暂不推荐看晚霞</div>
+                <div class="index-tile"><b>节假日日历 · 周五</b>明日周六正常休息不调休</div>
+              </div>
+            ` : ''}
+          </div>
+
+          <!-- Card 2: Origin -> Destination Commute Compare -->
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:16px;font-weight:700;">去哪 · 出行比价</span>
+              <button class="btn-compact btn-tint" id="btnTravelToGather" style="border:0;cursor:pointer;font-weight:700;">约人去这 →</button>
+            </div>
+
+            <div class="route-inputs">
+              <div class="route-row">
+                <span class="route-dot" style="background:var(--safe-fg);"></span>
+                <button id="btnToggleOrigin" style="flex:1;text-align:left;border:0;background:transparent;font-family:inherit;font-size:13px;font-weight:600;color:var(--text-secondary);cursor:pointer;padding:0;">
+                  从 ${state.travelOrigin}
+                </button>
+                <span style="font-size:12px;color:var(--text-muted);">切换</span>
+              </div>
+              <div class="route-row">
+                <span class="route-dot" style="background:var(--brand);"></span>
+                <input id="travelDestInput" value="${state.travelDest}" aria-label="目的地" placeholder="输入想去的地方" />
+                <button class="btn-compact" style="border:0;background:var(--bg-surface);color:var(--brand);font-weight:600;cursor:pointer;min-height:30px;padding:0 10px;font-size:12px;" id="btnMapPick">地图选点</button>
+              </div>
+            </div>
+
+            <div style="background:var(--brand-tint);border:1.5px solid var(--brand);border-radius:12px;padding:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <span class="pill pill-brand">${primary.tag}</span>
+                <span class="tnum" style="font-size:16px;font-weight:800;color:var(--brand);">${primary.cost}</span>
+              </div>
+              <div style="font-size:15px;font-weight:700;color:var(--text-primary);margin-bottom:2px;">${primary.title}</div>
+              <div style="font-size:12px;color:var(--text-secondary);" class="tnum">${primary.meta}</div>
+            </div>
+
+            ${alts.map(([k, r]) => `
+              <div class="commute-alt" data-commute="${k}">
+                <div style="min-width:0;">
+                  <div style="font-size:14px;font-weight:600;color:var(--text-primary);">${r.title}</div>
+                  <div style="font-size:12px;color:var(--text-muted);" class="tnum">${r.meta}</div>
+                </div>
+                <span class="tnum" style="font-size:14px;font-weight:700;color:var(--text-primary);margin-left:8px;">${r.cost}</span>
+              </div>
+            `).join('')}
+          </div>
+
+          <!-- Card 3: Nearby Utilities with Explicit Anchor Switch -->
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+              <span style="font-size:15px;font-weight:700;">周边便民设施</span>
+              <div class="seg-control seg-2" id="utilAnchorSeg" style="width:176px;">
+                <button class="${state.utilAnchor==='dest'?'active':''}" data-ua="dest" style="min-height:30px;font-size:12px;">目的地周边</button>
+                <button class="${state.utilAnchor==='current'?'active':''}" data-ua="current" style="min-height:30px;font-size:12px;">我当前附近</button>
+              </div>
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
+              当前锚点：<b>${state.utilAnchor === 'dest' ? destShort : state.travelOrigin.replace('我的位置（','').replace('）','')}</b>
+            </div>
+            <div class="util-strip" style="margin-bottom:10px;">
+              ${utilList.map((u, idx) => `
+                <button class="util-chip ${state.activeUtilIdx === idx ? 'active' : ''}" data-util-idx="${idx}">${u.cat}</button>
+              `).join('')}
+            </div>
+            <div style="background:var(--bg-canvas);border-radius:12px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div style="min-width:0;">
+                <div style="font-size:14px;font-weight:700;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${selectedUtil.name}</div>
+                <div style="font-size:12px;color:var(--text-secondary);" class="tnum">${selectedUtil.dist} · ${selectedUtil.extra}</div>
+              </div>
+              <button class="btn btn-primary btn-compact" id="btnUtilNav" style="min-height:38px;">导航</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      vp.querySelector('#btnCityToggle').onclick = () => {
+        state.travelCity = state.travelCity === '杭州市' ? '上海市' : '杭州市';
+        showToast('android', `已切换城市：${state.travelCity}`);
+        renderAndroid();
+      };
+      vp.querySelector('#btnExpandWeather').onclick = () => {
+        state.weatherExpanded = !state.weatherExpanded;
+        renderAndroid();
+      };
+      vp.querySelector('#btnToggleOrigin').onclick = () => {
+        const opts = ['我的位置（武林广场）', '文泽路地铁站', '玉泉校区'];
+        const next = opts[(opts.indexOf(state.travelOrigin) + 1) % opts.length];
+        state.travelOrigin = next;
+        showToast('android', `已切换出发地：${next}`);
+        renderAndroid();
+      };
+      vp.querySelector('#travelDestInput').onchange = (e) => {
+        state.travelDest = e.target.value.trim() || '湖滨银泰 in77';
+        renderAndroid();
+      };
+      vp.querySelector('#btnMapPick').onclick = () => {
+        state.travelDest = state.travelDest.includes('湖滨') ? '西湖断桥风景区' : '湖滨银泰 in77';
+        state.utilAnchor = 'dest';
+        showToast('android', `已在地图选定：${state.travelDest}`);
+        renderAndroid();
+      };
+      vp.querySelector('#btnTravelToGather').onclick = () => {
+        state.androidTab = 'gather';
+        state.gatherView = 'lobby';
+        showToast('android', `已带入「${state.travelDest}」方向发起聚会`);
+        renderAndroid();
+      };
+      vp.querySelectorAll('.commute-alt').forEach(el => {
+        el.onclick = () => { state.activeCommute = el.dataset.commute; renderAndroid(); };
+      });
+      vp.querySelectorAll('#utilAnchorSeg button').forEach(b => {
+        b.onclick = () => {
+          state.utilAnchor = b.dataset.ua;
+          renderAndroid();
+        };
+      });
+      vp.querySelectorAll('[data-util-idx]').forEach(el => {
+        el.onclick = () => { state.activeUtilIdx = Number(el.dataset.utilIdx); renderAndroid(); };
+      });
+      vp.querySelector('#btnUtilNav').onclick = () => {
+        showToast('android', `正在打开高德导航前往：${selectedUtil.name}`);
+      };
+    }
+
+    // =========================================================================
+    // TAB 2: 聚点（完整闭环：① 建局与征集大厅 → ② 地图选方案 → ③ 定案护航）
+    // =========================================================================
+    function renderTabGather(vp) {
+      if (state.gatherView === 'lobby') {
+        renderTabGatherLobby(vp);
+        return;
+      }
+      if (state.gatherView === 'confirmed') {
+        renderTabGatherConfirmed(vp);
+        return;
+      }
+      renderTabGatherResults(vp);
+    }
+
+    // View 2A: 发起聚会 & 征集大厅（接住右侧 H5 态 1！）
+    function renderTabGatherLobby(vp) {
+      const activeMembers = state.squadMembers.filter(m => m.active);
+      const filledCount = activeMembers.filter(m => m.filled).length;
+      const allReady = filledCount === activeMembers.length;
+
+      vp.innerHTML = `
+        <div class="top-bar">
+          <div>
+            <h1 class="page-title" style="font-size:19px;">周五老同学小聚</h1>
+          </div>
+          <button class="btn-compact btn-secondary" id="btnSwitchSquads" style="border:0;cursor:pointer;font-weight:600;">常聚搭子</button>
+        </div>
+
+        <div class="scroll-body" style="padding-bottom:84px;">
+          <!-- Card 1: Session Setup -->
+          <div class="card" style="padding:12px 14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:15px;font-weight:700;">聚会安排</span>
+              <button id="btnToggleGatherTime" style="border:0;background:var(--bg-subtle);color:var(--text-primary);border-radius:99px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;">${state.gatherTime} · 杭州 ▾</button>
+            </div>
+            <div class="seg-control seg-2" id="gatherModeSeg" style="margin-bottom:8px;">
+              <button class="${state.gatherMode==='dining'?'active':''}" data-gm="dining">只吃正餐</button>
+              <button class="${state.gatherMode==='combo'?'active':''}" data-gm="combo">正餐 + 室内续摊</button>
+            </div>
+            <button class="btn btn-tint" id="btnOpenChatImport" style="width:100%;min-height:40px;font-size:13px;">
+              粘贴群聊文字 / 传聊天截图建局
+            </button>
+          </div>
+
+          <!-- Card 2: Companion Collection Progress (Live Synced with Right H5!) -->
+          <div class="card" style="padding:12px 14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:15px;font-weight:700;">同伴填写进度</span>
+              <span class="pill ${allReady ? 'pill-safe' : 'pill-warn'} tnum">${filledCount} / ${activeMembers.length} 人已填</span>
+            </div>
+
+            <div class="bar-track" style="margin-bottom:10px;height:7px;">
+              <div class="bar-fill" style="width:${(filledCount / Math.max(1, activeMembers.length)) * 100}%;background:${allReady ? 'var(--safe-fg)' : 'var(--brand)'};"></div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+              <button class="btn btn-secondary" id="btnCopyInvite" style="min-height:40px;font-size:13px;padding:0 10px;">复制群邀请链接</button>
+              <button class="btn btn-secondary" id="btnShowQr" style="min-height:40px;font-size:13px;padding:0 10px;">当面扫码填表</button>
+            </div>
+
+            <div>
+              ${activeMembers.map(m => `
+                <div class="member-row" style="padding:6px 0;">
+                  <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                    <div class="avatar-dot" style="background:${m.filled ? m.color : '#A8A29E'};">${m.short}</div>
+                    <div style="min-width:0;">
+                      <div style="font-size:14px;font-weight:700;color:var(--text-primary);">${m.name}</div>
+                      <div style="font-size:12px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                        ${m.filled ? `${m.origin} · ${m.mode} · ¥${m.budget}${m.avoid && m.avoid !== '无忌口' ? ` · ${m.avoid}` : ''}` : '待右侧网页填写出发地'}
+                      </div>
+                    </div>
+                  </div>
+                  <span class="pill ${m.filled ? 'pill-safe' : 'pill-muted'}">${m.filled ? '已填' : '待填'}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="sticky-cta-bar">
+          <button class="btn btn-primary" id="btnComputePlans" style="width:100%;box-shadow:var(--shadow-float);">
+            ${allReady ? `人数已齐 · 开始算公平方案（${filledCount} 人）` : `先按已填 ${filledCount} 人算一版方案 →`}
+          </button>
+        </div>
+      `;
+
+      vp.querySelector('#btnSwitchSquads').onclick = () => {
+        state.androidTab = 'footprint';
+        state.footprintSubTab = 'squad';
+        renderAndroid();
+      };
+      vp.querySelector('#btnToggleGatherTime').onclick = () => {
+        state.gatherTime = state.gatherTime === '今晚 18:30' ? '明晚 19:00' : '今晚 18:30';
+        renderAndroid();
+      };
+      vp.querySelectorAll('#gatherModeSeg button').forEach(b => {
+        b.onclick = () => { state.gatherMode = b.dataset.gm; renderAndroid(); };
+      });
+      vp.querySelector('#btnOpenChatImport').onclick = () => openChatImportModal('lobby');
+      vp.querySelector('#btnCopyInvite').onclick = () => {
+        state.h5State = 'form';
+        showToast('android', '邀请链接已复制，发微信群即可免装填表');
+        renderH5();
+      };
+      vp.querySelector('#btnShowQr').onclick = () => openQrInviteModal();
+      vp.querySelector('#btnComputePlans').onclick = () => {
+        state.gatherView = 'results';
+        state.hasPendingUpdate = false;
+        showToast('android', '已结合路程公平、预算与雨天算出 3 套方案');
+        renderAndroid();
+      };
+    }
+
+    // View 2B: Map + Three-Stop BottomSheet Results
+    function renderTabGatherResults(vp) {
+      const activeHub = hubs[state.activeHubIdx];
+      const plans = getSortedPlans();
+      const isMissing = state.scenario === 'missing';
+      const isDegraded = state.scenario === 'degraded';
+      const isConflict = state.scenario === 'conflict';
+      const filledCount = state.squadMembers.filter(m => m.active && m.filled).length;
+
+      const linesSvg = memberPins.map(p =>
+        `<path d="M ${p.x} ${p.y} Q ${(p.x + activeHub.x)/2} ${(p.y + activeHub.y)/2 - 14} ${activeHub.x} ${activeHub.y}" stroke="${p.color}" stroke-width="2.6" stroke-dasharray="6 4" fill="none" opacity="0.85"/>`
+      ).join('');
+
+      const pinsSvg = memberPins.map(p => `
+        <g class="map-pin-node" data-pin="${p.id}" style="cursor:pointer;">
+          <circle cx="${p.x}" cy="${p.y}" r="13" fill="#FFFFFF" stroke="${p.color}" stroke-width="2.2"/>
+          <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="${p.color}">${p.short}</text>
+          <rect x="${p.x - 16}" y="${p.y + 15}" width="32" height="15" rx="7.5" fill="#1C1917" opacity="0.88"/>
+          <text x="${p.x}" y="${p.y + 26}" text-anchor="middle" font-size="10" fill="#FFFFFF" font-weight="600">${p.min}分</text>
+        </g>
+      `).join('');
+
+      const hubsSvg = hubs.map((h, i) => {
+        const isAct = i === state.activeHubIdx;
+        return `
+          <g class="map-hub-node" data-hub="${i}" style="cursor:pointer;">
+            ${isAct ? `<circle cx="${h.x}" cy="${h.y}" r="22" fill="rgba(194,65,12,0.18)"/>` : ''}
+            <circle cx="${h.x}" cy="${h.y}" r="${isAct ? 9 : 6}" fill="${isAct ? '#C2410C' : '#57534E'}" stroke="#FFFFFF" stroke-width="2.5"/>
+            <rect x="${h.x - 36}" y="${h.y - 30}" width="72" height="20" rx="10" fill="${isAct ? '#C2410C' : '#FFFFFF'}" stroke="${isAct ? 'none' : '#D6CFC4'}"/>
+            <text x="${h.x}" y="${h.y - 16}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${isAct ? '#FFFFFF' : '#1C1917'}">${h.shortName}</text>
+          </g>
+        `;
+      }).join('');
+
+      const sheetHeightClass = state.sheetStop === 'low' ? 'sheet-stop-low' : state.sheetStop === 'high' ? 'sheet-stop-high' : 'sheet-stop-mid';
+
+      let sheetContentHtml = '';
+      if (isConflict) {
+        sheetContentHtml = `
+          <div class="card" style="text-align:left;margin-top:4px;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+              <span class="pill pill-danger">条件冲突</span>
+              <span style="font-size:12px;color:var(--text-muted);">当前要求下暂找不到全部满足的店</span>
+            </div>
+            <div style="font-size:15px;font-weight:700;margin-bottom:6px;">预算 ¥40 无法同时覆盖雨天室内正餐 + 续摊</div>
+            <div style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;">选一条放宽方案，立即重新匹配附近门店：</div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <button class="btn btn-primary" data-relax="budget">将人均放宽至 ¥65（可选 6 套吃+玩）</button>
+              <button class="btn btn-secondary" data-relax="dining">改为「只吃正餐」守住 ¥45（可选 9 家）</button>
+              <button class="btn btn-secondary" data-relax="walk">放宽两店步行至 800m（可选 4 套）</button>
+            </div>
+          </div>
+        `;
+      } else {
+        sheetContentHtml = plans.map((pm, idx) => {
+          const d = getCurrentPlanData(pm);
+          const diningCostStr = isMissing ? `<span class="pill pill-muted">人均待定</span>` : `<span class="tnum" style="font-weight:700;color:var(--text-primary);">¥${d.cost}/人</span>`;
+          const totalCoreStr = isMissing
+            ? `人均待定 · 最远 ${pm.maxMin}分 · 末班 ${pm.subwayEnd}`
+            : (state.gatherMode === 'dining'
+                ? `约 ¥${d.cost}/人 · 最远 ${pm.maxMin}分 · 末班 ${pm.subwayEnd}`
+                : `共 ¥${d.cost + d.afterCost}/人 · 最远 ${pm.maxMin}分 · 末班 ${pm.subwayEnd}`);
+
+          return `
+            <article class="plan-card ${pm.id === state.selectedPlanId ? 'active' : ''}" data-plan-card="${pm.id}">
+              <div class="plan-row1">
+                <div class="plan-name">${d.dining}</div>
+                <span class="score-badge tnum">${pm.score}分</span>
+              </div>
+              <div class="plan-row2" data-open-detail="${pm.id}" style="cursor:pointer;">
+                ${renderThumb56(isMissing, idx)}
+                <div class="plan-meta">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span class="tnum" style="font-size:12px;font-weight:700;color:#92400E;">★ ${d.rating}</span>
+                    ${diningCostStr}
+                    ${d.sameMall ? `<span class="pill pill-safe">同楼零淋雨</span>` : ''}
+                  </div>
+                  ${state.gatherMode === 'combo' ? `<div class="plan-line-sub">→ ${d.after} · 步行${d.walkMin}分 · ${d.floor}</div>` : `<div class="plan-line-sub">${activeHub.name} · ${d.floor} · 点击看每人路线</div>`}
+                  <div class="plan-line-core tnum" style="font-size:12.5px;">${totalCoreStr}</div>
+                </div>
+              </div>
+              <div class="plan-reason">${d.reason}</div>
+              <div class="plan-actions">
+                <button class="btn btn-secondary" data-swap="${pm.id}">换一家</button>
+                <button class="btn btn-primary" data-confirm="${pm.id}">定案发海报</button>
+              </div>
+            </article>
+          `;
+        }).join('');
+      }
+
+      const activePinObj = state.selectedPin ? memberPins.find(p => p.id === state.selectedPin) : null;
+
+      vp.innerHTML = `
+        <div class="map-screen">
+          <svg viewBox="0 0 360 650" preserveAspectRatio="xMidYMin slice" style="width:100%;height:100%;position:absolute;inset:0;display:block;">
+            <rect width="360" height="650" fill="#ECE7DC"/>
+            <path d="M0 320 Q120 294 220 326 T360 302 L360 650 L0 650 Z" fill="#CFE1E8"/>
+            <ellipse cx="122" cy="196" rx="44" ry="32" fill="#C7DDE7"/>
+            <text x="108" y="200" font-size="11.5" fill="#4B6A7A" font-weight="600">西湖</text>
+            <text x="278" y="346" font-size="11" fill="#4B6A7A" font-weight="600">钱塘江</text>
+            <path d="M0 112 L360 140 M184 0 L190 650 M78 0 L102 650 M286 0 L264 650" stroke="#FFFFFF" stroke-width="5" opacity="0.82"/>
+            ${linesSvg}
+            ${pinsSvg}
+            ${hubsSvg}
+          </svg>
+
+          <!-- Floating Top Header -->
+          <div class="map-float-top">
+            <button class="map-title-pill" id="btnBackLobby">
+              <span style="color:var(--brand);">‹ 征集</span>
+              <span>${filledCount}人 · ${activeHub.name.slice(0,4)}</span>
+            </button>
+            <button class="btn btn-primary btn-compact" id="btnShareCompare" style="box-shadow:var(--shadow-float);">复制方案发群</button>
+          </div>
+
+          ${activePinObj ? `
+            <div class="map-pin-tip">
+              <span><b>${activePinObj.name}</b>（${activePinObj.origin}）· ${activePinObj.line} · <b>${activePinObj.min}分</b> · 打车约 <b>¥${activePinObj.taxi}</b></span>
+              <button id="btnClosePinTip" style="border:0;background:transparent;color:#FFF;cursor:pointer;font-size:14px;">✕</button>
+            </div>
+          ` : ''}
+
+          <!-- Material 3 Three-Stop BottomSheet -->
+          <div class="bottom-sheet ${sheetHeightClass}">
+            <div class="sheet-handle-bar" id="sheetHandleBar" title="点击切换展开高度">
+              <span style="font-size:12px;color:var(--text-muted);">切换高度</span>
+              <div class="sheet-grabber"></div>
+              <span style="font-size:12px;color:var(--brand);font-weight:600;">${state.sheetStop === 'low' ? '看地图' : state.sheetStop === 'mid' ? '半屏' : '全览'}</span>
+            </div>
+
+            ${state.hasPendingUpdate ? `
+              <div class="state-banner banner-warn" style="margin:0 16px 8px;border-radius:10px;cursor:pointer;" id="btnRefreshStale">
+                <span>小周刚提交了偏好 · 点此按最新人数重算</span>
+                <span style="font-weight:700;">重算</span>
+              </div>
+            ` : ''}
+
+            ${isDegraded ? `
+              <div class="state-banner banner-gray" style="margin:0 16px 8px;border-radius:10px;">
+                <span>当前为规则速算模式（智能推荐暂不可用）</span>
+              </div>
+            ` : ''}
+
+            <div class="sheet-controls">
+              <div class="seg-control seg-3" id="sortSeg" style="flex:1;">
+                <button class="${state.sortMode==='fair'?'active':''}" data-sort="fair">最公平</button>
+                <button class="${state.sortMode==='budget'?'active':''}" data-sort="budget">最省钱</button>
+                <button class="${state.sortMode==='rating'?'active':''}" data-sort="rating">高口碑</button>
+              </div>
+              <button class="icon-btn-48" id="btnFilterRelax" title="筛选条件">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+              </button>
+            </div>
+
+            <div class="scroll-body" style="padding-top:2px;">
+              ${sheetContentHtml}
+            </div>
+          </div>
+        </div>
+      `;
+
+      vp.querySelector('#btnBackLobby').onclick = () => { state.gatherView = 'lobby'; renderAndroid(); };
+      if (vp.querySelector('#btnRefreshStale')) {
+        vp.querySelector('#btnRefreshStale').onclick = () => {
+          state.hasPendingUpdate = false;
+          showToast('android', '已按全部 5 人最新偏好刷新方案');
+          renderAndroid();
+        };
+      }
+      vp.querySelector('#sheetHandleBar').onclick = () => {
+        state.sheetStop = state.sheetStop === 'mid' ? 'high' : state.sheetStop === 'high' ? 'low' : 'mid';
+        renderAndroid();
+      };
+      vp.querySelector('#btnShareCompare').onclick = () => openCompareShareModal(plans, activeHub);
+      vp.querySelectorAll('.map-pin-node').forEach(el => {
+        el.onclick = () => { state.selectedPin = el.dataset.pin; renderAndroid(); };
+      });
+      if (vp.querySelector('#btnClosePinTip')) {
+        vp.querySelector('#btnClosePinTip').onclick = () => { state.selectedPin = null; renderAndroid(); };
+      }
+      vp.querySelectorAll('.map-hub-node').forEach(el => {
+        el.onclick = () => {
+          state.activeHubIdx = Number(el.dataset.hub);
+          showToast('android', `已切换商圈：${hubs[state.activeHubIdx].name}`);
+          renderAndroid();
+        };
+      });
+      vp.querySelectorAll('#sortSeg button').forEach(b => {
+        b.onclick = () => {
+          state.sortMode = b.dataset.sort;
+          renderAndroid();
+        };
+      });
+      vp.querySelector('#btnFilterRelax').onclick = () => {
+        state.scenario = state.scenario === 'conflict' ? 'normal' : 'conflict';
+        syncScenarioButtons();
+        renderAndroid();
+      };
+      vp.querySelectorAll('[data-relax]').forEach(b => {
+        b.onclick = () => {
+          state.scenario = 'normal';
+          syncScenarioButtons();
+          showToast('android', '已按新条件重算方案');
+          renderAndroid();
+        };
+      });
+      vp.querySelectorAll('[data-swap]').forEach(b => {
+        b.onclick = (e) => {
+          e.stopPropagation();
+          const pm = planMeta.find(x => x.id === b.dataset.swap);
+          pm.swapIdx += 1;
+          showToast('android', '已为你换了下一家同商圈门店');
+          renderAndroid();
+          renderH5();
+        };
+      });
+      vp.querySelectorAll('[data-open-detail]').forEach(el => {
+        el.onclick = () => openPlanDetailModal(el.dataset.openDetail);
+      });
+      vp.querySelectorAll('[data-confirm]').forEach(b => {
+        b.onclick = (e) => {
+          e.stopPropagation();
+          state.confirmedPlanId = b.dataset.confirm;
+          state.gatherView = 'confirmed';
+          state.h5State = 'confirmed';
+          showToast('android', '聚会已定案，同伴网页已同步为赴约卡');
+          renderAndroid();
+          renderH5();
+        };
+      });
+    }
+
+    // View 2C: 赴约护航卡
+    function renderTabGatherConfirmed(vp) {
+      const pm = planMeta.find(x => x.id === (state.confirmedPlanId || 'plan_1'));
+      const d = getCurrentPlanData(pm);
+      const hub = hubs[state.activeHubIdx];
+      const myStatus = state.checkins.find(c => c.nickname === '老陈')?.status || 'ARRIVED';
+
+      vp.innerHTML = `
+        <div class="top-bar">
+          <button id="btnBackResults" style="border:0;background:transparent;color:var(--brand);font-weight:700;font-size:14px;cursor:pointer;min-height:44px;padding:0;">‹ 返回方案</button>
+          <h1 class="page-title" style="font-size:17px;">已定案 · 赴约护航</h1>
+          <span class="pill pill-safe">已锁局</span>
+        </div>
+
+        <div class="scroll-body">
+          <!-- Layer 1: Static Map + Countdown + Single Primary CTA -->
+          <div class="card">
+            ${renderStaticMapSVG(hub.name)}
+            <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0 4px;">
+              <span class="pill pill-warn">距 18:30 开饭还剩 25 分钟</span>
+              <span style="font-size:12px;color:var(--text-muted);" class="tnum">末班地铁 ${pm.subwayEnd}</span>
+            </div>
+            <div style="font-size:16px;font-weight:700;margin-bottom:2px;">${d.dining}</div>
+            <div style="font-size:13px;color:var(--text-secondary);margin-bottom:10px;">→ ${d.after} · 步行 ${d.walkMin} 分 · ${d.floor}${d.sameMall ? ' 同楼零淋雨' : ''}</div>
+            <button class="btn btn-primary" id="btnNavAmap" style="width:100%;">一键高德导航</button>
+          </div>
+
+          <!-- Layer 2: 4-State Lightweight Check-in + Seat Note -->
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:15px;font-weight:700;">大家到哪了</span>
+              <span style="font-size:12px;color:var(--text-muted);">桌号：${state.seatNote || '未填'}</span>
+            </div>
+            <div class="checkin-grid" style="margin-bottom:10px;">
+              ${[
+                ['NOT_STARTED', '未出发'],
+                ['ON_THE_WAY', '在路上'],
+                ['ARRIVING_SOON', '5分钟到'],
+                ['ARRIVED', '已落座']
+              ].map(([k, label]) => `<button class="checkin-btn ${myStatus===k?'active':''}" data-org-ci="${k}">${label}</button>`).join('')}
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              ${state.checkins.map(c => {
+                const mapText = { NOT_STARTED: '未出发', ON_THE_WAY: '在路上', ARRIVING_SOON: '快到了', ARRIVED: '已落座' }[c.status];
+                const cls = c.status === 'ARRIVED' ? 'pill-safe' : c.status === 'NOT_STARTED' ? 'pill-muted' : 'pill-warn';
+                return `<span class="pill ${cls}">${c.nickname}·${mapText}${c.note ? `(${c.note})` : ''}</span>`;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Layer 3: Light 3-Button Utility Toolbar -->
+          <div class="card" style="padding:8px;">
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+              <button class="btn btn-secondary" id="btnOpenPoster" style="min-height:44px;font-size:13px;">聚会海报</button>
+              <button class="btn btn-secondary" id="btnAddCal" style="min-height:44px;font-size:13px;">加入日历</button>
+              <button class="btn btn-secondary" id="btnPushBot" style="min-height:44px;font-size:13px;">推送群聊</button>
+            </div>
+          </div>
+
+          <!-- Layer 4: On-Site Actions (Natural Bridge to Menu Advisor + After-Party) -->
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div class="card" style="background:var(--brand-tint);margin-bottom:0;cursor:pointer;padding:12px;" id="btnGoMenuFromParty">
+              <div style="font-size:14px;font-weight:700;color:var(--brand);margin-bottom:3px;">到店拍菜单 ›</div>
+              <div style="font-size:12px;color:var(--text-secondary);">自动避开本局忌口</div>
+            </div>
+            <div class="card" style="margin-bottom:0;cursor:pointer;padding:12px;" id="btnAfterParty">
+              <div style="font-size:14px;font-weight:700;color:var(--text-primary);margin-bottom:3px;">临时加场续摊 ›</div>
+              <div style="font-size:12px;color:var(--text-secondary);">附近 500m 室内好去处</div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      vp.querySelector('#btnBackResults').onclick = () => { state.gatherView = 'results'; renderAndroid(); };
+      vp.querySelector('#btnNavAmap').onclick = () => showToast('android', '正在打开高德地图导航…');
+      vp.querySelector('#btnOpenPoster').onclick = () => openPosterModal(pm, d, hub);
+      vp.querySelector('#btnAddCal').onclick = () => showToast('android', '已写入手机日历并设 17:55 出发提醒');
+      vp.querySelector('#btnPushBot').onclick = () => showToast('android', '已将定案卡片发至绑定群聊');
+      vp.querySelector('#btnGoMenuFromParty').onclick = () => {
+        state.androidTab = 'agent';
+        state.agentSubTab = 'menu';
+        state.menuScope = 'party';
+        showToast('android', '已带入本局 5 人忌口进入拍菜单');
+        renderAndroid();
+      };
+      vp.querySelector('#btnAfterParty').onclick = () => openAfterPartyModal();
+      vp.querySelectorAll('[data-org-ci]').forEach(b => {
+        b.onclick = () => {
+          const item = state.checkins.find(c => c.nickname === '老陈');
+          item.status = b.dataset.orgCi;
+          showToast('android', '签到状态已同步给同伴');
+          renderAndroid();
+          renderH5();
+        };
+      });
+    }
+
+    // =========================================================================
+    // In-Phone Modals (Detail / Poster / QR / Chat Import / After-Party / Attach)
+    // =========================================================================
+    function openQrInviteModal() {
+      const ov = document.getElementById('detailOverlay');
+      ov.innerHTML = `
+        <div class="modal-sheet">
+          <div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;background:var(--bg-surface);">
+            <span style="font-size:16px;font-weight:700;">当面扫码或转发进群</span>
+            <button id="btnCloseModal" style="min-height:40px;min-width:40px;border:0;background:var(--bg-subtle);border-radius:99px;cursor:pointer;">✕</button>
+          </div>
+          <div class="scroll-body" style="text-align:center;">
+            <div class="card" style="padding:18px;">
+              <div style="font-size:16px;font-weight:800;margin-bottom:4px;">周五老同学小聚 · 杭州市</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">同伴免装 App · 10 秒选完出发地与忌口</div>
+              <div style="width:156px;height:156px;margin:0 auto 14px;border-radius:16px;background:var(--bg-canvas);padding:12px;display:grid;place-items:center;">
+                <svg viewBox="0 0 100 100" width="132" height="132">
+                  <rect width="100" height="100" fill="#FFF"/>
+                  <rect x="6" y="6" width="26" height="26" rx="4" fill="#1C1917"/><rect x="11" y="11" width="16" height="16" rx="2" fill="#FFF"/><rect x="15" y="15" width="8" height="8" fill="#C2410C"/>
+                  <rect x="68" y="6" width="26" height="26" rx="4" fill="#1C1917"/><rect x="73" y="11" width="16" height="16" rx="2" fill="#FFF"/><rect x="77" y="15" width="8" height="8" fill="#1C1917"/>
+                  <rect x="6" y="68" width="26" height="26" rx="4" fill="#1C1917"/><rect x="11" y="73" width="16" height="16" rx="2" fill="#FFF"/><rect x="15" y="77" width="8" height="8" fill="#1C1917"/>
+                  <rect x="40" y="10" width="8" height="8" fill="#1C1917"/><rect x="52" y="18" width="8" height="8" fill="#1C1917"/>
+                  <rect x="40" y="38" width="20" height="20" rx="4" fill="#C2410C"/>
+                  <rect x="12" y="42" width="10" height="8" fill="#1C1917"/><rect x="26" y="46" width="8" height="12" fill="#1C1917"/>
+                  <rect x="68" y="44" width="10" height="8" fill="#1C1917"/><rect x="82" y="54" width="10" height="10" fill="#1C1917"/>
+                  <rect x="42" y="70" width="12" height="10" fill="#1C1917"/><rect x="62" y="74" width="14" height="16" fill="#1C1917"/><rect x="82" y="78" width="10" height="14" fill="#1C1917"/>
+                </svg>
+              </div>
+              <div style="font-size:12px;color:var(--warn-fg);background:var(--warn-bg);border-radius:10px;padding:8px 10px;">
+                建议用系统相机扫码，或在微信内点右上角用系统浏览器打开
+              </div>
+            </div>
+            <button class="btn btn-primary" id="btnQrCopy" style="width:100%;">复制邀请链接发微信群</button>
+          </div>
+        </div>
+      `;
+      ov.classList.add('open');
+      ov.querySelector('#btnCloseModal').onclick = () => ov.classList.remove('open');
+      ov.querySelector('#btnQrCopy').onclick = () => {
+        ov.classList.remove('open');
+        state.h5State = 'form';
+        showToast('android', '链接已复制，右侧可体验同伴填表');
+        renderH5();
+      };
+    }
+
+    function openChatImportModal(source) {
+      const ov = document.getElementById('detailOverlay');
+      ov.innerHTML = `
+        <div class="modal-sheet">
+          <div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;background:var(--bg-surface);">
+            <span style="font-size:16px;font-weight:700;">从群聊文字 / 截图快速识别</span>
+            <button id="btnCloseModal" style="min-height:40px;min-width:40px;border:0;background:var(--bg-subtle);border-radius:99px;cursor:pointer;">✕</button>
+          </div>
+          <div class="scroll-body">
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
+              可从微信直接转发聊天记录过来，或把群聊复制粘贴在下面：
+            </div>
+            <textarea id="chatPasteArea" rows="5" style="width:100%;border:0;border-radius:14px;background:var(--bg-surface);padding:12px;font-family:inherit;font-size:13px;color:var(--text-primary);line-height:1.5;box-shadow:var(--shadow-card);resize:none;outline:none;margin-bottom:10px;">小周：我从下沙文泽路坐地铁过去，人均最好80以内，完全吃不了辣！
+阿晴：我在城西银泰打车过去，海鲜过敏千万别吃海鲜，吃完想玩桌游。
+老陈：我滨江开车过去，预算120都行，顺路可以捎人。</textarea>
+
+            <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:8px;">
+              <button class="btn btn-secondary" id="btnPickChatShot" style="font-size:13px;">选群聊截图</button>
+              <button class="btn btn-primary" id="btnParseChatNow" style="font-size:13px;">一键提取聚会草案</button>
+            </div>
+          </div>
+        </div>
+      `;
+      ov.classList.add('open');
+      ov.querySelector('#btnCloseModal').onclick = () => ov.classList.remove('open');
+      ov.querySelector('#btnPickChatShot').onclick = () => {
+        showToast('android', '已选入 1 张微信群聊截图，准备识别');
+      };
+      ov.querySelector('#btnParseChatNow').onclick = () => {
+        ov.classList.remove('open');
+        const zhou = state.squadMembers.find(m => m.name === '小周');
+        if (zhou) zhou.filled = true;
+        if (source === 'agent') {
+          state.agentChatImported = true;
+          showToast('android', '已识别出 5 人出发地、预算与忌口草案');
+        } else {
+          showToast('android', '已自动补齐小周的出发地与免辣要求');
+        }
+        renderAndroid();
+      };
+    }
+
+    function openCompareShareModal(plans, hub) {
+      const ov = document.getElementById('detailOverlay');
+      const lines = plans.slice(0, 3).map((pm, idx) => {
+        const d = getCurrentPlanData(pm);
+        return `${idx + 1}. ${d.dining} + ${d.after}（共约¥${d.cost + d.afterCost}/人，最远${pm.maxMin}分，${d.sameMall ? '同楼零淋雨' : '步行' + d.walkMin + '分'}）`;
+      }).join('\n');
+      const copyText = `【周五老同学小聚 · ${hub.shortName}候选】\n${lines}\n\n不用点网页，直接在群里回 1 / 2 / 3，定完发海报！`;
+
+      ov.innerHTML = `
+        <div class="modal-sheet">
+          <div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;background:var(--bg-surface);">
+            <span style="font-size:16px;font-weight:700;">发群比选（群里直接扣 1/2/3）</span>
+            <button id="btnCloseModal" style="min-height:40px;min-width:40px;border:0;background:var(--bg-subtle);border-radius:99px;cursor:pointer;">✕</button>
+          </div>
+          <div class="scroll-body">
+            <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">不用再麻烦大家点网页投票，复制下面文字发微信群直接商量：</div>
+            <div style="background:var(--bg-surface);border-radius:14px;padding:12px;font-size:13px;color:var(--text-primary);line-height:1.65;white-space:pre-line;box-shadow:var(--shadow-card);margin-bottom:12px;" class="tnum">${copyText}</div>
+            <button class="btn btn-primary" id="btnCopyCompareNow" style="width:100%;">复制文案发到微信群</button>
+          </div>
+        </div>
+      `;
+      ov.classList.add('open');
+      ov.querySelector('#btnCloseModal').onclick = () => ov.classList.remove('open');
+      ov.querySelector('#btnCopyCompareNow').onclick = () => {
+        ov.classList.remove('open');
+        showToast('android', '已复制方案对比文案，可直接粘贴到微信群');
+      };
+    }
+
+    function openAfterPartyModal() {
+      const ov = document.getElementById('detailOverlay');
+      const spots = [
+        { name: '谜境桌游馆(in77 C区 L3)', dist: '同楼步行 3 分', price: '¥24/人', tag: '室内零淋雨' },
+        { name: '慢时光围炉茶社(湖滨店)', dist: '步行 260m', price: '¥28/人', tag: '安静聊天' },
+        { name: '星聚会 KTV(湖滨银泰店)', dist: '步行 340m', price: '¥32/人', tag: '中包欢唱' }
+      ];
+      ov.innerHTML = `
+        <div class="modal-sheet">
+          <div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;background:var(--bg-surface);">
+            <span style="font-size:16px;font-weight:700;">附近 500m 临时续摊</span>
+            <button id="btnCloseModal" style="min-height:40px;min-width:40px;border:0;background:var(--bg-subtle);border-radius:99px;cursor:pointer;">✕</button>
+          </div>
+          <div class="scroll-body">
+            ${spots.map(s => `
+              <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                <div style="min-width:0;">
+                  <div style="font-size:14px;font-weight:700;">${s.name}</div>
+                  <div style="font-size:12px;color:var(--text-secondary);margin-top:3px;" class="tnum">${s.dist} · ${s.price} · <span style="color:var(--safe-fg);font-weight:600;">${s.tag}</span></div>
+                </div>
+                <button class="btn btn-primary btn-compact" data-ap-nav="${s.name}" style="min-height:38px;">去这</button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+      ov.classList.add('open');
+      ov.querySelector('#btnCloseModal').onclick = () => ov.classList.remove('open');
+      ov.querySelectorAll('[data-ap-nav]').forEach(b => {
+        b.onclick = () => {
+          ov.classList.remove('open');
+          showToast('android', `已选续摊点并唤起导航：${b.dataset.apNav}`);
+        };
+      });
+    }
+
+    function openPlanDetailModal(planId) {
+      const pm = planMeta.find(x => x.id === planId);
+      const d = getCurrentPlanData(pm);
+      const isMissing = state.scenario === 'missing';
+      const ov = document.getElementById('detailOverlay');
+
+      ov.innerHTML = `
+        <div class="modal-sheet">
+          <div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;background:var(--bg-surface);">
+            <span style="font-size:16px;font-weight:700;">方案与商家透明拆解</span>
+            <button id="btnCloseDetail" style="min-height:40px;min-width:40px;border:0;background:var(--bg-subtle);border-radius:99px;cursor:pointer;font-size:16px;">✕</button>
+          </div>
+          <div class="scroll-body">
+            <div style="height:110px;border-radius:14px;background:${isMissing ? 'var(--brand-tint)' : 'linear-gradient(135deg,#9A3412,#EA580C)'};display:flex;align-items:center;justify-content:center;color:${isMissing ? 'var(--brand)' : '#FFFFFF'};margin-bottom:12px;padding:12px;text-align:center;">
+              <div>
+                <div style="font-size:17px;font-weight:800;">${d.dining}</div>
+                <div style="font-size:12px;opacity:0.9;margin-top:4px;">${isMissing ? '该门店暂无实拍照片' : `★ ${d.rating} · 湖滨银泰 ${d.floor} · 门店实拍 (1/4)`}</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;margin-bottom:8px;">
+                <span style="font-weight:700;">5 维匹配度拆解</span>
+                <span class="tnum" style="color:var(--brand);font-weight:800;">总分 ${pm.score} / 100</span>
+              </div>
+              ${[
+                ['位置公平（照顾最远同学）', pm.fair, 35],
+                ['预算底线守护', pm.budget, 25],
+                ['口味与业态命中', pm.pref, 20],
+                ['真实口碑与聚会友好', pm.qual, 15],
+                ['雨天同楼/红榜加分', pm.bonus, 5]
+              ].map(([lbl, v, max]) => `
+                <div style="margin-bottom:8px;">
+                  <div style="display:flex;justify-content:space-between;font-size:12px;">
+                    <span style="color:var(--text-secondary);">${lbl}</span>
+                    <span class="tnum" style="font-weight:700;">${v} / ${max}</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill" style="width:${(v/max)*100}%"></div></div>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="card">
+              <div style="font-weight:700;margin-bottom:8px;">全员路程、打车费与顺路搭子</div>
+              <div class="pill pill-safe" style="margin-bottom:8px;white-space:normal;">顺路提示：老陈驾车从滨江出发，顺路可捎小周省 ¥18</div>
+              ${memberPins.map(p => `
+                <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:13px;border-bottom:1px solid var(--bg-subtle);" class="tnum">
+                  <span><b>${p.name}</b> · ${p.origin}</span>
+                  <span>${p.min}分 · 打车约¥${p.taxi}</span>
+                </div>
+              `).join('')}
+              <div style="margin-top:8px;font-size:12px;color:var(--text-secondary);">
+                驾车推荐停车：湖滨银泰地下车库 B2（步行 120m）<br/>
+                营业时间：${isMissing ? '营业时间建议致电确认' : '11:00–22:30'}
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+              <button class="btn btn-secondary" id="btnDetailCall" style="font-size:13px;">致电等位</button>
+              <button class="btn btn-outline-danger" id="btnDetailBlock" style="font-size:13px;">拉黑避雷</button>
+              <button class="btn btn-primary" id="btnDetailNav" style="font-size:13px;">导航去这</button>
+            </div>
+          </div>
+        </div>
+      `;
+      ov.classList.add('open');
+      ov.querySelector('#btnCloseDetail').onclick = () => ov.classList.remove('open');
+      ov.querySelector('#btnDetailCall').onclick = () => showToast('android', '正在拨打商家电话确认等位…');
+      ov.querySelector('#btnDetailBlock').onclick = () => {
+        ov.classList.remove('open');
+        showToast('android', '已加入黑名单，以后不再推荐这家店');
+      };
+      ov.querySelector('#btnDetailNav').onclick = () => showToast('android', '正在打开高德地图导航…');
+    }
+
+    function openPosterModal(pm, d, hub) {
+      const ov = document.getElementById('detailOverlay');
+      ov.innerHTML = `
+        <div class="modal-sheet">
+          <div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;background:var(--bg-surface);">
+            <span style="font-size:16px;font-weight:700;">聚会定案海报</span>
+            <button id="btnClosePoster" style="min-height:40px;min-width:40px;border:0;background:var(--bg-subtle);border-radius:99px;cursor:pointer;">✕</button>
+          </div>
+          <div class="scroll-body">
+            <div style="background:#FFF;border-radius:16px;padding:16px;box-shadow:var(--shadow-card);border:2px solid var(--brand-tint);">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <span style="font-size:18px;font-weight:800;color:var(--brand);">周五老同学小聚 · 定案</span>
+                <span class="pill pill-brand tnum">匹配 ${pm.score}分</span>
+              </div>
+              ${renderStaticMapSVG(hub.name)}
+              <div style="margin-top:12px;font-size:15px;font-weight:700;">第 1 站：${d.dining}（${d.floor}）</div>
+              <div style="font-size:14px;color:var(--text-secondary);margin:4px 0 8px;">第 2 站：${d.after}（步行 ${d.walkMin} 分）</div>
+              <div style="background:var(--bg-canvas);border-radius:10px;padding:10px;font-size:12px;color:var(--text-secondary);" class="tnum">
+                今晚小雨 · 同楼室内零淋雨 · 人均 ¥${d.cost + d.afterCost} 守住 ¥80 底线 · 最远 28 分钟 · 末班地铁 22:45
+              </div>
+            </div>
+            <button class="btn btn-primary" id="btnSavePoster" style="width:100%;margin-top:12px;">保存图片并分享到微信群</button>
+          </div>
+        </div>
+      `;
+      ov.classList.add('open');
+      ov.querySelector('#btnClosePoster').onclick = () => ov.classList.remove('open');
+      ov.querySelector('#btnSavePoster').onclick = () => {
+        ov.classList.remove('open');
+        showToast('android', '高清海报已存至相册，可发微信群');
+      };
+    }
+
+    function openAgentAttachSheet() {
+      const ov = document.getElementById('detailOverlay');
+      ov.innerHTML = `
+        <div class="modal-sheet">
+          <div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;background:var(--bg-surface);">
+            <span style="font-size:16px;font-weight:700;">选择要发给助手的内容</span>
+            <button id="btnCloseModal" style="min-height:40px;min-width:40px;border:0;background:var(--bg-subtle);border-radius:99px;cursor:pointer;">✕</button>
+          </div>
+          <div class="scroll-body">
+            <button class="btn btn-secondary" id="btnAttachChat" style="width:100%;justify-content:flex-start;margin-bottom:10px;">
+              1. 粘贴群聊文字 / 发群聊截图（自动抽出人员和忌口）
+            </button>
+            <button class="btn btn-secondary" id="btnAttachMenu" style="width:100%;justify-content:flex-start;">
+              2. 拍实体菜单（切换点菜参谋 · 标出避雷菜）
+            </button>
+          </div>
+        </div>
+      `;
+      ov.classList.add('open');
+      ov.querySelector('#btnCloseModal').onclick = () => ov.classList.remove('open');
+      ov.querySelector('#btnAttachChat').onclick = () => openChatImportModal('agent');
+      ov.querySelector('#btnAttachMenu').onclick = () => {
+        ov.classList.remove('open');
+        state.agentSubTab = 'menu';
+        renderAndroid();
+      };
+    }
+
+    // =========================================================================
+    // TAB 3: AI 助手（生活对话 + 拍菜单参谋，支持本局/单人切换）
+    // =========================================================================
+    function renderTabAgent(vp) {
+      if (state.agentSubTab === 'menu') {
+        const isParty = state.menuScope === 'party';
+        const itemsMap = isParty ? menuItemsParty : menuItemsSolo;
+        const items = itemsMap[state.menuBucket];
+
+        vp.innerHTML = `
+          <div class="top-bar">
+            <h1 class="page-title">AI 助手</h1>
+            <div class="seg-control seg-2" style="width:186px;" id="agentSubSeg">
+              <button data-asub="chat">生活对话</button>
+              <button class="active" data-asub="menu">拍菜单</button>
+            </div>
+          </div>
+
+          <div class="scroll-body" style="padding-bottom:74px;">
+            <div class="card" style="padding:10px 12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+                <div class="seg-control seg-2" id="menuScopeSeg" style="flex:1;">
+                  <button class="${isParty?'active':''}" data-ms="party" style="min-height:32px;font-size:12px;">当前 5 人局</button>
+                  <button class="${!isParty?'active':''}" data-ms="solo" style="min-height:32px;font-size:12px;">单人点菜</button>
+                </div>
+                <button class="btn-compact btn-secondary" id="btnSnapMenu" style="border:0;cursor:pointer;min-height:34px;">重拍菜单</button>
+              </div>
+              <div style="font-size:12px;color:var(--text-secondary);">
+                ${isParty ? '已套用本局条件：5 人 · 人均 ¥80 · 完全免辣 / 忌海鲜' : '单人模式：自动避开大份浪费菜，按人均 ¥60 内推荐'}
+              </div>
+            </div>
+
+            <div class="bucket-row" id="menuBuckets">
+              <button class="bucket-btn ${state.menuBucket==='danger'?'active-danger':''}" data-b="danger">忌口避雷 (${itemsMap.danger.length})</button>
+              <button class="bucket-btn ${state.menuBucket==='warn'?'active-warn':''}" data-b="warn">需嘱微调 (${itemsMap.warn.length})</button>
+              <button class="bucket-btn ${state.menuBucket==='safe'?'active-safe':''}" data-b="safe">放心推荐 (${itemsMap.safe.length})</button>
+            </div>
+
+            ${items.map(it => {
+              const badgeCls = state.menuBucket === 'danger' ? 'pill-danger' : state.menuBucket === 'warn' ? 'pill-warn' : 'pill-safe';
+              const badgeLbl = state.menuBucket === 'danger' ? '避开' : state.menuBucket === 'warn' ? '微调' : '推荐';
+              return `
+                <div class="card" style="padding:12px 14px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+                    <span style="font-size:15px;font-weight:700;">${it.name}</span>
+                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                      <span class="tnum" style="font-size:13px;font-weight:700;color:${it.price==='待核实'?'var(--text-muted)':'var(--text-primary)'};">${it.price}</span>
+                      <span class="pill ${badgeCls}">${badgeLbl}</span>
+                    </div>
+                  </div>
+                  <div style="font-size:12px;color:var(--text-secondary);">${it.note}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="sticky-cta-bar">
+            <button class="btn btn-primary" id="btnOpenWaiter" style="width:100%;box-shadow:var(--shadow-float);">全屏大字 · 服务员忌口卡</button>
+          </div>
+        `;
+        vp.querySelectorAll('#agentSubSeg button').forEach(b => b.onclick = () => { state.agentSubTab = b.dataset.asub; renderAndroid(); });
+        vp.querySelectorAll('#menuScopeSeg button').forEach(b => b.onclick = () => { state.menuScope = b.dataset.ms; renderAndroid(); });
+        vp.querySelectorAll('#menuBuckets button').forEach(b => b.onclick = () => { state.menuBucket = b.dataset.b; renderAndroid(); });
+        vp.querySelector('#btnSnapMenu').onclick = () => showToast('android', '已重新识别菜单上的 10 道菜品');
+        vp.querySelector('#btnOpenWaiter').onclick = () => {
+          document.getElementById('waiterHeader').textContent = isParty ? '您好，我们共 5 位客人' : '您好，我这边 1 位用餐';
+          document.getElementById('waiterCard').classList.add('open');
+        };
+        return;
+      }
+
+      // Subtab: 生活对话
+      const isDegraded = state.scenario === 'degraded';
+      vp.innerHTML = `
+        <div class="top-bar">
+          <h1 class="page-title">AI 助手</h1>
+          <div class="seg-control seg-2" style="width:186px;" id="agentSubSeg">
+            <button class="active" data-asub="chat">生活对话</button>
+            <button data-asub="menu">拍菜单</button>
+          </div>
+        </div>
+
+        ${isDegraded ? `<div class="state-banner banner-gray"><span>AI 助手暂不可用 · 出行与聚点核心功能不受影响</span></div>` : ''}
+
+        <div class="scroll-body">
+          <div class="chip-wrap" style="margin-bottom:12px;">
+            <button class="sel-chip" id="btnQuickPrompt">周六西湖不吃辣 · 查天气和打车</button>
+            <button class="sel-chip" id="btnQuickChatImport">粘贴群聊 / 导入截图建局</button>
+          </div>
+
+          <div class="chat-bubble-user">周六晚带 4 个朋友去西湖边，查下天气和日落，找家不吃辣人均 80 的店，顺便算从下沙打车多少钱</div>
+
+          <div class="card">
+            <button class="agent-step-pill" id="btnToggleSteps">
+              <span style="color:var(--safe-fg);">✓</span>
+              <span>${state.agentRunning ? '正在查询实时天气与打车路线…' : '已完成 4 项实时核查 ▾'}</span>
+            </button>
+
+            ${state.agentStepsExpanded ? `
+              <div style="background:var(--bg-canvas);border-radius:10px;padding:8px 10px;font-size:12px;color:var(--text-secondary);margin-bottom:10px;" class="tnum">
+                1. 节假日日历：周六正常休息不调休<br/>
+                2. 实时天气：周六晴 16° · 日落 17:38<br/>
+                3. 门店筛选：湖滨商圈筛出 4 家免辣好店<br/>
+                4. 路程核算：下沙打车约 ¥36 · 末班地铁 22:45
+              </div>
+            ` : ''}
+
+            <div style="font-size:14px;color:var(--text-primary);margin-bottom:8px;">
+              周六正常休且晴朗，<b>17:38 日落</b>非常适合傍晚湖边小聚。下沙过去地铁 28 分钟（末班 22:45），打车约 <b>¥36</b>。
+              ${state.agentSummaryExpanded ? '已按“完全免辣 + 人均 ¥80 内”核验真实门店，推荐下面这家口碑最稳的店，点击可直接导航或一键带入聚点定案。' : ''}
+              <button id="btnExpandAgentText" style="border:0;background:transparent;color:var(--brand);font-weight:600;cursor:pointer;padding:0 4px;font-size:13px;">${state.agentSummaryExpanded ? '收起' : '展开详情 ▾'}</button>
+            </div>
+
+            <!-- Clickable Structured Real Shop Card -->
+            <div style="background:var(--bg-canvas);border-radius:12px;padding:10px 12px;margin-top:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <span style="font-size:14px;font-weight:700;">潮汕鲜切牛肉火锅(湖滨银泰店)</span>
+                <span class="pill pill-safe">免辣友好</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;" class="tnum">★ 4.8 · ¥54/人 · L4 · 步行至西湖 6 分钟</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <button class="btn btn-secondary" id="btnAgentNav" style="min-height:40px;font-size:13px;">高德导航</button>
+                <button class="btn btn-primary" id="btnAgentToGather" style="min-height:40px;font-size:13px;">转入聚点开局</button>
+              </div>
+            </div>
+          </div>
+
+          ${state.agentChatImported ? `
+            <div class="chat-bubble-user">已粘贴 3 条微信群聊记录，帮我整理成聚会草案</div>
+            <div class="card" style="border-color:var(--brand);">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <span style="font-size:15px;font-weight:700;">已识别 5 人聚会草案</span>
+                <span class="pill pill-safe">可直接开局</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-secondary);line-height:1.6;margin-bottom:10px;">
+                · <b>小周</b>：下沙文泽路 · 地铁 · ¥80 · 完全免辣<br/>
+                · <b>阿晴</b>：城西银泰 · 打车 · 忌海鲜 · 想玩桌游<br/>
+                · <b>老陈</b>：滨江自驾 · ¥120 · 可顺路捎人
+              </div>
+              <button class="btn btn-primary" id="btnDraftToGather" style="width:100%;min-height:42px;font-size:13px;">确认并带入聚点算方案</button>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="chat-input-bar">
+          <button class="icon-btn-48" id="btnPickImg" title="发图或导入群聊" style="width:42px;height:42px;background:var(--bg-subtle);box-shadow:none;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+          </button>
+          <input id="agentInput" placeholder="问天气、找真店，或点左侧发图…" />
+          <button class="btn btn-primary" id="btnAgentSendOrVoice" style="min-height:42px;padding:0 14px;">语音</button>
+        </div>
+      `;
+
+      vp.querySelectorAll('#agentSubSeg button').forEach(b => b.onclick = () => { state.agentSubTab = b.dataset.asub; renderAndroid(); });
+      vp.querySelector('#btnToggleSteps').onclick = () => { state.agentStepsExpanded = !state.agentStepsExpanded; renderAndroid(); };
+      vp.querySelector('#btnExpandAgentText').onclick = () => { state.agentSummaryExpanded = !state.agentSummaryExpanded; renderAndroid(); };
+      vp.querySelector('#btnAgentNav').onclick = () => showToast('android', '正在打开高德地图导航…');
+      vp.querySelector('#btnAgentToGather').onclick = () => {
+        state.androidTab = 'gather';
+        state.gatherView = 'results';
+        showToast('android', '已将西湖聚会条件带入聚点');
+        renderAndroid();
+      };
+      if (vp.querySelector('#btnDraftToGather')) {
+        vp.querySelector('#btnDraftToGather').onclick = () => {
+          state.androidTab = 'gather';
+          state.gatherView = 'lobby';
+          showToast('android', '已将识别草案填入聚点大厅');
+          renderAndroid();
+        };
+      }
+      vp.querySelector('#btnQuickPrompt').onclick = () => {
+        state.agentRunning = true;
+        renderAndroid();
+        setTimeout(() => {
+          state.agentRunning = false;
+          state.agentStepsExpanded = true;
+          renderAndroid();
+        }, 700);
+      };
+      vp.querySelector('#btnQuickChatImport').onclick = () => openChatImportModal('agent');
+      vp.querySelector('#btnPickImg').onclick = () => openAgentAttachSheet();
+
+      const inp = vp.querySelector('#agentInput');
+      const actionBtn = vp.querySelector('#btnAgentSendOrVoice');
+      inp.oninput = () => {
+        actionBtn.textContent = inp.value.trim() ? '发送' : '语音';
+      };
+      actionBtn.onclick = () => {
+        if (inp.value.trim()) {
+          showToast('android', `已发送问题：${inp.value.trim().slice(0,12)}`);
+          inp.value = '';
+          actionBtn.textContent = '语音';
+        } else {
+          showToast('android', '按住说话，松开自动转文字');
+        }
+      };
+    }
+
+    // =========================================================================
+    // TAB 4: 足迹与常聚搭子
+    // =========================================================================
+    function renderTabFootprint(vp) {
+      vp.innerHTML = `
+        <div class="top-bar">
+          <h1 class="page-title">足迹</h1>
+          <div class="seg-control seg-2" style="width:180px;" id="fpSubSeg">
+            <button class="${state.footprintSubTab==='map'?'active':''}" data-fpsub="map">城市足迹</button>
+            <button class="${state.footprintSubTab==='squad'?'active':''}" data-fpsub="squad">常聚搭子</button>
+          </div>
+        </div>
+
+        <div class="scroll-body">
+          ${state.footprintSubTab === 'map' ? (
+            state.footprintEmptyDemo ? `
+              <div class="card" style="text-align:center;padding:34px 20px;">
+                <div style="width:64px;height:64px;border-radius:20px;background:var(--brand-tint);color:var(--brand);display:grid;place-items:center;margin:0 auto 14px;">
+                  <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                </div>
+                <div style="font-size:17px;font-weight:700;margin-bottom:6px;">还没有点亮城市足迹</div>
+                <div style="font-size:13px;color:var(--text-secondary);margin-bottom:18px;">完成第 1 场聚点后，这里会自动记录宝藏红榜、避雷黑名单与聚会合照</div>
+                <button class="btn btn-primary" id="btnEmptyStart" style="width:100%;">发起第 1 场聚点</button>
+                <button id="btnToggleEmptyDemo" style="border:0;background:transparent;color:var(--text-muted);font-size:12px;margin-top:12px;cursor:pointer;">切回已有足迹</button>
+              </div>
+            ` : `
+              <div class="card" style="display:grid;grid-template-columns:repeat(3,1fr);text-align:center;padding:12px 8px;">
+                <div><div class="tnum" style="font-size:20px;font-weight:800;color:var(--brand);">12 局</div><div style="font-size:12px;color:var(--text-muted);">累计成行</div></div>
+                <div><div style="font-size:18px;font-weight:800;">湖滨</div><div style="font-size:12px;color:var(--text-muted);">最常聚商圈</div></div>
+                <div><div class="tnum" style="font-size:20px;font-weight:800;color:var(--safe-fg);">4 店</div><div style="font-size:12px;color:var(--text-muted);">已永久避雷</div></div>
+              </div>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <div class="seg-control seg-2" style="width:170px;" id="fpViewSeg">
+                  <button class="${state.footprintViewMode==='map'?'active':''}" data-fpv="map">点亮地图</button>
+                  <button class="${state.footprintViewMode==='journal'?'active':''}" data-fpv="journal">聚会手账</button>
+                </div>
+                <button id="btnToggleEmptyDemo" style="border:0;background:transparent;color:var(--text-muted);font-size:12px;cursor:pointer;">看空状态</button>
+              </div>
+
+              ${state.footprintViewMode === 'map' ? `
+                <div class="card" style="padding:10px;">
+                  <svg viewBox="0 0 328 176" style="width:100%;height:176px;border-radius:12px;background:#EBE6DA;display:block;">
+                    <ellipse cx="86" cy="92" rx="46" ry="38" fill="#CBE0EA"/>
+                    <path d="M0 138 Q120 124 220 144 T328 130 L328 176 L0 176 Z" fill="#D5E3E8"/>
+                    <path d="M24 34 L310 58 M152 0 L162 176" stroke="#FFF" stroke-width="4" opacity="0.8"/>
+                    <circle cx="156" cy="84" r="10" fill="#D97706" stroke="#FFF" stroke-width="2.5"/>
+                    <text x="156" y="88" text-anchor="middle" font-size="10" fill="#FFF" font-weight="700">红</text>
+                    <circle cx="212" cy="60" r="10" fill="#D97706" stroke="#FFF" stroke-width="2.5"/>
+                    <text x="212" y="64" text-anchor="middle" font-size="10" fill="#FFF" font-weight="700">红</text>
+                    <circle cx="256" cy="110" r="9" fill="#57534E" stroke="#FFF" stroke-width="2"/>
+                    <text x="256" y="114" text-anchor="middle" font-size="10" fill="#FFF" font-weight="700">雷</text>
+                  </svg>
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12px;color:var(--text-secondary);gap:8px;">
+                    <span style="white-space:nowrap;">金标 · 宝藏红榜(优先推荐)</span>
+                    <span style="white-space:nowrap;">灰标 · 黑名单(永久屏蔽)</span>
+                  </div>
+                </div>
+              ` : `
+                <div class="card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                    <span style="font-size:15px;font-weight:700;">12月14日 · 406 宿舍团</span>
+                    <span class="pill pill-safe">宝藏红榜</span>
+                  </div>
+                  <div class="photo-strip">
+                    <div class="photo-tile" style="background:linear-gradient(135deg,#9A3412,#EA580C);">鲜切牛肉锅</div>
+                    <div class="photo-tile" style="background:linear-gradient(135deg,#146C4B,#22C55E);">5 人大合照</div>
+                    <div class="photo-tile" style="background:linear-gradient(135deg,#334155,#64748B);">桌游夜场</div>
+                  </div>
+                  <div style="font-size:13px;color:var(--text-secondary);margin-bottom:10px;">潮汕牛肉锅实花人均 ¥76，清汤锅底免辣同学很满意。最远通勤王：下沙小周（28分）。</div>
+                  <button class="btn btn-secondary" id="btnReplaySquad" style="width:100%;">原班人马换新商圈再来一局</button>
+                </div>
+              `}
+            `
+          ) : `
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <span style="font-size:16px;font-weight:700;">406 宿舍老友团</span>
+                <span class="pill pill-brand tnum">${state.squadMembers.filter(m=>m.active).length} / ${state.squadMembers.length} 人赴约</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">点一下名字，快速切换谁来 / 谁临时缺席（不会删档案）：</div>
+              <div class="chip-wrap" style="margin-bottom:12px;">
+                ${state.squadMembers.map((m, idx) => `
+                  <button class="sel-chip ${m.active ? 'active' : ''}" data-sq-toggle="${idx}" style="${m.active ? '' : 'text-decoration:line-through;opacity:0.65;'}">
+                    ${m.name} · ${m.origin}
+                  </button>
+                `).join('')}
+              </div>
+              <button class="btn btn-primary" id="btnSquadLaunch" style="width:100%;">带入这 ${state.squadMembers.filter(m=>m.active).length} 人 · 1 秒开局</button>
+            </div>
+          `}
+        </div>
+      `;
+
+      vp.querySelectorAll('#fpSubSeg button').forEach(b => b.onclick = () => { state.footprintSubTab = b.dataset.fpsub; renderAndroid(); });
+      vp.querySelectorAll('#fpViewSeg button').forEach(b => b.onclick = () => { state.footprintViewMode = b.dataset.fpv; renderAndroid(); });
+      if (vp.querySelector('#btnToggleEmptyDemo')) vp.querySelector('#btnToggleEmptyDemo').onclick = () => { state.footprintEmptyDemo = !state.footprintEmptyDemo; renderAndroid(); };
+      if (vp.querySelector('#btnEmptyStart')) vp.querySelector('#btnEmptyStart').onclick = () => { state.androidTab = 'gather'; state.gatherView = 'lobby'; renderAndroid(); };
+      if (vp.querySelector('#btnReplaySquad')) vp.querySelector('#btnReplaySquad').onclick = () => { state.androidTab = 'gather'; state.gatherView = 'results'; state.activeHubIdx = 1; showToast('android', '已避开上次商圈，切至武林商圈'); renderAndroid(); };
+      vp.querySelectorAll('[data-sq-toggle]').forEach(b => {
+        b.onclick = () => {
+          const m = state.squadMembers[Number(b.dataset.sqToggle)];
+          m.active = !m.active;
+          showToast('android', `${m.name} 已设为${m.active ? '参与本次聚会' : '临时缺席'}`);
+          renderAndroid();
+        };
+      });
+      if (vp.querySelector('#btnSquadLaunch')) {
+        vp.querySelector('#btnSquadLaunch').onclick = () => {
+          state.androidTab = 'gather';
+          state.gatherView = 'lobby';
+          showToast('android', '已将搭子档案带入聚会大厅');
+          renderAndroid();
+        };
+      }
+    }
+
+    // =========================================================================
+    // Render Companion Zero-Install Two-State H5 Phone (Form -> Confirmed)
+    // =========================================================================
+    function renderH5() {
+      const vp = document.getElementById('h5Viewport');
+      document.getElementById('wechatBanner').style.display = state.wechatUA ? 'flex' : 'none';
+      document.querySelectorAll('#h5StateSeg button').forEach(b => {
+        b.classList.toggle('active', b.dataset.h5 === state.h5State);
+      });
+
+      if (state.h5State === 'form') renderH5Form(vp);
+      else renderH5Confirmed(vp);
+    }
+
+    function renderH5Form(vp) {
+      const hotStops = ['文泽路地铁站', '玉泉校区', '城西银泰', '武林广场', '滨江高教园', '钱江世纪城'];
+      const avoids = [['NO_SPICY','完全免辣'],['NO_SEAFOOD','忌海鲜'],['HALAL','清真'],['NO_BEEF_LAMB','忌牛羊'],['VEGETARIAN','素食'],['NO_ALCOHOL','不饮酒']];
+      const topCats = [['HOTPOT','火锅'],['BBQ','烤肉'],['CANTON_ZHEJIANG','粤浙清淡'],['JAPANESE_KOREAN','日韩料'],['BOARD_GAME','桌游'],['KTV','KTV']];
+      const moreCats = [['SICHUAN_HUNAN','川湘菜'],['WESTERN','西餐'],['BUFFET','自助'],['BILLIARDS','台球'],['CINEMA','电影'],['COFFEE_TEA_DESSERT','咖啡茶馆']];
+      const catsToShow = state.h5ExpandedCats ? [...topCats, ...moreCats] : topCats;
+
+      // Submitted Reassuring Waiting Card (No tedious second round!)
+      if (state.h5Submitted && !state.h5Editing) {
+        const travelLbl = state.h5Form.travel === 'TRANSIT' ? '地铁公交' : state.h5Form.travel === 'TAXI' ? '打车' : '自驾';
+        const avoidLabels = avoids.filter(([k]) => state.h5Form.avoids.includes(k)).map(([,l]) => l);
+        const filledCount = state.squadMembers.filter(m => m.active && m.filled).length;
+        const totalCount = state.squadMembers.filter(m => m.active).length;
+
+        vp.innerHTML = `
+          <div class="scroll-body">
+            <div class="card" style="text-align:center;padding:24px 18px;margin-top:8px;">
+              <div style="width:56px;height:56px;border-radius:99px;background:var(--safe-bg);color:var(--safe-fg);display:grid;place-items:center;margin:0 auto 12px;font-size:26px;font-weight:800;">✓</div>
+              <div style="font-size:18px;font-weight:800;margin-bottom:4px;">已提交给团长</div>
+              <div style="font-size:13px;color:var(--safe-fg);font-weight:600;margin-bottom:14px;" class="tnum">当前进度：${filledCount} / ${totalCount} 人已填</div>
+
+              <div style="background:var(--bg-canvas);border-radius:12px;padding:12px;text-align:left;font-size:13px;line-height:1.7;margin-bottom:14px;">
+                <div><b>${state.h5Form.nickname}</b> · ${state.h5Form.origin}</div>
+                <div style="color:var(--text-secondary);" class="tnum">${travelLbl} · 最高人均 ¥${state.h5Form.budget} · ${avoidLabels.length ? avoidLabels.join(' / ') : '无硬忌口'}</div>
+              </div>
+
+              <div style="font-size:12px;color:var(--text-muted);line-height:1.6;margin-bottom:16px;">
+                现在可以关掉网页回微信群了。<br/>团长选好后会直接发<b>定案长图海报</b>到群里；出发前点这条链接也能直接一键导航、看桌号。
+              </div>
+
+              <button class="btn btn-secondary" id="btnH5EditAgain" style="width:100%;">修改刚才的填写</button>
+            </div>
+          </div>
+        `;
+        vp.querySelector('#btnH5EditAgain').onclick = () => {
+          state.h5Editing = true;
+          renderH5();
+        };
+        return;
+      }
+
+      vp.innerHTML = `
+        <div class="scroll-body" style="padding-bottom:76px;">
+          <div style="margin-bottom:10px;">
+            <div style="font-size:18px;font-weight:800;">周五老同学小聚 · 杭州市</div>
+            <div style="font-size:12px;color:var(--text-muted);">免注册 10 秒勾选 · 填完直接等团长发定案海报</div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:13px;font-weight:700;margin-bottom:6px;">1. 你的昵称</div>
+            <input id="h5Nick" value="${state.h5Form.nickname}" style="width:100%;min-height:42px;border:0;background:var(--bg-subtle);border-radius:10px;padding:0 12px;font-family:inherit;font-size:14px;margin-bottom:12px;" />
+
+            <div style="font-size:13px;font-weight:700;margin-bottom:6px;">2. 出发地（选附近地铁站或搜索，不获取定位）</div>
+            <div class="chip-wrap" style="margin-bottom:8px;">
+              ${hotStops.map(s => `<button class="sel-chip ${state.h5Form.origin===s?'active':''}" data-h5-stop="${s}">${s}</button>`).join('')}
+            </div>
+            <div style="display:flex;gap:6px;">
+              <input id="h5SearchInp" placeholder="其他地铁站或校区名" style="flex:1;min-height:42px;border:0;background:var(--bg-subtle);border-radius:10px;padding:0 12px;font-family:inherit;font-size:13px;" />
+              <button class="btn btn-secondary" id="btnH5GeoSearch" style="min-height:42px;padding:0 14px;font-size:13px;">搜索</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:13px;font-weight:700;margin-bottom:8px;">3. 出行方式</div>
+            <div class="seg-control seg-3" id="h5TravelSeg" style="margin-bottom:12px;">
+              <button class="${state.h5Form.travel==='TRANSIT'?'active':''}" data-tr="TRANSIT">地铁公交</button>
+              <button class="${state.h5Form.travel==='TAXI'?'active':''}" data-tr="TAXI">打车</button>
+              <button class="${state.h5Form.travel==='DRIVING'?'active':''}" data-tr="DRIVING">自驾</button>
+            </div>
+
+            <div style="font-size:13px;font-weight:700;margin-bottom:8px;">4. 可接受最高人均</div>
+            <div class="chip-wrap" style="margin-bottom:12px;">
+              ${[50, 80, 120, 180].map(b => `<button class="sel-chip tnum ${state.h5Form.budget===b?'active':''}" data-h5-bud="${b}">¥${b}</button>`).join('')}
+            </div>
+
+            <div style="font-size:13px;font-weight:700;margin-bottom:8px;">5. 绝对不能吃（硬忌口）</div>
+            <div class="chip-wrap" style="margin-bottom:12px;">
+              ${avoids.map(([k, lbl]) => `<button class="sel-chip ${state.h5Form.avoids.includes(k)?'active':''}" data-h5-av="${k}">${lbl}</button>`).join('')}
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:13px;font-weight:700;">6. 想吃 / 想玩偏好</span>
+              <button id="btnToggleMoreCats" style="border:0;background:transparent;color:var(--brand);font-size:12px;font-weight:600;cursor:pointer;">${state.h5ExpandedCats ? '收起' : '展开全部 ▾'}</button>
+            </div>
+            <div class="chip-wrap">
+              ${catsToShow.map(([k, lbl]) => `<button class="sel-chip ${state.h5Form.cats.includes(k)?'active':''}" data-h5-cat="${k}">${lbl}</button>`).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="sticky-cta-bar">
+          <button class="btn btn-primary" id="btnH5Submit" style="width:100%;box-shadow:var(--shadow-float);">
+            ${state.h5Submitted ? '保存修改' : '提交期望给团长'}
+          </button>
+        </div>
+      `;
+
+      vp.querySelector('#h5Nick').oninput = (e) => { state.h5Form.nickname = e.target.value; };
+      vp.querySelectorAll('[data-h5-stop]').forEach(b => b.onclick = () => { state.h5Form.origin = b.dataset.h5Stop; renderH5(); });
+      vp.querySelector('#btnH5GeoSearch').onclick = () => {
+        const q = vp.querySelector('#h5SearchInp').value.trim();
+        if (!q) return showToast('h5', '请输入地铁站或校区名后搜索');
+        state.h5Form.origin = q;
+        showToast('h5', `已选出发地：${q}（杭州）`);
+        renderH5();
+      };
+      vp.querySelectorAll('#h5TravelSeg button').forEach(b => b.onclick = () => { state.h5Form.travel = b.dataset.tr; renderH5(); });
+      vp.querySelectorAll('[data-h5-bud]').forEach(b => b.onclick = () => { state.h5Form.budget = Number(b.dataset.h5Bud); renderH5(); });
+      vp.querySelectorAll('[data-h5-av]').forEach(b => b.onclick = () => {
+        const k = b.dataset.h5Av;
+        state.h5Form.avoids = state.h5Form.avoids.includes(k) ? state.h5Form.avoids.filter(x=>x!==k) : [...state.h5Form.avoids, k];
+        renderH5();
+      });
+      vp.querySelectorAll('[data-h5-cat]').forEach(b => b.onclick = () => {
+        const k = b.dataset.h5Cat;
+        state.h5Form.cats = state.h5Form.cats.includes(k) ? state.h5Form.cats.filter(x=>x!==k) : [...state.h5Form.cats, k];
+        renderH5();
+      });
+      vp.querySelector('#btnToggleMoreCats').onclick = () => { state.h5ExpandedCats = !state.h5ExpandedCats; renderH5(); };
+      vp.querySelector('#btnH5Submit').onclick = () => {
+        state.h5Submitted = true;
+        state.h5Editing = false;
+        const zhou = state.squadMembers.find(m => m.name === '小周');
+        if (zhou) {
+          zhou.filled = true;
+          zhou.origin = state.h5Form.origin;
+          zhou.budget = state.h5Form.budget;
+          zhou.mode = state.h5Form.travel === 'TRANSIT' ? '地铁' : state.h5Form.travel === 'TAXI' ? '打车' : '自驾';
+          zhou.avoid = state.h5Form.avoids.includes('NO_SPICY') ? '免辣' : (state.h5Form.avoids.length ? '有忌口' : '无忌口');
+        }
+        if (state.gatherView === 'results') {
+          state.hasPendingUpdate = true;
+        }
+        showToast('h5', '已提交，现在可以回微信群等海报了');
+        showToast('android', `收到 ${state.h5Form.nickname} 提交，5/5 人已齐`);
+        renderH5();
+        renderAndroid();
+      };
+    }
+
+    // H5 State 2: Confirmed Invitation Card + 4-State Checkin + Seat Note
+    function renderH5Confirmed(vp) {
+      const pm = planMeta.find(x => x.id === (state.confirmedPlanId || 'plan_1'));
+      const d = getCurrentPlanData(pm);
+      const hub = hubs[state.activeHubIdx];
+      const myItem = state.checkins.find(c => c.nickname === '小周');
+
+      vp.innerHTML = `
+        <div class="scroll-body">
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:17px;font-weight:800;">今晚聚会定案</span>
+              <span class="pill pill-safe">18:30 准时开吃</span>
+            </div>
+            ${renderStaticMapSVG(hub.name)}
+            <div style="margin-top:10px;font-size:15px;font-weight:700;">${d.dining}（${d.floor}）</div>
+            <div style="font-size:13px;color:var(--text-secondary);margin:3px 0 8px;">→ ${d.after} · 步行 ${d.walkMin} 分 · 两站约 ¥${d.cost + d.afterCost}/人</div>
+
+            <div style="background:var(--brand-tint);border-radius:10px;padding:9px 12px;margin-bottom:10px;font-size:13px;">
+              <b style="color:var(--brand);">小周（你）：预计地铁 28 分钟</b><br/>
+              <span style="font-size:12px;color:var(--text-secondary);">顺路提示：老陈驾车出发，顺路可捎你同行</span>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:8px;">
+              <button class="btn btn-primary" id="btnH5Nav">一键高德导航</button>
+              <button class="btn btn-secondary" id="btnH5CopyAddr">复制地址</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="font-size:15px;font-weight:700;margin-bottom:8px;">到哪了？点一下告诉大家</div>
+            <div class="checkin-grid" style="margin-bottom:10px;">
+              ${[
+                ['NOT_STARTED', '未出发'],
+                ['ON_THE_WAY', '在路上'],
+                ['ARRIVING_SOON', '5分钟到'],
+                ['ARRIVED', '已落座']
+              ].map(([k, lbl]) => `<button class="checkin-btn ${myItem.status===k?'active':''}" data-h5-ci="${k}">${lbl}</button>`).join('')}
+            </div>
+
+            <div style="display:flex;gap:6px;margin-bottom:10px;">
+              <input id="h5SeatInp" value="${state.seatNote}" placeholder="报桌号或位置（如 4楼A18靠窗）" style="flex:1;min-height:42px;border:0;background:var(--bg-subtle);border-radius:10px;padding:0 12px;font-family:inherit;font-size:13px;" />
+              <button class="btn btn-secondary" id="btnH5SeatSave" style="min-height:42px;padding:0 14px;font-size:13px;">报桌号</button>
+            </div>
+
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              ${state.checkins.map(c => {
+                const mapText = { NOT_STARTED: '未出发', ON_THE_WAY: '在路上', ARRIVING_SOON: '快到了', ARRIVED: '已落座' }[c.status];
+                const cls = c.status === 'ARRIVED' ? 'pill-safe' : c.status === 'NOT_STARTED' ? 'pill-muted' : 'pill-warn';
+                return `<span class="pill ${cls}">${c.nickname}·${mapText}</span>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+
+      vp.querySelector('#btnH5Nav').onclick = () => showToast('h5', '正在打开高德地图导航…');
+      vp.querySelector('#btnH5CopyAddr').onclick = () => showToast('h5', '已复制：湖滨银泰 in77 C区 L4');
+      vp.querySelectorAll('[data-h5-ci]').forEach(b => {
+        b.onclick = () => {
+          myItem.status = b.dataset.h5Ci;
+          showToast('h5', '状态已更新，大家都能看到');
+          renderH5();
+          if (state.gatherView === 'confirmed') renderAndroid();
+        };
+      });
+      vp.querySelector('#btnH5SeatSave').onclick = () => {
+        state.seatNote = vp.querySelector('#h5SeatInp').value.trim();
+        myItem.note = state.seatNote;
+        document.getElementById('notifSub').textContent = `15 分钟后转小雨，记得带伞｜桌号：${state.seatNote || '待填'}`;
+        showToast('h5', `已同步桌号：${state.seatNote}`);
+        if (state.gatherView === 'confirmed') renderAndroid();
+      };
+    }
+
+    // =========================================================================
+    // Global Toolbar & Modal Event Wiring
+    // =========================================================================
+    function syncScenarioButtons() {
+      document.querySelectorAll('#scenarioSeg button').forEach(b => {
+        b.classList.toggle('active', b.dataset.mode === state.scenario);
+      });
+    }
+
+    document.querySelectorAll('#scenarioSeg button').forEach(b => {
+      b.onclick = () => {
+        state.scenario = b.dataset.mode;
+        syncScenarioButtons();
+        if (state.scenario === 'conflict' || state.scenario === 'degraded' || state.scenario === 'missing') {
+          state.androidTab = 'gather';
+          state.gatherView = 'results';
+        }
+        renderAndroid();
+        renderH5();
+      };
+    });
+
+    document.querySelectorAll('#androidNav .nav-item').forEach(b => {
+      b.onclick = () => {
+        state.androidTab = b.dataset.tab;
+        renderAndroid();
+      };
+    });
+
+    document.querySelectorAll('#h5StateSeg button').forEach(b => {
+      b.onclick = () => {
+        state.h5State = b.dataset.h5;
+        renderH5();
+      };
+    });
+
+    const notifToggle = document.getElementById('btnNotifToggle');
+    const notifShade = document.getElementById('notifShade');
+    notifToggle.onclick = () => {
+      const open = !notifShade.classList.contains('open');
+      notifShade.classList.toggle('open', open);
+      notifToggle.classList.toggle('on', open);
+    };
+    document.getElementById('btnCloseNotif').onclick = () => {
+      notifShade.classList.remove('open');
+      notifToggle.classList.remove('on');
+    };
+    document.getElementById('notifActOnWay').onclick = () => {
+      state.checkins.find(c => c.nickname === '老陈').status = 'ON_THE_WAY';
+      notifShade.classList.remove('open');
+      notifToggle.classList.remove('on');
+      showToast('android', '已更新状态为「在路上」');
+      renderAndroid();
+      renderH5();
+    };
+    document.getElementById('notifActNav').onclick = () => {
+      notifShade.classList.remove('open');
+      notifToggle.classList.remove('on');
+      showToast('android', '正在打开高德地图导航…');
+    };
+
+    const wechatToggle = document.getElementById('btnWechatToggle');
+    wechatToggle.onclick = () => {
+      state.wechatUA = !state.wechatUA;
+      wechatToggle.classList.toggle('on', state.wechatUA);
+      renderH5();
+    };
+    document.getElementById('btnCopyH5Link').onclick = () => showToast('h5', '链接已复制，请粘贴到系统浏览器打开');
+
+    document.getElementById('btnCloseWaiter').onclick = () => document.getElementById('waiterCard').classList.remove('open');
+    document.getElementById('btnCloseWaiterBottom').onclick = () => document.getElementById('waiterCard').classList.remove('open');
+
+    // Initial render
+    renderAndroid();
+    renderH5();
+  </script>
+</body>
+</html>
