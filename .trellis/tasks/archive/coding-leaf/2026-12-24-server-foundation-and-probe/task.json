@@ -1,0 +1,11 @@
+{
+  "slug": "server-foundation-and-probe",
+  "dirName": "2026-12-24-server-foundation-and-probe",
+  "title": "Slice 1A — 服务端底座、双 SQLite、3 账号网关与真实 API 体检（server-foundation-and-probe）",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-24T03:56:39.439Z",
+  "baseCommit": "568b0974a3c0baab79f7b197f0df033bba62e3a1",
+  "startedAt": "2026-12-24T03:57:34.138Z",
+  "archivedAt": "2026-12-24T04:03:42.770Z"
+}

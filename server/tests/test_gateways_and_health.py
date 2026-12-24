@@ -1,0 +1,415 @@
+"""Unit tests for Slice 1A FastAPI foundation, auth, caching, gateways, and holiday helper.
+
+All tests run strictly offline using temp SQLite databases and httpx.MockTransport
+(zero live external API quota spent).
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.db.database import Database
+from app.gateways.amap import AmapGateway
+from app.gateways.deepseek import DeepSeekGateway
+from app.gateways.holiday import get_holiday_status
+from app.gateways.qweather import QWeatherGateway
+from app.main import create_app
+
+
+def _make_settings(tmp_path: Path, **overrides) -> Settings:
+    defaults = dict(
+        _env_file=None,
+        amap_web_key="test-amap-key",
+        amap_qps_limit=2.0,
+        amap_search_monthly_limit=4500,
+        amap_search_daily_limit=200,
+        amap_lbs_monthly_limit=120000,
+        amap_lbs_daily_limit=5000,
+        qweather_api_host="test-qw.example.invalid",
+        qweather_api_key="test-qw-key",
+        qweather_monthly_limit=45000,
+        qweather_daily_limit=1800,
+        llm_base_url="https://llm.example.invalid/v1",
+        llm_api_key="test-llm-key",
+        llm_model="deepseek-flash",
+        llm_chat_daily_limit=10,
+        llm_vision_daily_limit=10,
+        db_path=str(tmp_path / "gatherpoint.db"),
+        checkpoint_db_path=str(tmp_path / "langgraph_checkpoints.db"),
+    )
+    defaults.update(overrides)
+    return Settings(**defaults)
+
+
+async def _seed_session(
+    db: Database,
+    *,
+    session_id: str,
+    share_code: str,
+    organizer_token: str,
+    expires_delta: timedelta,
+) -> None:
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    expires_iso = (now + expires_delta).isoformat()
+    token_hash = hashlib.sha256(organizer_token.encode("utf-8")).hexdigest()
+    async with db.immediate_transaction() as conn:
+        await conn.execute(
+            """
+            INSERT INTO party_sessions (
+                session_id, share_code, organizer_token_hash, title, city,
+                target_time, time_slot, mode, status, planning_version,
+                created_at, updated_at, expires_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'COLLECTING', 0, ?, ?, ?);
+            """,
+            (
+                session_id,
+                share_code,
+                token_hash,
+                "测试小聚",
+                "杭州市",
+                (now + timedelta(days=1)).isoformat(),
+                "DINNER",
+                "DINING_ONLY",
+                now_iso,
+                now_iso,
+                expires_iso,
+            ),
+        )
+
+
+def _amap_v5_text_payload() -> dict:
+    return {
+        "status": "1",
+        "count": "2",
+        "pois": [
+            {
+                "id": "B023B00001",
+                "name": "文泽路(地铁站)",
+                "address": "2号线;8号线",
+                "adname": "钱塘区",
+                "cityname": "杭州市",
+                "location": "120.365123,30.312456",
+                "typecode": "150500",
+            },
+            {
+                "id": "B023B00002",
+                "name": "龙湖杭州金沙天街",
+                "address": "金沙大道560号",
+                "adname": "钱塘区",
+                "cityname": "杭州市",
+                "location": "120.318900,30.309500",
+                "typecode": "060101",
+            },
+        ],
+    }
+
+
+def test_health_returns_ok_and_request_id(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        resp = client.get("/health", headers={"X-Request-Id": "req-health-check-01"})
+        assert resp.status_code == 200
+        assert resp.headers["X-Request-Id"] == "req-health-check-01"
+        assert app.version == "2.2.0"
+
+        data = resp.json()
+        assert data["status"] == "ok"
+        assert data["sqlite_wal"] is True
+        assert data["llm_configured"] is True
+        assert data["weather_configured"] is True
+        assert data["server_time"]
+
+        buckets = {item["quota_bucket"] for item in data["quotas"]}
+        assert {"amap:search", "amap:lbs", "qweather:weather", "llm:chat", "llm:vision"}.issubset(buckets)
+
+        # Auto-generated X-Request-Id when absent
+        resp2 = client.get("/health")
+        assert resp2.status_code == 200
+        assert resp2.headers["X-Request-Id"].startswith("req_")
+
+
+def test_geo_search_auth_matrix_and_sqlite_cache_hit(tmp_path: Path) -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.url.path == "/v5/place/text":
+            return httpx.Response(200, json=_amap_v5_text_payload())
+        return httpx.Response(404, json={"status": "0"})
+
+    settings = _make_settings(tmp_path)
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    app = create_app(settings, http_client=mock_client)
+
+    valid_device_id = "123e4567-e89b-42d3-a456-426614174000"
+    organizer_token = "org_secret_token_for_test"
+    expired_share_code = "23456789AB"
+    valid_share_code = "23456789CD"
+
+    with TestClient(app) as client:
+        # Seed sessions using the app's initialized event loop / db via TestClient portal
+        client.portal.call(
+            lambda: _seed_session(
+                app.state.db,
+                session_id="sess_valid_001",
+                share_code=valid_share_code,
+                organizer_token=organizer_token,
+                expires_delta=timedelta(days=5),
+            )
+        )
+        client.portal.call(
+            lambda: _seed_session(
+                app.state.db,
+                session_id="sess_expired_001",
+                share_code=expired_share_code,
+                organizer_token="org_expired_token_for_test",
+                expires_delta=timedelta(hours=-1),
+            )
+        )
+
+        body = {"city": "杭州市", "keyword": "文泽路地铁站"}
+
+        # 1. Missing auth -> 401 DEVICE_ID_REQUIRED
+        r_missing = client.post("/api/v1/geo/search", json=body)
+        assert r_missing.status_code == 401
+        assert r_missing.json()["error"]["code"] == "DEVICE_ID_REQUIRED"
+        assert r_missing.headers.get("X-Request-Id")
+
+        # 2. Malformed X-Device-Id -> 401 DEVICE_ID_REQUIRED
+        r_bad_dev = client.post(
+            "/api/v1/geo/search",
+            json=body,
+            headers={"X-Device-Id": "not-a-valid-uuidv4"},
+        )
+        assert r_bad_dev.status_code == 401
+        assert r_bad_dev.json()["error"]["code"] == "DEVICE_ID_REQUIRED"
+
+        # 3. Expired X-Share-Code -> 410 SESSION_EXPIRED
+        r_expired = client.post(
+            "/api/v1/geo/search",
+            json=body,
+            headers={"X-Share-Code": expired_share_code},
+        )
+        assert r_expired.status_code == 410
+        assert r_expired.json()["error"]["code"] == "SESSION_EXPIRED"
+
+        # 4. Invalid X-Organizer-Token -> 401 UNAUTHORIZED_ORGANIZER
+        r_bad_org = client.post(
+            "/api/v1/geo/search",
+            json=body,
+            headers={"X-Organizer-Token": "wrong-token"},
+        )
+        assert r_bad_org.status_code == 401
+        assert r_bad_org.json()["error"]["code"] == "UNAUTHORIZED_ORGANIZER"
+
+        # 5. Valid UUIDv4 X-Device-Id -> 200 cache miss, calls upstream once
+        r_first = client.post(
+            "/api/v1/geo/search",
+            json=body,
+            headers={"X-Device-Id": valid_device_id},
+        )
+        assert r_first.status_code == 200
+        d1 = r_first.json()
+        assert d1["cache_hit"] is False
+        assert d1["cache"]["cache_hit"] is False
+        assert d1["cache"]["is_stale"] is False
+        assert len(d1["candidates"]) == 2
+        assert d1["candidates"][0]["poi_id"] == "B023B00001"
+        assert len(calls) == 1
+
+        # 6. Second identical request with valid X-Organizer-Token -> cache hit, 0 extra HTTP calls
+        r_second = client.post(
+            "/api/v1/geo/search",
+            json=body,
+            headers={"X-Organizer-Token": organizer_token},
+        )
+        assert r_second.status_code == 200
+        d2 = r_second.json()
+        assert d2["cache_hit"] is True
+        assert d2["cache"]["cache_hit"] is True
+        assert d2["cache"]["is_stale"] is False
+        assert len(d2["candidates"]) == 2
+        assert len(calls) == 1
+
+
+def test_validation_and_unexpected_error_envelope(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    app = create_app(settings)
+
+    @app.get("/_test_boom")
+    async def _boom() -> dict:
+        raise RuntimeError("super-secret-database-password-leak")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        r_422 = client.post(
+            "/api/v1/geo/search",
+            json={"city": "杭", "keyword": ""},
+            headers={"X-Device-Id": "123e4567-e89b-42d3-a456-426614174000"},
+        )
+        assert r_422.status_code == 422
+        assert r_422.json()["error"]["code"] == "VALIDATION_ERROR"
+        assert r_422.headers.get("X-Request-Id")
+
+        r_500 = client.get("/_test_boom")
+        assert r_500.status_code == 500
+        payload = r_500.json()
+        assert payload["error"]["code"] == "INTERNAL_ERROR"
+        assert payload["error"]["retryable"] is True
+        assert "super-secret" not in r_500.text
+        assert r_500.headers.get("X-Request-Id")
+
+
+@pytest.mark.asyncio
+async def test_amap_distance_type_2_discontinued_guard(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    try:
+        gw = AmapGateway(settings, db, client=httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"status": "1", "results": []})
+        )))
+        with pytest.raises(ValueError, match="discontinued"):
+            await gw.measure_distance(
+                origins=[(30.25, 120.16)],
+                destination=(30.31, 120.36),
+                distance_type=2,
+            )
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_qweather_shared_bucket_fuse_returns_stale_cache(tmp_path: Path) -> None:
+    upstream_calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        upstream_calls.append(request.url.path)
+        if request.url.path == "/v7/weather/now":
+            return httpx.Response(
+                200,
+                json={
+                    "code": "200",
+                    "updateTime": "2026-12-24T12:00+08:00",
+                    "now": {"temp": "12", "text": "多云", "icon": "101", "windScale": "2", "precip": "0.0"},
+                },
+            )
+        return httpx.Response(404, json={"code": "404"})
+
+    settings = _make_settings(tmp_path, qweather_daily_limit=1, qweather_monthly_limit=10)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = QWeatherGateway(settings, db, client=client)
+
+        # Call 1: consumes the single allowed daily quota in shared bucket qweather:weather
+        data1, meta1, deg1 = await gw.get_now(30.25, 120.16, city="杭州市")
+        assert data1 is not None
+        assert data1["now"]["temp"] == "12"
+        assert meta1["cache_hit"] is False
+        assert meta1["is_stale"] is False
+        assert deg1 == []
+        assert upstream_calls == ["/v7/weather/now"]
+
+        # Expire the cached weather entry so the next call must consult the quota fuse
+        past_iso = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        async with db.immediate_transaction() as conn:
+            await conn.execute("UPDATE weather_cache SET expires_at = ?;", (past_iso,))
+
+        # Call 2: shared quota fused -> returns stale cache without calling upstream!
+        data2, meta2, deg2 = await gw.get_now(30.25, 120.16, city="杭州市")
+        assert data2 is not None
+        assert data2["now"]["temp"] == "12"
+        assert meta2["cache_hit"] is True
+        assert meta2["is_stale"] is True
+        assert "WEATHER_QUOTA_CIRCUIT_OPEN" in deg2
+        assert "STALE_CACHE_FALLBACK" in deg2
+        assert len(upstream_calls) == 1
+
+        # Different QWeather endpoint shares the SAME qweather:weather bucket -> fused immediately
+        data3, _meta3, deg3 = await gw.get_minutely_5m(30.25, 120.16, city="杭州市")
+        assert data3 is None
+        assert "WEATHER_QUOTA_CIRCUIT_OPEN" in deg3
+        assert len(upstream_calls) == 1
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_deepseek_whitespace_defense_and_in_memory_vision(tmp_path: Path) -> None:
+    captured_payloads: list[dict] = []
+    call_index = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_index
+        call_index += 1
+        body = json.loads(request.content.decode("utf-8"))
+        captured_payloads.append(body)
+        if call_index <= 2:
+            # First two calls simulate DeepSeek whitespace-only content bug
+            return httpx.Response(200, json={"choices": [{"message": {"content": "   \u0020  "}}]})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"items": ["番茄牛腩"], "ok": true}'}}]},
+        )
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = DeepSeekGateway(settings, db, client=client)
+
+        # 1. Whitespace-only defense retries once (2 total HTTP calls) and returns None cleanly
+        res_empty = await gw.chat_json("sys", "user")
+        assert res_empty is None
+        assert call_index == 2
+
+        # 2. Vision call sends base64 data URL strictly in memory without creating files
+        fake_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        before_files = {p.name for p in tmp_path.iterdir()}
+        res_vision = await gw.chat_vision_json(
+            "sys",
+            "识别菜单",
+            image_bytes=fake_png,
+            mime_type="image/png",
+        )
+        after_files = {p.name for p in tmp_path.iterdir()}
+        assert res_vision == {"items": ["番茄牛腩"], "ok": True}
+        assert before_files == after_files
+
+        expected_b64 = base64.b64encode(fake_png).decode("ascii")
+        user_content = captured_payloads[-1]["messages"][1]["content"]
+        assert user_content[1]["type"] == "image_url"
+        assert user_content[1]["image_url"]["url"] == f"data:image/png;base64,{expected_b64}"
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+def test_local_holiday_status_2026_zero_network() -> None:
+    info, degradations = get_holiday_status(date(2026, 10, 1))
+    assert degradations == []
+    assert info is not None
+    assert info["date"] == "2026-10-01"
+    assert info["is_holiday"] is True
+    assert info["badge_text"]
+
+    work_info, work_deg = get_holiday_status(date(2026, 12, 24))
+    assert work_deg == []
+    assert work_info is not None
+    assert work_info["weekday_label"] == "周四"
+    assert work_info["is_workday"] is True
+    assert work_info["badge_text"]

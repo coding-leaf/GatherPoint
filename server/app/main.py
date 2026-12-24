@@ -1,0 +1,399 @@
+"""FastAPI application entrypoint for GatherPoint（聚点）v2.2.0."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+import httpx
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.config import Settings, get_settings
+from app.db.checkpoint import CheckpointStore
+from app.db.database import Database
+from app.gateways import GatewayError
+from app.gateways.amap import AmapGateway
+from app.gateways.deepseek import DeepSeekGateway
+from app.gateways.qweather import QWeatherGateway
+from app.schemas.foundation import (
+    CacheMeta,
+    ErrorCode,
+    ErrorDetail,
+    ErrorResponse,
+    GeoCandidate,
+    GeoSearchRequest,
+    GeoSearchResponse,
+    HealthResponse,
+    QuotaStatusItem,
+)
+
+logger = logging.getLogger("gatherpoint.api")
+
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_UUID_V4_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+
+
+class ApiError(Exception):
+    """Structured domain error serialized via ErrorResponse."""
+
+    def __init__(
+        self,
+        code: ErrorCode,
+        message: str,
+        http_status: int,
+        retryable: bool = False,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.http_status = http_status
+        self.retryable = retryable
+        self.details = details
+
+
+def _get_or_create_request_id(request: Request) -> str:
+    existing = getattr(request.state, "request_id", None)
+    if existing:
+        return existing
+    incoming = request.headers.get("X-Request-Id", "").strip()
+    req_id = incoming if _REQUEST_ID_RE.fullmatch(incoming) else f"req_{uuid4().hex}"
+    request.state.request_id = req_id
+    return req_id
+
+
+def _build_error_response(
+    request: Request,
+    *,
+    code: ErrorCode,
+    message: str,
+    http_status: int,
+    retryable: bool,
+    details: dict[str, Any] | None = None,
+) -> JSONResponse:
+    req_id = _get_or_create_request_id(request)
+    payload = ErrorResponse(
+        error=ErrorDetail(
+            code=code,
+            message=message,
+            retryable=retryable,
+            details=details,
+            request_id=req_id,
+        )
+    )
+    return JSONResponse(
+        status_code=http_status,
+        content=payload.model_dump(mode="json"),
+        headers={"X-Request-Id": req_id},
+    )
+
+
+def _coerce_error_code(raw_code: str, http_status: int) -> ErrorCode:
+    try:
+        return ErrorCode(raw_code)
+    except ValueError:
+        return _default_error_code_for_status(http_status)
+
+
+def _default_error_code_for_status(http_status: int) -> ErrorCode:
+    mapping = {
+        401: ErrorCode.UNAUTHORIZED_ORGANIZER,
+        404: ErrorCode.SESSION_NOT_FOUND,
+        409: ErrorCode.SESSION_LOCKED,
+        410: ErrorCode.SESSION_EXPIRED,
+        413: ErrorCode.IMAGE_TOO_LARGE,
+        415: ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+        422: ErrorCode.VALIDATION_ERROR,
+        429: ErrorCode.RATE_LIMITED,
+        503: ErrorCode.AMAP_QUOTA_EXCEEDED,
+    }
+    return mapping.get(http_status, ErrorCode.INTERNAL_ERROR if http_status >= 500 else ErrorCode.EXTERNAL_UPSTREAM_ERROR)
+
+
+def _parse_iso_datetime(value: str | datetime) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    normalized = value.replace("Z", "+00:00")
+    dt = datetime.fromisoformat(normalized)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _check_response_quotas_open(quotas: list[QuotaStatusItem]) -> bool:
+    return any(q.circuit_open for q in quotas)
+
+
+async def _check_sqlite_wal(db: Database) -> bool:
+    try:
+        return await db.is_wal_enabled()
+    except Exception:
+        return False
+
+
+async def require_geo_auth(request: Request) -> dict[str, str]:
+    """Authenticate POST /api/v1/geo/search using organizer token, share code, or device UUIDv4."""
+    db: Database = request.app.state.db
+    organizer_token = request.headers.get("X-Organizer-Token", "").strip()
+    share_code = request.headers.get("X-Share-Code", "").strip()
+    device_id = request.headers.get("X-Device-Id", "").strip()
+
+    if not organizer_token and not share_code and not device_id:
+        raise ApiError(
+            code=ErrorCode.DEVICE_ID_REQUIRED,
+            message="Missing authentication header (X-Organizer-Token, X-Share-Code, or X-Device-Id).",
+            http_status=401,
+            retryable=False,
+        )
+
+    pending_error: ApiError | None = None
+
+    if organizer_token:
+        token_hash = hashlib.sha256(organizer_token.encode("utf-8")).hexdigest()
+        session = await db.find_session_by_organizer_token_hash(token_hash)
+        if session is not None:
+            return {"auth_type": "organizer", "session_id": str(session["session_id"])}
+        pending_error = ApiError(
+            code=ErrorCode.UNAUTHORIZED_ORGANIZER,
+            message="Invalid organizer token.",
+            http_status=401,
+            retryable=False,
+        )
+
+    if share_code:
+        session = await db.find_session_by_share_code(share_code)
+        if session is not None:
+            expires_at = _parse_iso_datetime(session["expires_at"])
+            if expires_at <= datetime.now(timezone.utc):
+                pending_error = ApiError(
+                    code=ErrorCode.SESSION_EXPIRED,
+                    message="Share code has expired.",
+                    http_status=410,
+                    retryable=False,
+                )
+            else:
+                return {"auth_type": "share_code", "session_id": str(session["session_id"])}
+        elif pending_error is None:
+            pending_error = ApiError(
+                code=ErrorCode.UNAUTHORIZED_ORGANIZER,
+                message="Invalid share code.",
+                http_status=401,
+                retryable=False,
+            )
+
+    if device_id:
+        if _UUID_V4_RE.fullmatch(device_id):
+            return {"auth_type": "device_id", "device_id": device_id.lower()}
+        pending_error = ApiError(
+            code=ErrorCode.DEVICE_ID_REQUIRED,
+            message="X-Device-Id must be a valid UUIDv4.",
+            http_status=401,
+            retryable=False,
+        )
+
+    assert pending_error is not None
+    raise pending_error
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    http_client: httpx.AsyncClient | None = None,
+) -> FastAPI:
+    """Create and configure the GatherPoint FastAPI application."""
+    resolved_settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app_instance: FastAPI):
+        db = Database(resolved_settings.resolved_db_path)
+        await db.init_db()
+        swept = await db.sweep_zombie_jobs()
+        if swept:
+            logger.info("Swept %d zombie generation jobs on startup", swept)
+
+        checkpoint_store = CheckpointStore(resolved_settings.resolved_checkpoint_db_path)
+        await checkpoint_store.init_db()
+        purged = await checkpoint_store.purge_expired_threads(resolved_settings.thread_ttl_days)
+        if purged:
+            logger.info("Purged %d expired assistant threads on startup", purged)
+
+        owns_client = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))
+
+        app_instance.state.settings = resolved_settings
+        app_instance.state.db = db
+        app_instance.state.checkpoint_store = checkpoint_store
+        app_instance.state.http_client = client
+        app_instance.state.amap_gateway = AmapGateway(resolved_settings, db, client=client)
+        app_instance.state.qweather_gateway = QWeatherGateway(resolved_settings, db, client=client)
+        app_instance.state.deepseek_gateway = DeepSeekGateway(resolved_settings, db, client=client)
+
+        try:
+            yield
+        finally:
+            if owns_client:
+                await client.aclose()
+            await checkpoint_store.close()
+            await db.close()
+
+    app_instance = FastAPI(
+        title="GatherPoint（聚点）REST API Contract",
+        version="2.2.0",
+        lifespan=lifespan,
+    )
+    app_instance.state.settings = resolved_settings
+
+    @app_instance.middleware("http")
+    async def request_id_middleware(request: Request, call_next):
+        req_id = _get_or_create_request_id(request)
+        response = await call_next(request)
+        response.headers["X-Request-Id"] = req_id
+        return response
+
+    @app_instance.exception_handler(ApiError)
+    async def handle_api_error(request: Request, exc: ApiError) -> JSONResponse:
+        return _build_error_response(
+            request,
+            code=exc.code,
+            message=exc.message,
+            http_status=exc.http_status,
+            retryable=exc.retryable,
+            details=exc.details,
+        )
+
+    @app_instance.exception_handler(GatewayError)
+    async def handle_gateway_error(request: Request, exc: GatewayError) -> JSONResponse:
+        return _build_error_response(
+            request,
+            code=_coerce_error_code(exc.code, exc.http_status),
+            message=exc.message,
+            http_status=exc.http_status,
+            retryable=exc.retryable,
+        )
+
+    @app_instance.exception_handler(StarletteHTTPException)
+    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        code = _default_error_code_for_status(exc.status_code)
+        message = str(exc.detail) if exc.detail else "Request failed."
+        retryable = exc.status_code in {429, 502, 503, 504}
+        return _build_error_response(
+            request,
+            code=code,
+            message=message,
+            http_status=exc.status_code,
+            retryable=retryable,
+        )
+
+    @app_instance.exception_handler(RequestValidationError)
+    async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        sanitized = [
+            {
+                "loc": list(err.get("loc", ())),
+                "msg": str(err.get("msg", "Invalid value")),
+                "type": str(err.get("type", "value_error")),
+            }
+            for err in exc.errors()
+        ]
+        return _build_error_response(
+            request,
+            code=ErrorCode.VALIDATION_ERROR,
+            message="Request validation failed.",
+            http_status=422,
+            retryable=False,
+            details={"errors": sanitized},
+        )
+
+    @app_instance.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        req_id = _get_or_create_request_id(request)
+        logger.error("Unhandled error request_id=%s type=%s", req_id, type(exc).__name__)
+        return _build_error_response(
+            request,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="Internal server error.",
+            http_status=500,
+            retryable=True,
+        )
+
+    @app_instance.get(
+        "/health",
+        tags=["System"],
+        operation_id="getHealth",
+        response_model=HealthResponse,
+    )
+    async def get_health(request: Request) -> HealthResponse:
+        db: Database = request.app.state.db
+        cur_settings: Settings = request.app.state.settings
+        now = datetime.now(timezone.utc)
+        sqlite_wal = await _check_sqlite_wal(db)
+        limits = cur_settings.default_quota_limits()
+        raw_quotas = await db.get_quota_snapshot(limits=limits, now=now) if sqlite_wal else []
+        quotas = [QuotaStatusItem.model_validate(item) for item in raw_quotas]
+        any_circuit_open = _check_response_quotas_open(quotas)
+        return HealthResponse(
+            status="ok" if sqlite_wal and not any_circuit_open else "degraded",
+            sqlite_wal=sqlite_wal,
+            llm_configured=bool(cur_settings.llm_api_key.strip()),
+            weather_configured=bool(cur_settings.qweather_api_host.strip() and cur_settings.qweather_api_key.strip()),
+            quotas=quotas,
+            server_time=now,
+        )
+
+    @app_instance.post(
+        "/api/v1/geo/search",
+        tags=["Geo"],
+        operation_id="searchGeoLandmarks",
+        response_model=GeoSearchResponse,
+        responses={
+            401: {"model": ErrorResponse},
+            410: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+            429: {"model": ErrorResponse},
+            503: {"model": ErrorResponse},
+        },
+    )
+    async def search_geo_landmarks(
+        req: GeoSearchRequest,
+        request: Request,
+        _auth: dict[str, str] = Depends(require_geo_auth),
+    ) -> GeoSearchResponse:
+        amap_gateway: AmapGateway = request.app.state.amap_gateway
+        raw_candidates, raw_cache, _degradations = await amap_gateway.search_landmarks(
+            req.city,
+            req.keyword,
+            5,
+        )
+        candidates = [
+            GeoCandidate(
+                poi_id=item.get("poi_id"),
+                name=str(item.get("name", "")),
+                address=str(item.get("address", "")),
+                district=str(item.get("district", "")),
+                gcj02_lat=float(item["gcj02_lat"]),
+                gcj02_lng=float(item["gcj02_lng"]),
+            )
+            for item in raw_candidates[:5]
+        ]
+        cache_meta = CacheMeta.model_validate(raw_cache) if raw_cache else None
+        cache_hit = bool(cache_meta.cache_hit) if cache_meta is not None else False
+        return GeoSearchResponse(
+            city=req.city,
+            keyword=req.keyword,
+            cache_hit=cache_hit,
+            cache=cache_meta,
+            candidates=candidates,
+        )
+
+    return app_instance
+
+
+app = create_app()

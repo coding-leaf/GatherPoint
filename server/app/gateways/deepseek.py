@@ -1,0 +1,243 @@
+"""OpenAI-compatible DeepSeek gateway (deepseek-flash text + transient in-memory vision)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import re
+from typing import Any
+
+import httpx
+
+from app.config import Settings
+from app.db.database import Database
+
+logger = logging.getLogger(__name__)
+
+_ALLOWED_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp"})
+_CODE_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+
+
+def extract_json_object(raw_text: str) -> dict[str, Any] | None:
+    """Parse a JSON object from LLM text, handling markdown fences cleanly."""
+    if not isinstance(raw_text, str):
+        return None
+    stripped = raw_text.strip()
+    if not stripped:
+        return None
+
+    candidates = [stripped]
+    fence_match = _CODE_FENCE_RE.search(stripped)
+    if fence_match:
+        candidates.insert(0, fence_match.group(1).strip())
+
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start != -1 and end > start:
+        candidates.append(stripped[start : end + 1].strip())
+
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            continue
+    return None
+
+
+class DeepSeekGateway:
+    """Async DeepSeek client with whitespace-only defense, daily soft caps, and zero disk IO."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self.settings = settings
+        self.db = db
+        self._owns_client = client is None
+        self._client: httpx.AsyncClient | None = client
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
+        return self._client
+
+    async def close(self) -> None:
+        if self._owns_client and self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.settings.llm_api_key.strip() and self.settings.llm_base_url.strip())
+
+    def _endpoint_url(self) -> str:
+        return f"{self.settings.llm_base_url.rstrip('/')}/chat/completions"
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.settings.llm_api_key}",
+            "Content-Type": "application/json",
+        }
+
+    async def _post_completion(
+        self,
+        messages: list[dict[str, Any]],
+        timeout: float,
+        temperature: float = 0.1,
+    ) -> str | None:
+        payload = {
+            "model": self.settings.llm_model,
+            "messages": messages,
+            "temperature": temperature,
+            "response_format": {"type": "json_object"},
+        }
+        try:
+            resp = await self._get_client().post(
+                self._endpoint_url(),
+                json=payload,
+                headers=self._headers(),
+                timeout=timeout,
+            )
+        except httpx.HTTPError as exc:
+            logger.warning("DeepSeek request failed error=%s", type(exc).__name__)
+            return None
+
+        if resp.status_code != 200:
+            logger.warning("DeepSeek HTTP error status=%d", resp.status_code)
+            return None
+
+        try:
+            data = resp.json()
+        except ValueError:
+            logger.warning("DeepSeek returned invalid JSON envelope")
+            return None
+
+        if not isinstance(data, dict):
+            return None
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            return None
+        first = choices[0]
+        if not isinstance(first, dict):
+            return None
+        message = first.get("message")
+        if not isinstance(message, dict):
+            return None
+        content = message.get("content")
+        if not isinstance(content, str):
+            return None
+        # DeepSeek whitespace-only (e.g., U+0020) defense.
+        if not content.strip():
+            logger.warning("DeepSeek returned empty/whitespace-only content")
+            return ""
+        return content
+
+    async def chat_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        timeout: float = 12.0,
+        temperature: float = 0.1,
+    ) -> dict[str, Any] | None:
+        """Send a JSON-mode chat prompt and return parsed dict or None on any failure."""
+        if not self.is_configured:
+            return None
+
+        daily_limit = max(1, int(self.settings.llm_chat_daily_limit))
+        quota = await self.db.check_and_increment_quota(
+            provider="llm",
+            quota_bucket="chat",
+            daily_limit=daily_limit,
+            monthly_limit=daily_limit * 31,
+        )
+        if not quota.allowed:
+            logger.info("DeepSeek chat daily soft limit reached")
+            return None
+
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+
+        # Retry at most once specifically when DeepSeek outputs empty/whitespace-only content.
+        for attempt in range(2):
+            raw = await self._post_completion(messages, timeout=timeout, temperature=temperature)
+            if raw is None:
+                return None
+            if raw == "":
+                if attempt == 0:
+                    continue
+                return None
+            parsed = extract_json_object(raw)
+            if parsed is not None:
+                return parsed
+            return None
+        return None
+
+    async def chat_vision_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        image_bytes: bytes | bytearray,
+        mime_type: str,
+        timeout: float = 25.0,
+        temperature: float = 0.1,
+    ) -> dict[str, Any] | None:
+        """Send a transient in-memory image + prompt to native-vision deepseek-flash.
+
+        Image bytes and base64 strings stay strictly in memory and are cleared in finally.
+        """
+        if not self.is_configured:
+            return None
+        clean_mime = mime_type.strip().lower()
+        if clean_mime not in _ALLOWED_IMAGE_MIMES or not image_bytes:
+            return None
+
+        daily_limit = max(1, int(self.settings.llm_vision_daily_limit))
+        quota = await self.db.check_and_increment_quota(
+            provider="llm",
+            quota_bucket="vision",
+            daily_limit=daily_limit,
+            monthly_limit=daily_limit * 31,
+        )
+        if not quota.allowed:
+            logger.info("DeepSeek vision daily soft limit reached")
+            return None
+
+        b64: str | None = None
+        data_url: str | None = None
+        messages: list[dict[str, Any]] | None = None
+        try:
+            b64 = base64.b64encode(bytes(image_bytes)).decode("ascii")
+            data_url = f"data:{clean_mime};base64,{b64}"
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": user_prompt},
+                        {"type": "image_url", "image_url": {"url": data_url}},
+                    ],
+                },
+            ]
+            for attempt in range(2):
+                raw = await self._post_completion(messages, timeout=timeout, temperature=temperature)
+                if raw is None:
+                    return None
+                if raw == "":
+                    if attempt == 0:
+                        continue
+                    return None
+                return extract_json_object(raw)
+            return None
+        finally:
+            b64 = None
+            data_url = None
+            messages = None
