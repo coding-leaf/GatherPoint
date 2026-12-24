@@ -190,22 +190,24 @@ object NativeHelpers {
 
     /**
      * Posts an escort reminder notification with two native actions: `已在路上` and `一键导航`.
-     * Safely checks `POST_NOTIFICATIONS` on Android 13+ (API 33+) without crashing.
+     * Returns `true` only when `notify(...)` actually succeeds; returns `false` when
+     * `POST_NOTIFICATIONS` is denied on Android 13+, system notifications are disabled, or
+     * posting throws an exception.
      */
     fun showEscortReminderNotification(
         context: Context,
         title: String,
         subtitle: String,
         navUri: String?,
-    ) {
+        sessionId: String? = null,
+    ): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
-                Toast.makeText(context, "请先在系统设置中开启通知权限", Toast.LENGTH_SHORT).show()
-                return
+                return false
             }
         }
 
@@ -228,6 +230,7 @@ object NativeHelpers {
 
         val onTheWayIntent = (launchIntent?.let { Intent(it) } ?: Intent()).apply {
             putExtra("escort_action", "ON_THE_WAY")
+            putExtra("escort_session_id", sessionId)
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val onTheWayPendingIntent = PendingIntent.getActivity(
@@ -267,11 +270,14 @@ object NativeHelpers {
             .addAction(0, "一键导航", navPendingIntent)
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(ESCORT_NOTIFICATION_ID, notification)
-        }.onFailure {
-            Toast.makeText(context, "提醒发送失败，请检查系统通知设置", Toast.LENGTH_SHORT).show()
-        }
+        return runCatching {
+            val manager = NotificationManagerCompat.from(context)
+            if (!manager.areNotificationsEnabled()) {
+                return@runCatching false
+            }
+            manager.notify(ESCORT_NOTIFICATION_ID, notification)
+            true
+        }.getOrDefault(false)
     }
 
     /**

@@ -13,3 +13,4 @@
 | 2026-12-24 | android-foundation | Slice 2B — Android 原生工程底座、Room 6 表、网络/SSE 客户端与 4 Tab 骨架（android-foundation） | [plan.md](2026-12-24-android-foundation/plan.md) |
 | 2026-12-24 | android-tabs-complete | Slice 2C — Android 4 Tab 完整原生交互与高德地图/海报/SSE/忌口卡闭环（android-tabs-complete） | [plan.md](2026-12-24-android-tabs-complete/plan.md) |
 | 2026-12-24 | deploy-2c2g-and-closure | Slice 3 — 2C2G 生产部署模板、收口修缮与全栈验收（deploy-2c2g-and-closure） | [plan.md](2026-12-24-deploy-2c2g-and-closure/plan.md) |
+| 2026-12-24 | android-gates-and-hardening | Slice 1 — 定位、地图选点与常聚搭子真坐标（android-gates-and-hardening） | [plan.md](2026-12-24-android-gates-and-hardening/plan.md) |

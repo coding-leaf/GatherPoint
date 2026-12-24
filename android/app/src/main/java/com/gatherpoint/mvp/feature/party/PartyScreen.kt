@@ -1,11 +1,15 @@
 package com.gatherpoint.mvp.feature.party
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.net.Uri
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -149,6 +154,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -311,6 +317,40 @@ fun PartyScreen(
             }
         } finally {
             isLoadingDetail = false
+        }
+    }
+
+    // Foreground silent polling during Stage 1 lobby so H5 companion submissions appear automatically
+    LaunchedEffect(activeLocalSession?.sessionId, uiStage, isCreatingNew, isGenerating) {
+        val current = activeLocalSession ?: return@LaunchedEffect
+        if (uiStage != PartyUiStage.LOBBY || isCreatingNew || isGenerating) return@LaunchedEffect
+        while (true) {
+            delay(8_000L)
+            val currentStatus = sessionDetail?.session?.status
+            if (currentStatus != null && currentStatus != SessionStatus.COLLECTING) {
+                break
+            }
+            if (currentStatus == SessionStatus.COLLECTING) {
+                val previousCount = sessionDetail?.participants?.size
+                try {
+                    val detail = container.api.getSessionDetail(current.sessionId, current.organizerToken)
+                    sessionDetail = detail
+                    syncLocalSessionFromSummary(container, detail.session, current.organizerToken)
+                    if (previousCount != detail.participants.size) {
+                        Log.i(
+                            "GatherPointParty",
+                            "lobby_auto_sync session=${current.sessionId} participants=${detail.participants.size}",
+                        )
+                    }
+                    if (detail.session.status != SessionStatus.COLLECTING) {
+                        break
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    // Silent failure; retry on next 8s tick without flickering spinner
+                }
+            }
         }
     }
 
@@ -591,7 +631,10 @@ fun PartyScreen(
                         createCustomDateTime = defaultTargetTimeIso(idx)
                     },
                     customTargetTime = createCustomDateTime,
-                    onCustomTargetTimeChange = { createCustomDateTime = it },
+                    onCustomTargetTimeChange = {
+                        createCustomDateTime = it
+                        createTimePresetIndex = -1
+                    },
                     timeSlot = createTimeSlot,
                     onTimeSlotChange = { createTimeSlot = it },
                     mode = createMode,
@@ -705,6 +748,7 @@ fun PartyScreen(
                     detail = sessionDetail,
                     plansAvailable = plansBundle != null && plansBundle!!.plans.isNotEmpty(),
                     isLoading = isLoadingDetail,
+                    isAutoSyncing = sessionDetail?.session?.status == SessionStatus.COLLECTING && !isGenerating,
                     isGenerating = isGenerating,
                     generatingJob = generatingJob,
                     conflictPayload = conflictPayload,
@@ -1124,7 +1168,40 @@ private fun CreateSessionLobbyContent(
     onPickScreenshot: () -> Unit,
     onCreate: () -> Unit,
 ) {
+    val context = LocalContext.current
     val presetLabels = listOf("今晚 18:30", "明午 12:00", "周六 18:30")
+    val friendlyTimeText = remember(customTargetTime) { formatFriendlyPartyTime(customTargetTime) }
+
+    fun openDateTimePickers() {
+        val currentLdt = parseIsoToLocalDateTimeOrNull(customTargetTime)
+            ?: LocalDateTime.now(ZoneId.of("Asia/Shanghai")).withSecond(0).withNano(0)
+        DatePickerDialog(
+            context,
+            { _, year, monthZeroBased, dayOfMonth ->
+                TimePickerDialog(
+                    context,
+                    { _, hourOfDay, minute ->
+                        onCustomTargetTimeChange(
+                            buildIsoFromLocalDateTime(
+                                year = year,
+                                month = monthZeroBased + 1,
+                                dayOfMonth = dayOfMonth,
+                                hour = hourOfDay,
+                                minute = minute,
+                            ),
+                        )
+                    },
+                    currentLdt.hour,
+                    currentLdt.minute,
+                    true,
+                ).show()
+            },
+            currentLdt.year,
+            currentLdt.monthValue - 1,
+            currentLdt.dayOfMonth,
+        ).show()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1232,16 +1309,50 @@ private fun CreateSessionLobbyContent(
                             )
                         }
                     }
-                    OutlinedTextField(
-                        value = customTargetTime,
-                        onValueChange = onCustomTargetTimeChange,
-                        label = { Text("具体时间（可点上方快捷选择）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = warmTextFieldColors(),
+                    Surface(
                         shape = RoundedCornerShape(12.dp),
-                        textStyle = MaterialTheme.typography.bodyMedium.tabularNums(),
-                    )
+                        color = BgSubtle,
+                        border = BorderStroke(1.dp, Color(0xFFD6CFC4)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = ::openDateTimePickers),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = BrandPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = friendlyTimeText,
+                                    style = MaterialTheme.typography.bodyLarge.tabularNums(),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "自定义日期时间 ▾",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrandPrimary,
+                            )
+                        }
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1319,6 +1430,7 @@ private fun Stage1LobbyContent(
     detail: SessionDetailResponse?,
     plansAvailable: Boolean,
     isLoading: Boolean,
+    isAutoSyncing: Boolean,
     isGenerating: Boolean,
     generatingJob: GenerationJobResponse?,
     conflictPayload: ConflictPayload?,
@@ -1558,11 +1670,34 @@ private fun Stage1LobbyContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "同伴名单（$activeCount 位参与 / ${participants.size} 人已填）",
-                                style = MaterialTheme.typography.titleMedium.tabularNums(),
-                                color = TextPrimary,
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "同伴名单（$activeCount 位参与 / ${participants.size} 人已填）",
+                                    style = MaterialTheme.typography.titleMedium.tabularNums(),
+                                    color = TextPrimary,
+                                )
+                                if (isAutoSyncing) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(GatherPointThemeTokens.extendedColors.safeFg),
+                                        )
+                                        Text(
+                                            text = "自动同步中",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextMuted,
+                                        )
+                                    }
+                                }
+                            }
                             TextButton(
                                 onClick = onOpenAddMember,
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
@@ -2498,6 +2633,53 @@ private fun ParticipantDraft.toDraftRowState(source: ParticipantSource): DraftRo
     source = source,
 )
 
+private val ISO_WITH_SECONDS_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssxxx")
+
+fun buildIsoFromLocalDateTime(
+    year: Int,
+    month: Int,
+    dayOfMonth: Int,
+    hour: Int,
+    minute: Int,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): String {
+    val ldt = LocalDateTime.of(year, month, dayOfMonth, hour, minute, 0)
+    val offset = zoneId.rules.getOffset(ldt)
+    return OffsetDateTime.of(ldt, offset).format(ISO_WITH_SECONDS_FORMATTER)
+}
+
+fun formatFriendlyPartyTime(iso: String): String {
+    val ldt = parseIsoToLocalDateTimeOrNull(iso) ?: return "请选择聚会时间"
+    val weekday = when (ldt.dayOfWeek) {
+        DayOfWeek.MONDAY -> "周一"
+        DayOfWeek.TUESDAY -> "周二"
+        DayOfWeek.WEDNESDAY -> "周三"
+        DayOfWeek.THURSDAY -> "周四"
+        DayOfWeek.FRIDAY -> "周五"
+        DayOfWeek.SATURDAY -> "周六"
+        DayOfWeek.SUNDAY -> "周日"
+    }
+    return String.format(
+        "%d月%d日 %s %02d:%02d",
+        ldt.monthValue,
+        ldt.dayOfMonth,
+        weekday,
+        ldt.hour,
+        ldt.minute,
+    )
+}
+
+private fun parseIsoToLocalDateTimeOrNull(raw: String): LocalDateTime? {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return null
+    return runCatching { OffsetDateTime.parse(trimmed).toLocalDateTime() }.getOrElse {
+        runCatching {
+            LocalDateTime.parse(trimmed.replace(" ", "T"), DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+        }.getOrNull()
+    }
+}
+
 private fun defaultTargetTimeIso(presetIndex: Int): String {
     val zone = ZoneId.of("Asia/Shanghai")
     val today = LocalDate.now(zone)
@@ -2506,7 +2688,14 @@ private fun defaultTargetTimeIso(presetIndex: Int): String {
         1 -> today.plusDays(1) to LocalTime.of(12, 0)
         else -> today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY)) to LocalTime.of(18, 30)
     }
-    return OffsetDateTime.of(date, time, zone.rules.getOffset(date.atTime(time))).toString()
+    return buildIsoFromLocalDateTime(
+        year = date.year,
+        month = date.monthValue,
+        dayOfMonth = date.dayOfMonth,
+        hour = time.hour,
+        minute = time.minute,
+        zoneId = zone,
+    )
 }
 
 private fun normalizeIsoWithOffset(raw: String): String {

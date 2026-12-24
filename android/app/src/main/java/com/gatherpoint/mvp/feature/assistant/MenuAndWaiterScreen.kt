@@ -1,9 +1,11 @@
 package com.gatherpoint.mvp.feature.assistant
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestaurantMenu
 import androidx.compose.material.icons.rounded.Tune
@@ -110,12 +113,17 @@ import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.WarnBg
 import com.gatherpoint.mvp.core.ui.WarnFg
+import com.gatherpoint.mvp.core.ui.createCameraCaptureTarget
+import com.gatherpoint.mvp.core.ui.encodeCapturedPhotoAndPurge
+import com.gatherpoint.mvp.core.ui.purgeTempFile
+import com.gatherpoint.mvp.core.ui.resolveDefaultMenuMode
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+import java.io.File
 import java.io.IOException
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -129,9 +137,15 @@ fun MenuScannerTab(container: AppContainer) {
     var sessionGuestCount by remember { mutableStateOf<Int?>(null) }
     var sessionAvoidTags by remember { mutableStateOf<List<HardAvoidTag>>(emptyList()) }
 
-    var modeName by rememberSaveable { mutableStateOf(MenuAnalyzeMode.SESSION.name) }
+    var hasManuallySelectedMode by rememberSaveable { mutableStateOf(false) }
+    var modeName by rememberSaveable {
+        mutableStateOf(resolveDefaultMenuMode(!activeSessionId.isNullOrBlank()).name)
+    }
     val selectedMode = if (modeName == MenuAnalyzeMode.SOLO.name) MenuAnalyzeMode.SOLO else MenuAnalyzeMode.SESSION
     var soloAvoidTags by remember { mutableStateOf<Set<HardAvoidTag>>(emptySet()) }
+
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
 
     var selectedBucket by rememberSaveable { mutableStateOf(MenuBucket.AVOID) }
     var analysisResult by remember { mutableStateOf<MenuAnalyzeResponse?>(null) }
@@ -140,6 +154,13 @@ fun MenuScannerTab(container: AppContainer) {
     var isAnalyzing by remember { mutableStateOf(false) }
     var analyzeError by remember { mutableStateOf<String?>(null) }
     var showWaiterCard by remember { mutableStateOf(false) }
+
+    // Keep default mode aligned with active session availability until the user manually switches
+    LaunchedEffect(activeSessionId, hasManuallySelectedMode) {
+        if (!hasManuallySelectedMode) {
+            modeName = resolveDefaultMenuMode(!activeSessionId.isNullOrBlank()).name
+        }
+    }
 
     // Load active session entity from local DB and fetch live guest/avoid summary best-effort
     LaunchedEffect(activeSessionId) {
@@ -219,6 +240,64 @@ fun MenuScannerTab(container: AppContainer) {
         }
     }
 
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val file = pendingCameraFilePath?.let(::File)
+        val uri = pendingCameraUriString?.let(Uri::parse)
+        pendingCameraFilePath = null
+        pendingCameraUriString = null
+
+        if (!success || file == null || uri == null) {
+            purgeTempFile(file)
+            return@rememberLauncherForActivityResult
+        }
+
+        scope.launch {
+            isAnalyzing = true
+            analyzeError = null
+            runCatching {
+                encodeCapturedPhotoAndPurge(context, file, uri)
+            }.onSuccess { bytes ->
+                lastMenuBytes = bytes
+                menuPreviewBitmap = withContext(Dispatchers.Default) {
+                    runCatching {
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }.getOrNull()
+                }
+                isAnalyzing = false
+                runMenuAnalysis(bytes)
+            }.onFailure { err ->
+                isAnalyzing = false
+                analyzeError = err.message?.takeIf { it.isNotBlank() } ?: "无法读取刚拍的菜单照片"
+            }
+        }
+    }
+
+    fun launchCameraCapture() {
+        val (file, uri) = try {
+            createCameraCaptureTarget(context)
+        } catch (_: Exception) {
+            Toast.makeText(context, "暂时无法准备拍照，请改从相册选图", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pendingCameraFilePath = file.absolutePath
+        pendingCameraUriString = uri.toString()
+        try {
+            takePictureLauncher.launch(uri)
+        } catch (_: ActivityNotFoundException) {
+            pendingCameraFilePath = null
+            pendingCameraUriString = null
+            purgeTempFile(file)
+            Toast.makeText(context, "未找到系统相机，请改从相册选图", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            pendingCameraFilePath = null
+            pendingCameraUriString = null
+            purgeTempFile(file)
+            Toast.makeText(context, "无法打开相机，请改从相册选图", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     val menuPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
@@ -287,6 +366,7 @@ fun MenuScannerTab(container: AppContainer) {
                         if (count != null) "当前 ${count} 人局" else "当前局"
                     } ?: "当前局",
                     onSelectMode = { mode ->
+                        hasManuallySelectedMode = true
                         modeName = mode.name
                         analyzeError = null
                     },
@@ -323,7 +403,10 @@ fun MenuScannerTab(container: AppContainer) {
                         Spacer(modifier = Modifier.height(12.dp))
                         SecondaryActionButton(
                             text = "切到单人点菜",
-                            onClick = { modeName = MenuAnalyzeMode.SOLO.name },
+                            onClick = {
+                                hasManuallySelectedMode = true
+                                modeName = MenuAnalyzeMode.SOLO.name
+                            },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -415,12 +498,12 @@ fun MenuScannerTab(container: AppContainer) {
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (menuPreviewBitmap != null) {
+                        if (menuPreviewBitmap != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 Image(
                                     bitmap = menuPreviewBitmap!!,
                                     contentDescription = "已选菜单预览",
@@ -429,15 +512,42 @@ fun MenuScannerTab(container: AppContainer) {
                                         .size(48.dp)
                                         .clip(RoundedCornerShape(10.dp)),
                                 )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isAnalyzing) "正在识别菜单…" else "已载入 1 张菜单",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = TextPrimary,
+                                    )
+                                    Text(
+                                        text = "仅在本次识别中使用，原图不会留存",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextMuted,
+                                    )
+                                }
                             }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             PrimaryActionButton(
                                 text = when {
-                                    isAnalyzing -> "正在识别菜单…"
-                                    analysisResult != null -> "换一张菜单重新分析"
-                                    else -> "拍/选菜单照片分析"
+                                    isAnalyzing -> "识别中…"
+                                    analysisResult != null -> "重拍识别"
+                                    else -> "拍照识别"
                                 },
                                 enabled = !isAnalyzing,
                                 leadingIcon = Icons.Rounded.CameraAlt,
+                                onClick = ::launchCameraCapture,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SecondaryActionButton(
+                                text = "从相册选图",
+                                enabled = !isAnalyzing,
+                                leadingIcon = Icons.Rounded.PhotoLibrary,
                                 onClick = {
                                     menuPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),

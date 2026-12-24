@@ -1,5 +1,6 @@
 package com.gatherpoint.mvp
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.util.Log
@@ -64,9 +65,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gatherpoint.mvp.core.database.LocalSessionEntity
 import com.gatherpoint.mvp.core.network.BatchParticipantsRequest
+import com.gatherpoint.mvp.core.network.CheckinStatus
+import com.gatherpoint.mvp.core.network.CheckinUpsertRequest
 import com.gatherpoint.mvp.core.network.CreateSessionRequest
 import com.gatherpoint.mvp.core.network.HealthResponse
 import com.gatherpoint.mvp.core.network.SessionMode
+import com.gatherpoint.mvp.core.network.SessionStatus
 import com.gatherpoint.mvp.core.network.TimeSlot
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
@@ -81,6 +85,8 @@ import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.work.EscortActionPayload
+import com.gatherpoint.mvp.core.work.parseEscortActionExtras
 import com.gatherpoint.mvp.di.AppContainer
 import com.gatherpoint.mvp.feature.assistant.AssistantScreen
 import com.gatherpoint.mvp.feature.footprint.FootprintScreen
@@ -89,11 +95,17 @@ import com.gatherpoint.mvp.feature.footprint.decodeSquadMembers
 import com.gatherpoint.mvp.feature.footprint.resolveSquadSessionCity
 import com.gatherpoint.mvp.feature.party.PartyScreen
 import com.gatherpoint.mvp.feature.travel.TravelScreen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import java.util.UUID
 
 private enum class MainTab(
     val route: String,
@@ -114,6 +126,8 @@ private sealed interface ConnectionState {
 }
 
 class MainActivity : ComponentActivity() {
+    private val pendingEscortAction = MutableStateFlow<EscortActionPayload?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -127,17 +141,43 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
 
+        if (savedInstanceState == null) {
+            handleEscortIntent(intent)
+        }
+
         val container = (application as GatherPointApp).container
         setContent {
             GatherPointTheme {
-                GatherPointShell(container = container)
+                GatherPointShell(
+                    container = container,
+                    pendingEscortAction = pendingEscortAction,
+                    onConsumeEscortAction = { pendingEscortAction.value = null },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleEscortIntent(intent)
+    }
+
+    private fun handleEscortIntent(intent: Intent?) {
+        val payload = parseEscortActionExtras(
+            action = intent?.getStringExtra("escort_action"),
+            sessionId = intent?.getStringExtra("escort_session_id"),
+        ) ?: return
+        pendingEscortAction.value = payload
     }
 }
 
 @Composable
-private fun GatherPointShell(container: AppContainer) {
+private fun GatherPointShell(
+    container: AppContainer,
+    pendingEscortAction: StateFlow<EscortActionPayload?>,
+    onConsumeEscortAction: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -151,6 +191,56 @@ private fun GatherPointShell(container: AppContainer) {
 
     val serverBaseUrl by container.serverBaseUrl.collectAsState()
     val lastCity by container.lastCity.collectAsState()
+    val escortAction by pendingEscortAction.collectAsState()
+
+    LaunchedEffect(escortAction) {
+        val payload = escortAction ?: return@LaunchedEffect
+        onConsumeEscortAction()
+
+        // Launch outside LaunchedEffect so resetting escortAction to null does not cancel the coroutine.
+        scope.launch {
+            val sessions = withContext(Dispatchers.IO) { container.dao.getLocalSessions() }
+            val activeId = container.activeSessionId.value
+            val target = payload.sessionId?.let { id -> sessions.firstOrNull { it.sessionId == id } }
+                ?: activeId?.let { id -> sessions.firstOrNull { it.sessionId == id } }
+                ?: sessions.firstOrNull { it.status == SessionStatus.CONFIRMED.name }
+
+            if (target == null) {
+                Log.i("GatherPointEscort", "escort_action_handled action=ON_THE_WAY session=none ok=false")
+                Toast.makeText(context, "未找到对应的聚会记录，请先在聚点中查看", Toast.LENGTH_SHORT).show()
+                selectedTab = MainTab.PARTY
+                return@launch
+            }
+
+            selectedTab = MainTab.PARTY
+            container.setActiveSession(target.sessionId)
+
+            try {
+                container.api.upsertSessionCheckin(
+                    shareCode = target.shareCode,
+                    idempotencyKey = UUID.randomUUID().toString(),
+                    request = CheckinUpsertRequest(
+                        nickname = "团长",
+                        status = CheckinStatus.ON_THE_WAY,
+                        seatNote = null,
+                    ),
+                )
+                Log.i(
+                    "GatherPointEscort",
+                    "escort_action_handled action=ON_THE_WAY session=${target.sessionId} ok=true",
+                )
+                Toast.makeText(context, "已将你的赴约状态更新为：在路上", Toast.LENGTH_SHORT).show()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.i(
+                    "GatherPointEscort",
+                    "escort_action_handled action=ON_THE_WAY session=${target.sessionId} ok=false err=${e.message}",
+                )
+                Toast.makeText(context, "赴约状态同步失败，请稍后重试", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val checkConnection: () -> Unit = {
         scope.launch {

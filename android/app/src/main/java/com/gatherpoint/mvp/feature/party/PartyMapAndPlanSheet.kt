@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -34,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,16 +53,20 @@ import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -101,6 +107,7 @@ import com.gatherpoint.mvp.core.database.MerchantPreferenceEntity
 import com.gatherpoint.mvp.core.network.CategoryGroup
 import com.gatherpoint.mvp.core.network.DegradationCode
 import com.gatherpoint.mvp.core.network.Gcj02Point
+import com.gatherpoint.mvp.core.network.IndoorFlag
 import com.gatherpoint.mvp.core.network.MemberCommute
 import com.gatherpoint.mvp.core.network.NearbyAnchorType
 import com.gatherpoint.mvp.core.network.NearbyCategory
@@ -139,6 +146,51 @@ private enum class PlanSortMode(val label: String) {
     FAIREST("最公平"),
     CHEAPEST("最省钱"),
     HIGHEST_RATED("高口碑"),
+}
+
+data class PlanFilterState(
+    val indoorOnly: Boolean = false,
+    val maxCostPerPerson: Int? = null,
+    val minRating: Double? = null,
+) {
+    val activeCount: Int
+        get() = (if (indoorOnly) 1 else 0) +
+            (if (maxCostPerPerson != null) 1 else 0) +
+            (if (minRating != null) 1 else 0)
+}
+
+fun filterRecommendationPlans(
+    plans: List<RecommendationPlan>,
+    filter: PlanFilterState,
+): List<RecommendationPlan> {
+    val indoorFlags = setOf(IndoorFlag.INDOOR, IndoorFlag.MALL_COMPLEX)
+    return plans.filter { plan ->
+        val passIndoor = if (filter.indoorOnly) {
+            if (plan.sameMallComplex) {
+                true
+            } else {
+                val diningIndoor = plan.diningPoi.indoorFlag in indoorFlags
+                val afterIndoor = plan.afterPoi == null || plan.afterPoi.indoorFlag in indoorFlags
+                diningIndoor && afterIndoor
+            }
+        } else {
+            true
+        }
+
+        val passCost = if (filter.maxCostPerPerson != null) {
+            plan.totalCostEstimate != null && plan.totalCostEstimate <= filter.maxCostPerPerson
+        } else {
+            true
+        }
+
+        val passRating = if (filter.minRating != null) {
+            (plan.diningPoi.rating ?: 0.0) >= filter.minRating
+        } else {
+            true
+        }
+
+        passIndoor && passCost && passRating
+    }
 }
 
 private val MemberRouteColors = listOf(
@@ -184,13 +236,19 @@ internal fun PartyMapAndPlanStage(
     }
 
     var sortMode by remember { mutableStateOf(PlanSortMode.FAIREST) }
-    val sortedPlans = remember(plansBundle.plans, sortMode) {
+    var filterState by remember { mutableStateOf(PlanFilterState()) }
+    var showFilterSheet by remember { mutableStateOf(false) }
+
+    val filteredPlans = remember(plansBundle.plans, filterState) {
+        filterRecommendationPlans(plansBundle.plans, filterState)
+    }
+    val sortedPlans = remember(filteredPlans, sortMode) {
         when (sortMode) {
-            PlanSortMode.FAIREST -> plansBundle.plans.sortedByDescending { it.scoreBreakdown.fairnessScore * 100 + it.matchScore }
-            PlanSortMode.CHEAPEST -> plansBundle.plans.sortedBy {
+            PlanSortMode.FAIREST -> filteredPlans.sortedByDescending { it.scoreBreakdown.fairnessScore * 100 + it.matchScore }
+            PlanSortMode.CHEAPEST -> filteredPlans.sortedBy {
                 if (it.totalCostEstimate != null) it.totalCostEstimate else Int.MAX_VALUE
             }
-            PlanSortMode.HIGHEST_RATED -> plansBundle.plans.sortedByDescending {
+            PlanSortMode.HIGHEST_RATED -> filteredPlans.sortedByDescending {
                 (it.diningPoi.rating ?: 0.0) * 100 + it.matchScore
             }
         }
@@ -564,30 +622,76 @@ internal fun PartyMapAndPlanStage(
                     }
                 }
 
-                // 3-way segmented sorter (pure local sort!)
+                // 3-way segmented sorter (pure local sort) + 48dp filter button
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .background(BgSubtle, RoundedCornerShape(999.dp))
-                        .padding(4.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PlanSortMode.entries.forEach { mode ->
-                        val selected = sortMode == mode
-                        Box(
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(BgSubtle, RoundedCornerShape(999.dp))
+                            .padding(4.dp),
+                    ) {
+                        PlanSortMode.entries.forEach { mode ->
+                            val selected = sortMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) BgSurface else Color.Transparent)
+                                    .clickable { sortMode = mode },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) TextPrimary else TextSecondary,
+                                )
+                            }
+                        }
+                    }
+
+                    val activeFilterCount = filterState.activeCount
+                    Box(modifier = Modifier.size(48.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (activeFilterCount > 0) BrandTint else BgSubtle,
+                            border = if (activeFilterCount > 0) BorderStroke(1.dp, BrandPrimary) else null,
                             modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (selected) BgSurface else Color.Transparent)
-                                .clickable { sortMode = mode },
-                            contentAlignment = Alignment.Center,
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showFilterSheet = true },
                         ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) TextPrimary else TextSecondary,
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = if (activeFilterCount > 0) "筛选（已启用${activeFilterCount}项）" else "筛选方案",
+                                    tint = if (activeFilterCount > 0) BrandPrimary else TextSecondary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+                        if (activeFilterCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 2.dp, end = 2.dp)
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(BrandPrimary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "$activeFilterCount",
+                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                    color = Color.White,
+                                )
+                            }
                         }
                     }
                 }
@@ -598,24 +702,57 @@ internal fun PartyMapAndPlanStage(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(sortedPlans, key = { it.planId }) { plan ->
-                        CompactPlanCard(
-                            plan = plan,
-                            rankIndex = sortedPlans.indexOf(plan) + 1,
-                            selected = plan.planId == activePlan?.planId,
-                            isSwapping = isSwapping,
-                            isConfirming = isConfirming,
-                            onSelect = {
-                                onSelectPlan(plan.planId)
-                                clickedMemberTooltip = null
-                            },
-                            onOpenDetail = {
-                                onSelectPlan(plan.planId)
-                                detailPlan = plan
-                            },
-                            onSwap = { onSwapPoi(plan, SwapTarget.DINING) },
-                            onConfirm = { onConfirmPlan(plan) },
-                        )
+                    if (sortedPlans.isEmpty() && plansBundle.plans.isNotEmpty()) {
+                        item(key = "filter_empty_state") {
+                            PorcelainCard(
+                                backgroundColor = BgSurface,
+                                contentPadding = PaddingValues(20.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = "当前筛选条件下暂无匹配方案",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary,
+                                    )
+                                    Text(
+                                        text = "可以适当放宽预算、口碑或取消仅看室内筛选",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                    )
+                                    SecondaryActionButton(
+                                        text = "清空筛选",
+                                        onClick = { filterState = PlanFilterState() },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp),
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(sortedPlans, key = { it.planId }) { plan ->
+                            CompactPlanCard(
+                                plan = plan,
+                                rankIndex = sortedPlans.indexOf(plan) + 1,
+                                selected = plan.planId == activePlan?.planId,
+                                isSwapping = isSwapping,
+                                isConfirming = isConfirming,
+                                onSelect = {
+                                    onSelectPlan(plan.planId)
+                                    clickedMemberTooltip = null
+                                },
+                                onOpenDetail = {
+                                    onSelectPlan(plan.planId)
+                                    detailPlan = plan
+                                },
+                                onSwap = { onSwapPoi(plan, SwapTarget.DINING) },
+                                onConfirm = { onConfirmPlan(plan) },
+                            )
+                        }
                     }
                 }
             }
@@ -641,6 +778,192 @@ internal fun PartyMapAndPlanStage(
             },
             onTogglePreference = onTogglePreference,
         )
+    }
+
+    // Warm Hearth plan filter bottom sheet
+    if (showFilterSheet) {
+        PlanFilterBottomSheet(
+            initialFilter = filterState,
+            onDismiss = { showFilterSheet = false },
+            onClear = {
+                filterState = PlanFilterState()
+            },
+            onApply = { updated ->
+                filterState = updated
+                showFilterSheet = false
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlanFilterBottomSheet(
+    initialFilter: PlanFilterState,
+    onDismiss: () -> Unit,
+    onClear: () -> Unit,
+    onApply: (PlanFilterState) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var indoorOnly by remember(initialFilter) { mutableStateOf(initialFilter.indoorOnly) }
+    var maxCost by remember(initialFilter) { mutableStateOf(initialFilter.maxCostPerPerson) }
+    var minRating by remember(initialFilter) { mutableStateOf(initialFilter.minRating) }
+
+    val costOptions: List<Pair<Int?, String>> = listOf(
+        null to "不限",
+        80 to "≤¥80",
+        120 to "≤¥120",
+        200 to "≤¥200",
+    )
+    val ratingOptions: List<Pair<Double?, String>> = listOf(
+        null to "不限",
+        4.0 to "≥4.0分",
+        4.5 to "≥4.5分",
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = BgSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = "筛选方案",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
+            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = BgSubtle,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Umbrella,
+                            contentDescription = null,
+                            tint = BrandPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "仅看室内 / 避雨",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = "正餐与续摊均在室内或同楼综合体",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = indoorOnly,
+                        onCheckedChange = { indoorOnly = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = BrandPrimary,
+                        ),
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "人均上限",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    costOptions.forEach { (value, label) ->
+                        FilterChip(
+                            selected = maxCost == value,
+                            onClick = { maxCost = value },
+                            label = { Text(label, style = MaterialTheme.typography.bodyMedium.tabularNums()) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            colors = warmFilterChipColors(),
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "最低口碑",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ratingOptions.forEach { (value, label) ->
+                        FilterChip(
+                            selected = minRating == value,
+                            onClick = { minRating = value },
+                            label = { Text(label, style = MaterialTheme.typography.bodyMedium.tabularNums()) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            colors = warmFilterChipColors(),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SecondaryActionButton(
+                    text = "清空筛选",
+                    onClick = {
+                        indoorOnly = false
+                        maxCost = null
+                        minRating = null
+                        onClear()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                PrimaryActionButton(
+                    text = "完成",
+                    onClick = {
+                        onApply(
+                            PlanFilterState(
+                                indoorOnly = indoorOnly,
+                                maxCostPerPerson = maxCost,
+                                minRating = minRating,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.weight(1.2f),
+                )
+            }
+        }
     }
 }
 

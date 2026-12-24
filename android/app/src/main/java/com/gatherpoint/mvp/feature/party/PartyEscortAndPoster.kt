@@ -1,7 +1,9 @@
 package com.gatherpoint.mvp.feature.party
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -11,7 +13,12 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
+import android.view.MotionEvent
+import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,6 +28,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +45,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RestaurantMenu
@@ -55,22 +64,38 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.imageLoader
 import coil.request.ImageRequest
+import com.amap.api.maps.AMap
+import com.amap.api.maps.CameraUpdateFactory
+import com.amap.api.maps.MapView
+import com.amap.api.maps.model.BitmapDescriptorFactory
+import com.amap.api.maps.model.LatLng
+import com.amap.api.maps.model.LatLngBounds
+import com.amap.api.maps.model.MarkerOptions
 import com.gatherpoint.mvp.core.database.ConfirmedPlanSnapshotEntity
 import com.gatherpoint.mvp.core.database.LocalSessionEntity
 import com.gatherpoint.mvp.core.database.MerchantPreferenceEntity
@@ -103,6 +128,7 @@ import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.core.work.scheduleEscortReminder
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -135,11 +161,14 @@ private data class EscortDisplayData(
     val diningOpenTimeDisplay: String,
     val diningLat: Double,
     val diningLng: Double,
+    val hasDiningCoords: Boolean,
     val diningNavUri: String?,
     val diningPhotoUrl: String?,
     val afterName: String?,
     val afterAddress: String?,
     val afterCostDisplay: String?,
+    val afterLat: Double?,
+    val afterLng: Double?,
     val sameMallComplex: Boolean,
     val totalCostDisplay: String,
     val matchScore: Int?,
@@ -179,6 +208,53 @@ internal fun PartyEscortStage(
     var showAfterPartySheet by remember { mutableStateOf(false) }
     var showCompleteDialog by remember { mutableStateOf(false) }
     var isCompleting by remember { mutableStateOf(false) }
+    var reminderStatusText by rememberSaveable(display.sessionId) { mutableStateOf<String?>(null) }
+
+    val triggerScheduleReminder: () -> Unit = {
+        val timeShort = NativeHelpers.formatIsoTimeShort(display.targetTime)
+        val title = listOf(timeShort, display.diningName).filter { it.isNotBlank() }.joinToString(" ")
+        val subtitle = buildString {
+            append(display.weatherSummary?.take(24) ?: "记得提前出发")
+            if (seatNote.isNotBlank()) append("｜桌号：${seatNote.trim()}")
+        }
+        val schedule = scheduleEscortReminder(
+            context = context,
+            sessionId = display.sessionId,
+            title = title,
+            subtitle = subtitle,
+            navUri = display.diningNavUri,
+            targetTimeIso = display.targetTime,
+        )
+        if (schedule.fireImmediately) {
+            val posted = NativeHelpers.showEscortReminderNotification(
+                context = context,
+                title = title,
+                subtitle = subtitle,
+                navUri = display.diningNavUri,
+                sessionId = display.sessionId,
+            )
+            if (posted) {
+                reminderStatusText = "已发送出发提醒"
+                Toast.makeText(context, "已在通知栏发送赴约提醒", Toast.LENGTH_SHORT).show()
+            } else {
+                reminderStatusText = null
+                Toast.makeText(context, "通知发送失败，请检查系统通知权限", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            reminderStatusText = "已预约：${schedule.scheduledLabel}"
+            Toast.makeText(context, "已预约出发提醒（${schedule.scheduledLabel}）", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            triggerScheduleReminder()
+        } else {
+            Toast.makeText(context, "未开启通知权限，无法发送出发提醒", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val countdownText = remember(display.targetTime, display.isCompleted) {
         if (display.isCompleted) "聚会已结束" else formatCountdownLabel(display.targetTime)
@@ -288,6 +364,24 @@ internal fun PartyEscortStage(
                         leadingIcon = if (display.weatherIsRainy) Icons.Rounded.Umbrella else null,
                     )
                 }
+
+                EscortVenuePreviewMap(
+                    diningName = display.diningName,
+                    diningLat = if (display.hasDiningCoords) display.diningLat else null,
+                    diningLng = if (display.hasDiningCoords) display.diningLng else null,
+                    afterName = display.afterName,
+                    afterLat = display.afterLat,
+                    afterLng = display.afterLng,
+                    onQuickNavigate = {
+                        NativeHelpers.openAmapNavigation(
+                            context = context,
+                            navUri = display.diningNavUri,
+                            name = display.diningName,
+                            lat = display.diningLat,
+                            lng = display.diningLng,
+                        )
+                    },
+                )
 
                 PrimaryActionButton(
                     text = "一键高德导航",
@@ -485,26 +579,34 @@ internal fun PartyEscortStage(
             )
         }
 
-        // Optional departure reminder notification (2 native actions: 已在路上 / 一键导航)
-        SecondaryActionButton(
-            text = "开启出发提醒",
-            leadingIcon = Icons.Rounded.NotificationsActive,
-            onClick = {
-                val timeShort = NativeHelpers.formatIsoTimeShort(display.targetTime)
-                val subtitle = buildString {
-                    append(display.weatherSummary?.take(24) ?: "记得提前出发")
-                    if (seatNote.isNotBlank()) append("｜桌号：${seatNote.trim()}")
-                }
-                NativeHelpers.showEscortReminderNotification(
-                    context = context,
-                    title = "$timeShort ${display.diningName}",
-                    subtitle = subtitle,
-                    navUri = display.diningNavUri,
+        // Optional departure reminder notification (WorkManager scheduling + runtime permission)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SecondaryActionButton(
+                text = if (reminderStatusText != null) "重新预约出发提醒" else "开启出发提醒",
+                leadingIcon = Icons.Rounded.NotificationsActive,
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            return@SecondaryActionButton
+                        }
+                    }
+                    triggerScheduleReminder()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            reminderStatusText?.let { status ->
+                WarmPill(
+                    text = status,
+                    tone = WarmPillTone.Safe,
+                    leadingIcon = Icons.Rounded.NotificationsActive,
                 )
-                Toast.makeText(context, "已在通知栏发送赴约提醒", Toast.LENGTH_SHORT).show()
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
+            }
+        }
 
         // Dual handoff cards: Menu Scanner & After-party 500m cached sheet
         Row(
@@ -1033,6 +1135,9 @@ private fun buildEscortDisplayData(
         localSession.status == SessionStatus.COMPLETED.name
 
     if (livePlan != null) {
+        val diningValid = isValidEscortCoord(livePlan.diningPoi.gcj02Lat, livePlan.diningPoi.gcj02Lng)
+        val afterValid = livePlan.afterPoi != null &&
+            isValidEscortCoord(livePlan.afterPoi.gcj02Lat, livePlan.afterPoi.gcj02Lng)
         return EscortDisplayData(
             sessionId = localSession.sessionId,
             shareCode = detail?.session?.shareCode ?: localSession.shareCode,
@@ -1047,13 +1152,16 @@ private fun buildEscortDisplayData(
             diningAddress = livePlan.diningPoi.address,
             diningCostDisplay = livePlan.diningPoi.costDisplay.ifBlank { "人均待定" },
             diningOpenTimeDisplay = livePlan.diningPoi.opentimeDisplay.ifBlank { "营业时间建议致电确认" },
-            diningLat = livePlan.diningPoi.gcj02Lat,
-            diningLng = livePlan.diningPoi.gcj02Lng,
+            diningLat = if (diningValid) livePlan.diningPoi.gcj02Lat else 0.0,
+            diningLng = if (diningValid) livePlan.diningPoi.gcj02Lng else 0.0,
+            hasDiningCoords = diningValid,
             diningNavUri = livePlan.diningPoi.amapNavUri,
             diningPhotoUrl = livePlan.diningPoi.photoUrls.firstOrNull(),
             afterName = livePlan.afterPoi?.name,
             afterAddress = livePlan.afterPoi?.address,
             afterCostDisplay = livePlan.afterPoi?.costDisplay,
+            afterLat = if (afterValid) livePlan.afterPoi?.gcj02Lat else null,
+            afterLng = if (afterValid) livePlan.afterPoi?.gcj02Lng else null,
             sameMallComplex = livePlan.sameMallComplex,
             totalCostDisplay = livePlan.totalCostDisplay,
             matchScore = livePlan.matchScore,
@@ -1074,6 +1182,18 @@ private fun buildEscortDisplayData(
         runCatching { GatherPointJson.decodeFromString<List<PublicMemberCommute>>(it) }.getOrNull()
     }.orEmpty()
 
+    val fallbackLat = when {
+        isValidEscortCoord(snapDining?.gcj02Lat, snapDining?.gcj02Lng) -> snapDining?.gcj02Lat
+        isValidEscortCoord(snapshot?.hubGcj02Lat, snapshot?.hubGcj02Lng) -> snapshot?.hubGcj02Lat
+        else -> null
+    }
+    val fallbackLng = when {
+        isValidEscortCoord(snapDining?.gcj02Lat, snapDining?.gcj02Lng) -> snapDining?.gcj02Lng
+        isValidEscortCoord(snapshot?.hubGcj02Lat, snapshot?.hubGcj02Lng) -> snapshot?.hubGcj02Lng
+        else -> null
+    }
+    val afterValid = isValidEscortCoord(snapAfter?.gcj02Lat, snapAfter?.gcj02Lng)
+
     return EscortDisplayData(
         sessionId = localSession.sessionId,
         shareCode = detail?.session?.shareCode ?: localSession.shareCode,
@@ -1087,13 +1207,16 @@ private fun buildEscortDisplayData(
         diningAddress = snapDining?.address.orEmpty(),
         diningCostDisplay = snapDining?.costDisplay?.ifBlank { "人均待定" } ?: "人均待定",
         diningOpenTimeDisplay = snapDining?.opentimeDisplay?.ifBlank { "营业时间建议致电确认" } ?: "营业时间建议致电确认",
-        diningLat = snapDining?.gcj02Lat ?: snapshot?.hubGcj02Lat ?: 30.25,
-        diningLng = snapDining?.gcj02Lng ?: snapshot?.hubGcj02Lng ?: 120.16,
+        diningLat = fallbackLat ?: 0.0,
+        diningLng = fallbackLng ?: 0.0,
+        hasDiningCoords = fallbackLat != null && fallbackLng != null,
         diningNavUri = snapDining?.amapNavUri,
         diningPhotoUrl = snapDining?.photoUrls?.firstOrNull(),
         afterName = snapAfter?.name,
         afterAddress = snapAfter?.address,
         afterCostDisplay = snapAfter?.costDisplay,
+        afterLat = if (afterValid) snapAfter?.gcj02Lat else null,
+        afterLng = if (afterValid) snapAfter?.gcj02Lng else null,
         sameMallComplex = snapshot?.sameMallComplex ?: false,
         totalCostDisplay = snapshot?.totalCostEstimate?.let { "人均约¥${it.toInt()}" } ?: "人均待定",
         matchScore = snapshot?.matchScore?.toInt(),
@@ -1102,6 +1225,260 @@ private fun buildEscortDisplayData(
         },
         isCompleted = isCompleted,
     )
+}
+
+private class EscortPreviewMapContainer(
+    context: Context,
+    val mapView: MapView,
+) : FrameLayout(context) {
+    init {
+        addView(
+            mapView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+        )
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+}
+
+@Composable
+private fun EscortVenuePreviewMap(
+    diningName: String,
+    diningLat: Double?,
+    diningLng: Double?,
+    afterName: String?,
+    afterLat: Double?,
+    afterLng: Double?,
+    onQuickNavigate: () -> Unit,
+) {
+    val hasDining = isValidEscortCoord(diningLat, diningLng)
+    if (!hasDining) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(BgSubtle)
+                .clickable(onClick = onQuickNavigate),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LocationOff,
+                    contentDescription = null,
+                    tint = TextMuted,
+                    modifier = Modifier.size(28.dp),
+                )
+                Text(
+                    text = "暂未获取场馆坐标，点击下方按钮尝试导航",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+            }
+        }
+        return
+    }
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val hasAfter = isValidEscortCoord(afterLat, afterLng)
+
+    val mapView = remember {
+        MapView(context).apply {
+            onCreate(null)
+        }
+    }
+    var aMapRef by remember { mutableStateOf<AMap?>(null) }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        var destroyed = false
+        val destroyOnce = {
+            if (!destroyed) {
+                destroyed = true
+                mapView.onDestroy()
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_DESTROY -> destroyOnce()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        mapView.onResume()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (!destroyed) {
+                mapView.onPause()
+            }
+            destroyOnce()
+        }
+    }
+
+    LaunchedEffect(aMapRef, diningLat, diningLng, diningName, afterLat, afterLng, afterName) {
+        val aMap = aMapRef ?: return@LaunchedEffect
+        val dLat = diningLat ?: return@LaunchedEffect
+        val dLng = diningLng ?: return@LaunchedEffect
+
+        aMap.clear()
+        val diningPos = LatLng(dLat, dLng)
+        aMap.addMarker(
+            MarkerOptions()
+                .position(diningPos)
+                .title(diningName)
+                .icon(BitmapDescriptorFactory.fromBitmap(createEscortPinBitmap("正餐", 0xFFC2410C.toInt())))
+                .anchor(0.5f, 1.0f)
+                .zIndex(10f),
+        )
+
+        val focusCamera = {
+            if (hasAfter && afterLat != null && afterLng != null) {
+                val afterPos = LatLng(afterLat, afterLng)
+                runCatching {
+                    val bounds = LatLngBounds.Builder()
+                        .include(diningPos)
+                        .include(afterPos)
+                        .build()
+                    aMap.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 96))
+                }.onFailure {
+                    aMap.moveCamera(CameraUpdateFactory.newLatLngZoom(diningPos, 14.5f))
+                }
+            } else {
+                aMap.moveCamera(CameraUpdateFactory.newLatLngZoom(diningPos, 15.5f))
+            }
+        }
+
+        if (hasAfter && afterLat != null && afterLng != null) {
+            val afterPos = LatLng(afterLat, afterLng)
+            aMap.addMarker(
+                MarkerOptions()
+                    .position(afterPos)
+                    .title(afterName.orEmpty().ifBlank { "续摊" })
+                    .icon(BitmapDescriptorFactory.fromBitmap(createEscortPinBitmap("续摊", 0xFF0F766E.toInt())))
+                    .anchor(0.5f, 1.0f)
+                    .zIndex(8f),
+            )
+        }
+
+        aMap.setOnMapLoadedListener { focusCamera() }
+        focusCamera()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(BgSubtle),
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                val container = EscortPreviewMapContainer(ctx, mapView)
+                val aMap = mapView.map
+                aMap.uiSettings?.apply {
+                    isZoomControlsEnabled = false
+                    isCompassEnabled = false
+                    isScaleControlsEnabled = false
+                }
+                aMapRef = aMap
+                container
+            },
+        )
+
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .defaultMinSize(minHeight = 48.dp)
+                .shadow(elevation = 3.dp, shape = RoundedCornerShape(999.dp))
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(onClick = onQuickNavigate),
+            shape = RoundedCornerShape(999.dp),
+            color = BgSurface.copy(alpha = 0.94f),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Navigation,
+                    contentDescription = "高德导航",
+                    tint = BrandPrimary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "导航",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = BrandPrimary,
+                )
+            }
+        }
+    }
+}
+
+private fun isValidEscortCoord(lat: Double?, lng: Double?): Boolean =
+    lat != null &&
+        lng != null &&
+        lat.isFinite() &&
+        lng.isFinite() &&
+        (lat != 0.0 || lng != 0.0) &&
+        lat in -90.0..90.0 &&
+        lng in -180.0..180.0
+
+private fun createEscortPinBitmap(label: String, colorInt: Int): Bitmap {
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 30f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    val textWidth = textPaint.measureText(label)
+    val pillW = (textWidth + 36f).toInt().coerceAtLeast(96)
+    val pillH = 54
+    val pointerH = 14
+    val totalH = pillH + pointerH
+    val bitmap = Bitmap.createBitmap(pillW, totalH, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorInt }
+    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+    val rect = RectF(2f, 2f, pillW - 2f, pillH.toFloat())
+    canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, bgPaint)
+    canvas.drawRoundRect(rect, pillH / 2f, pillH / 2f, strokePaint)
+
+    val path = android.graphics.Path().apply {
+        moveTo(pillW / 2f - 10f, pillH - 2f)
+        lineTo(pillW / 2f + 10f, pillH - 2f)
+        lineTo(pillW / 2f, totalH.toFloat())
+        close()
+    }
+    canvas.drawPath(path, bgPaint)
+
+    val fm = textPaint.fontMetrics
+    val baseline = (pillH + 2f) / 2f - (fm.ascent + fm.descent) / 2f
+    canvas.drawText(label, pillW / 2f, baseline, textPaint)
+    return bitmap
 }
 
 private fun checkinLabel(status: CheckinStatus): String = when (status) {

@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Send
@@ -128,6 +130,9 @@ import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.createCameraCaptureTarget
+import com.gatherpoint.mvp.core.ui.encodeCapturedPhotoAndPurge
+import com.gatherpoint.mvp.core.ui.purgeTempFile
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.Dispatchers
@@ -136,6 +141,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
+import java.io.File
 import java.io.IOException
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -291,6 +297,8 @@ private fun LifeChatSubTab(
     var isLoadingHistory by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var historyNotice by remember { mutableStateOf<String?>(null) }
     var busyDraftId by remember { mutableStateOf<String?>(null) }
     var busyPoiId by remember { mutableStateOf<String?>(null) }
@@ -772,6 +780,65 @@ private fun LifeChatSubTab(
         }
     }
 
+    // System camera capture -> pure in-memory compression with immediate temp file purge
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val file = pendingCameraFilePath?.let(::File)
+        val uri = pendingCameraUriString?.let(Uri::parse)
+        pendingCameraFilePath = null
+        pendingCameraUriString = null
+
+        if (!success || file == null || uri == null) {
+            purgeTempFile(file)
+            return@rememberLauncherForActivityResult
+        }
+
+        scope.launch {
+            isEncodingImage = true
+            runCatching {
+                encodeCapturedPhotoAndPurge(context, file, uri)
+            }.onSuccess { bytes ->
+                attachedImageBytes = bytes
+                attachedImageBitmap = withContext(Dispatchers.Default) {
+                    decodePreviewInMemory(bytes)
+                }
+                historyNotice = null
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    err.message?.takeIf { it.isNotBlank() } ?: "照片读取失败，请重试",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            isEncodingImage = false
+        }
+    }
+
+    fun launchCameraCapture() {
+        val (file, uri) = try {
+            createCameraCaptureTarget(context)
+        } catch (_: Exception) {
+            Toast.makeText(context, "暂时无法准备拍照，请改从相册选图", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pendingCameraFilePath = file.absolutePath
+        pendingCameraUriString = uri.toString()
+        try {
+            takePictureLauncher.launch(uri)
+        } catch (_: ActivityNotFoundException) {
+            pendingCameraFilePath = null
+            pendingCameraUriString = null
+            purgeTempFile(file)
+            Toast.makeText(context, "未找到系统相机，请改从相册选图", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            pendingCameraFilePath = null
+            pendingCameraUriString = null
+            purgeTempFile(file)
+            Toast.makeText(context, "无法打开相机，请改从相册选图", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // System photo picker -> pure in-memory compression (zero disk writes)
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -1045,7 +1112,7 @@ private fun LifeChatSubTab(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Left 48dp attachment icon opening explicit 2-way choice sheet
+                // Left 48dp attachment icon opening explicit 3-way choice sheet
                 Surface(
                     modifier = Modifier
                         .size(48.dp)
@@ -1057,7 +1124,7 @@ private fun LifeChatSubTab(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = "添加图片或拍菜单",
+                            contentDescription = "拍照、选图或拍菜单",
                             tint = TextPrimary,
                             modifier = Modifier.size(22.dp),
                         )
@@ -1155,7 +1222,7 @@ private fun LifeChatSubTab(
         }
     }
 
-    // Explicit 2-way attachment choice sheet (NEVER auto-jump pages!)
+    // Explicit 3-way attachment choice sheet (NEVER auto-jump pages!)
     if (showAttachSheet) {
         ModalBottomSheet(
             onDismissRequest = { showAttachSheet = false },
@@ -1179,6 +1246,51 @@ private fun LifeChatSubTab(
                 PorcelainCard(
                     onClick = {
                         showAttachSheet = false
+                        launchCameraCapture()
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .background(BrandTint, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoCamera,
+                                contentDescription = null,
+                                tint = BrandPrimary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "拍现场照片提问",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "直接拍门头、菜品或现场环境，原图不留存",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = TextMuted,
+                        )
+                    }
+                }
+
+                PorcelainCard(
+                    onClick = {
+                        showAttachSheet = false
                         photoPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                         )
@@ -1196,7 +1308,7 @@ private fun LifeChatSubTab(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "发本地生活图问答",
+                                text = "从相册选生活图问答",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                             )
