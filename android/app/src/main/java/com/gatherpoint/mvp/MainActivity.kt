@@ -21,10 +21,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Groups
@@ -80,6 +80,7 @@ import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.DangerFg
 import com.gatherpoint.mvp.core.ui.GatherPointTheme
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.SafeFg
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
@@ -462,6 +463,10 @@ private fun GatherPointShell(
                             onJumpToPartyLobby = {
                                 selectedTab = MainTab.PARTY
                             },
+                            onInvitePlaceToParty = { city, placeName ->
+                                pendingDestination = city to placeName
+                                selectedTab = MainTab.PARTY
+                            },
                         )
                     }
                 }
@@ -499,13 +504,6 @@ private fun ShellTopBar(
     connectionState: ConnectionState,
     onOpenServerDialog: () -> Unit,
 ) {
-    val (pillText, pillTone, pillIcon) = when (connectionState) {
-        ConnectionState.Idle -> Triple("未检测", WarmPillTone.Subtle, Icons.Rounded.Settings)
-        ConnectionState.Checking -> Triple("连接中", WarmPillTone.Warn, Icons.Rounded.Sync)
-        is ConnectionState.Connected -> Triple("已连接", WarmPillTone.Safe, Icons.Rounded.CheckCircle)
-        is ConnectionState.Failed -> Triple("未连上", WarmPillTone.Danger, Icons.Rounded.CloudOff)
-    }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -532,19 +530,66 @@ private fun ShellTopBar(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .clickable(role = Role.Button, onClick = onOpenServerDialog)
-                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .padding(horizontal = 4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            WarmPill(
-                text = pillText,
-                tone = pillTone,
-                leadingIcon = pillIcon,
-            )
+        if (connectionState is ConnectionState.Connected) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "服务地址设置",
+                        onClick = onOpenServerDialog,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    modifier = Modifier.size(36.dp),
+                    shape = CircleShape,
+                    color = BgSurface,
+                    shadowElevation = 1.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "服务已连接，点击打开服务地址设置",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 5.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(BgSurface)
+                                .padding(1.5.dp)
+                                .clip(CircleShape)
+                                .background(SafeFg),
+                        )
+                    }
+                }
+            }
+        } else {
+            val (pillText, pillTone, pillIcon) = when (connectionState) {
+                ConnectionState.Idle -> Triple("未检测", WarmPillTone.Subtle, Icons.Rounded.Settings)
+                ConnectionState.Checking -> Triple("连接中", WarmPillTone.Warn, Icons.Rounded.Sync)
+                is ConnectionState.Failed -> Triple("未连上", WarmPillTone.Danger, Icons.Rounded.CloudOff)
+                is ConnectionState.Connected -> Triple("", WarmPillTone.Safe, Icons.Rounded.Settings)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(role = Role.Button, onClick = onOpenServerDialog)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                WarmPill(
+                    text = pillText,
+                    tone = pillTone,
+                    leadingIcon = pillIcon,
+                )
+            }
         }
     }
 }

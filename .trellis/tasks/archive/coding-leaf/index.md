@@ -14,3 +14,4 @@
 | 2026-12-24 | android-tabs-complete | Slice 2C — Android 4 Tab 完整原生交互与高德地图/海报/SSE/忌口卡闭环（android-tabs-complete） | [plan.md](2026-12-24-android-tabs-complete/plan.md) |
 | 2026-12-24 | deploy-2c2g-and-closure | Slice 3 — 2C2G 生产部署模板、收口修缮与全栈验收（deploy-2c2g-and-closure） | [plan.md](2026-12-24-deploy-2c2g-and-closure/plan.md) |
 | 2026-12-24 | android-gates-and-hardening | Slice 1 — 定位、地图选点与常聚搭子真坐标（android-gates-and-hardening） | [plan.md](2026-12-24-android-gates-and-hardening/plan.md) |
+| 2026-12-24 | slice2-camera-escort-ux | Slice 2 — 拍菜单真机拍照、赴约通知/定时/地图闭环与聚点交互补齐（slice2-camera-escort-ux） | [plan.md](2026-12-24-slice2-camera-escort-ux/plan.md) |

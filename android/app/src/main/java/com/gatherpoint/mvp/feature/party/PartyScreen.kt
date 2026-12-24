@@ -798,6 +798,20 @@ fun PartyScreen(
                         NativeHelpers.copyToClipboard(context, "聚会邀请链接", url)
                         Toast.makeText(context, "已复制邀请链接，去微信群粘贴吧", Toast.LENGTH_SHORT).show()
                     },
+                    onCopyInviteCopy = {
+                        val currentSession = sessionDetail?.session
+                        val copy = buildWeChatInviteCopy(
+                            title = currentSession?.title ?: activeLocalSession.title,
+                            city = currentSession?.city ?: activeLocalSession.city,
+                            formattedTime = formatFriendlyPartyTime(
+                                currentSession?.targetTime ?: activeLocalSession.targetTime,
+                            ),
+                            joinedCount = sessionDetail?.participants?.size ?: 0,
+                            joinUrl = currentSession?.joinUrl ?: activeLocalSession.joinUrl,
+                        )
+                        NativeHelpers.copyToClipboard(context, "群聊约饭文案", copy)
+                        Toast.makeText(context, "已复制群聊约饭文案，直接发群即可", Toast.LENGTH_SHORT).show()
+                    },
                     onOpenQrModal = { showQrModal = true },
                     onViewPlans = { uiStage = PartyUiStage.PLANS },
                     onStartGenerate = { triggerPlanGeneration(forceRecalculate = false) },
@@ -1215,6 +1229,69 @@ private fun CreateSessionLobbyContent(
             color = TextPrimary,
         )
 
+        // Quick scenario templates to eliminate cold empty-form feel
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "快捷场景开局",
+                style = MaterialTheme.typography.labelLarge,
+                color = TextSecondary,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PARTY_QUICK_TEMPLATES.forEach { tpl ->
+                    val isSelected = title == tpl.title && timeSlot == tpl.timeSlot && mode == tpl.mode
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) BrandTint else BgSurface,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) BrandPrimary else Color(0xFFE5DFD5),
+                        ),
+                        modifier = Modifier
+                            .width(152.dp)
+                            .defaultMinSize(minHeight = 84.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onTitleChange(tpl.title)
+                                onPresetSelect(tpl.presetTimeIndex)
+                                onTimeSlotChange(tpl.timeSlot)
+                                onModeChange(tpl.mode)
+                                Toast.makeText(context, "已填入「${tpl.title}」", Toast.LENGTH_SHORT).show()
+                            },
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            WarmPill(
+                                text = tpl.badge,
+                                tone = if (isSelected) WarmPillTone.Brand else WarmPillTone.Subtle,
+                            )
+                            Text(
+                                text = tpl.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isSelected) BrandPrimary else TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = tpl.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Screenshot pre-session quick import card (zero empty sessions!)
         PorcelainCard(
             backgroundColor = BrandTint,
@@ -1443,6 +1520,7 @@ private fun Stage1LobbyContent(
     onDeleteMember: (ParticipantItem) -> Unit,
     onOpenImportDrawer: () -> Unit,
     onCopyInviteLink: () -> Unit,
+    onCopyInviteCopy: () -> Unit,
     onOpenQrModal: () -> Unit,
     onViewPlans: () -> Unit,
     onStartGenerate: () -> Unit,
@@ -1500,6 +1578,12 @@ private fun Stage1LobbyContent(
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                        SecondaryActionButton(
+                            text = "复制催填文案",
+                            onClick = onCopyInviteCopy,
+                            leadingIcon = Icons.Rounded.Group,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
@@ -1757,14 +1841,11 @@ private fun Stage1LobbyContent(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
+                val canGenerate = canStartPlanGeneration(activeCount)
                 PrimaryActionButton(
-                    text = when {
-                        isGenerating -> "正在计算公平方案…"
-                        activeCount == 0 -> "至少添加 1 位参与同伴"
-                        else -> "开始算公平方案（${activeCount}人）"
-                    },
+                    text = startPlanButtonLabel(activeCount, isGenerating),
                     onClick = onStartGenerate,
-                    enabled = !isGenerating && activeCount > 0,
+                    enabled = !isGenerating && canGenerate,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

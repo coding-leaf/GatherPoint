@@ -9,8 +9,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -47,6 +50,10 @@ import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.ElectricBike
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.EvStation
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalParking
@@ -54,14 +61,19 @@ import androidx.compose.material.icons.rounded.LocalPharmacy
 import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Wc
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -133,8 +145,16 @@ import com.gatherpoint.mvp.core.ui.MapPickerDialog
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.QUICK_PLACE_SLOTS
+import com.gatherpoint.mvp.core.ui.QUICK_SLOT_HOME
+import com.gatherpoint.mvp.core.ui.QUICK_SLOT_RECENT
+import com.gatherpoint.mvp.core.ui.QUICK_SLOT_SCHOOL
+import com.gatherpoint.mvp.core.ui.QUICK_SLOT_WORK
+import com.gatherpoint.mvp.core.ui.QuickPlaceSlot
+import com.gatherpoint.mvp.core.ui.QuickPlacesStore
 import com.gatherpoint.mvp.core.ui.SafeBg
 import com.gatherpoint.mvp.core.ui.SafeFg
+import com.gatherpoint.mvp.core.ui.SavedQuickPlace
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
@@ -145,6 +165,7 @@ import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.WarnBg
 import com.gatherpoint.mvp.core.ui.WarnFg
 import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.core.ui.toSavedQuickPlace
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -220,9 +241,23 @@ fun TravelScreen(
     var destinationPlace by remember { mutableStateOf<GeoCandidate?>(null) }
     var activeLandmarkTarget by remember { mutableStateOf<LandmarkPickerTarget?>(null) }
     var mapPickerTarget by remember { mutableStateOf<LandmarkPickerTarget?>(null) }
+    var pendingSearchKeyword by remember { mutableStateOf("") }
+    var pendingAutoSearch by remember { mutableStateOf(false) }
     var commuteResult by remember { mutableStateOf<TravelCommuteResponse?>(null) }
     var isCommuteLoading by remember { mutableStateOf(false) }
     var commuteError by remember { mutableStateOf<String?>(null) }
+
+    // Saved quick places (家 / 公司 / 学校) & recent searches (real local persistence)
+    val quickPlacesStore = remember(context) { QuickPlacesStore(context) }
+    var pinnedQuickPlaces by remember(quickPlacesStore) {
+        mutableStateOf(quickPlacesStore.loadPinnedPlaces())
+    }
+    var recentPlaces by remember(quickPlacesStore) {
+        mutableStateOf(quickPlacesStore.loadRecentPlaces())
+    }
+    var quickPlaceSearchSlot by remember { mutableStateOf<QuickPlaceSlot?>(null) }
+    var quickPlaceMapSlot by remember { mutableStateOf<QuickPlaceSlot?>(null) }
+    var manageQuickPlaceDialog by remember { mutableStateOf<Pair<QuickPlaceSlot, SavedQuickPlace>?>(null) }
 
     // Runtime location state (real GPS/Network/Fused only — never fake coords)
     var hasRequestedLocationOnce by rememberSaveable { mutableStateOf(false) }
@@ -437,9 +472,12 @@ fun TravelScreen(
         }
     }
 
-    fun requestCommuteCompare() {
-        val origin = originPlace ?: return
-        val dest = destinationPlace ?: return
+    fun requestCommuteCompare(
+        originOverride: GeoCandidate? = null,
+        destOverride: GeoCandidate? = null,
+    ) {
+        val origin = originOverride ?: originPlace ?: return
+        val dest = destOverride ?: destinationPlace ?: return
         scope.launch {
             isCommuteLoading = true
             commuteError = null
@@ -525,7 +563,25 @@ fun TravelScreen(
         }
     }
 
-    fun applySelectedPlace(target: LandmarkPickerTarget, candidate: GeoCandidate) {
+    fun recordRecentCandidate(candidate: GeoCandidate, placeCity: String = city) {
+        if (candidate.name.isBlank()) return
+        recentPlaces = quickPlacesStore.recordRecent(
+            candidate.toSavedQuickPlace(
+                slotId = QUICK_SLOT_RECENT,
+                label = "最近",
+                city = placeCity,
+            ),
+        )
+    }
+
+    fun applySelectedPlace(
+        target: LandmarkPickerTarget,
+        candidate: GeoCandidate,
+        recordInRecent: Boolean = true,
+    ) {
+        if (recordInRecent) {
+            recordRecentCandidate(candidate)
+        }
         when (target) {
             LandmarkPickerTarget.ORIGIN -> {
                 originPlace = candidate
@@ -547,6 +603,36 @@ fun TravelScreen(
                     fetchNearbyFor(NearbyAnchorType.DESTINATION, selectedNearbyCategory!!)
                 }
             }
+        }
+    }
+
+    fun saveQuickPlace(slot: QuickPlaceSlot, candidate: GeoCandidate) {
+        val saved = candidate.toSavedQuickPlace(
+            slotId = slot.slotId,
+            label = slot.label,
+            city = city,
+        )
+        pinnedQuickPlaces = quickPlacesStore.upsertPinned(saved)
+        recordRecentCandidate(candidate, saved.city)
+    }
+
+    fun applySavedQuickPlaceAsDestination(saved: SavedQuickPlace) {
+        val savedCity = saved.city.trim()
+        if (savedCity.isNotEmpty() && normalizeCityKey(savedCity) != normalizeCityKey(city)) {
+            commuteError = "「${saved.label}」位于${savedCity}，请先切换城市或更新位置"
+            return
+        }
+        val candidate = saved.toGeoCandidate()
+        destinationPlace = candidate
+        commuteResult = null
+        commuteError = null
+        nearbyAnchorType = NearbyAnchorType.DESTINATION
+        if (selectedNearbyCategory != null) {
+            fetchNearbyFor(NearbyAnchorType.DESTINATION, selectedNearbyCategory!!)
+        }
+        val currentOrigin = originPlace
+        if (currentOrigin != null) {
+            requestCommuteCompare(originOverride = currentOrigin, destOverride = candidate)
         }
     }
 
@@ -622,15 +708,34 @@ fun TravelScreen(
             CommuteInputCard(
                 originPlace = originPlace,
                 destinationPlace = destinationPlace,
+                pinnedPlaces = pinnedQuickPlaces,
                 isComparing = isCommuteLoading,
                 isLocating = isLocating,
                 locationHint = locationHint,
                 isLocationDenied = isLocationDenied,
-                onPickOrigin = { activeLandmarkTarget = LandmarkPickerTarget.ORIGIN },
-                onPickDestination = { activeLandmarkTarget = LandmarkPickerTarget.DESTINATION },
+                onPickOrigin = {
+                    pendingSearchKeyword = ""
+                    pendingAutoSearch = false
+                    activeLandmarkTarget = LandmarkPickerTarget.ORIGIN
+                },
+                onPickDestination = {
+                    pendingSearchKeyword = ""
+                    pendingAutoSearch = false
+                    activeLandmarkTarget = LandmarkPickerTarget.DESTINATION
+                },
                 onLocateOrigin = ::requestOrFetchCurrentLocation,
                 onMapPickOrigin = { mapPickerTarget = LandmarkPickerTarget.ORIGIN },
                 onMapPickDestination = { mapPickerTarget = LandmarkPickerTarget.DESTINATION },
+                onQuickPlaceClick = { slot, saved ->
+                    if (saved == null) {
+                        quickPlaceSearchSlot = slot
+                    } else {
+                        applySavedQuickPlaceAsDestination(saved)
+                    }
+                },
+                onQuickPlaceManage = { slot, saved ->
+                    manageQuickPlaceDialog = slot to saved
+                },
                 onSwap = {
                     val temp = originPlace
                     originPlace = destinationPlace
@@ -638,7 +743,7 @@ fun TravelScreen(
                     commuteResult = null
                     commuteError = null
                 },
-                onCompare = ::requestCommuteCompare,
+                onCompare = { requestCommuteCompare() },
             )
         }
 
@@ -725,6 +830,8 @@ fun TravelScreen(
                     }
                 },
                 onPickMissingAnchor = { target ->
+                    pendingSearchKeyword = ""
+                    pendingAutoSearch = false
                     activeLandmarkTarget = when (target) {
                         NearbyAnchorType.DESTINATION -> LandmarkPickerTarget.DESTINATION
                         NearbyAnchorType.CURRENT_LOCATION -> LandmarkPickerTarget.ORIGIN
@@ -751,6 +858,24 @@ fun TravelScreen(
             )
         }
 
+        // 5. Compact Today's Travel Inspiration card (real weather + city driven)
+        item(key = "today_inspiration") {
+            val inspiration = remember(city, briefing) {
+                resolveTodayTravelInspiration(city = city, briefing = briefing)
+            }
+            TodayTravelInspirationCard(
+                inspiration = inspiration,
+                onSearchClick = {
+                    pendingSearchKeyword = inspiration.searchKeyword
+                    pendingAutoSearch = true
+                    activeLandmarkTarget = LandmarkPickerTarget.DESTINATION
+                },
+                onInviteClick = {
+                    onInviteToParty(city, destinationPlace?.name.orEmpty())
+                },
+            )
+        }
+
         item(key = "bottom_spacer") {
             Spacer(modifier = Modifier.height(20.dp))
         }
@@ -773,6 +898,10 @@ fun TravelScreen(
 
     // Click-to-Search Landmark Dialog (NO typeahead on every keystroke!)
     activeLandmarkTarget?.let { target ->
+        val cityRecentPlaces = remember(recentPlaces, city) {
+            val key = normalizeCityKey(city)
+            recentPlaces.filter { it.city.isBlank() || normalizeCityKey(it.city) == key }
+        }
         LandmarkSearchDialog(
             city = city,
             title = if (target == LandmarkPickerTarget.ORIGIN) "选择出发地" else "选择目的地",
@@ -782,23 +911,61 @@ fun TravelScreen(
                 "输入商圈、景点或门店名"
             },
             container = container,
-            onDismiss = { activeLandmarkTarget = null },
+            recentPlaces = cityRecentPlaces,
+            initialKeyword = pendingSearchKeyword,
+            autoSearchOnOpen = pendingAutoSearch,
+            onDismiss = {
+                activeLandmarkTarget = null
+                pendingSearchKeyword = ""
+                pendingAutoSearch = false
+            },
             onSelect = { candidate ->
                 activeLandmarkTarget = null
+                pendingSearchKeyword = ""
+                pendingAutoSearch = false
                 applySelectedPlace(target, candidate)
             },
             onOpenMapPicker = {
                 activeLandmarkTarget = null
+                pendingSearchKeyword = ""
+                pendingAutoSearch = false
                 mapPickerTarget = target
             },
             onUseCurrentLocation = if (target == LandmarkPickerTarget.ORIGIN) {
                 {
                     activeLandmarkTarget = null
+                    pendingSearchKeyword = ""
+                    pendingAutoSearch = false
                     requestOrFetchCurrentLocation()
                 }
             } else {
                 null
             },
+        )
+    }
+
+    // Landmark search dialog for saving a quick place slot (家 / 公司 / 学校)
+    quickPlaceSearchSlot?.let { slot ->
+        val cityRecentPlaces = remember(recentPlaces, city) {
+            val key = normalizeCityKey(city)
+            recentPlaces.filter { it.city.isBlank() || normalizeCityKey(it.city) == key }
+        }
+        LandmarkSearchDialog(
+            city = city,
+            title = "设置${slot.label}",
+            placeholder = "搜索${slot.label}所在位置或商圈",
+            container = container,
+            recentPlaces = cityRecentPlaces,
+            onDismiss = { quickPlaceSearchSlot = null },
+            onSelect = { candidate ->
+                quickPlaceSearchSlot = null
+                saveQuickPlace(slot, candidate)
+            },
+            onOpenMapPicker = {
+                quickPlaceSearchSlot = null
+                quickPlaceMapSlot = slot
+            },
+            onUseCurrentLocation = null,
         )
     }
 
@@ -817,6 +984,101 @@ fun TravelScreen(
             onConfirm = { candidate ->
                 mapPickerTarget = null
                 applySelectedPlace(target, candidate)
+            },
+        )
+    }
+
+    // Visual Map Picker Dialog for quick place slot
+    quickPlaceMapSlot?.let { slot ->
+        val existingSaved = pinnedQuickPlaces.firstOrNull { it.slotId == slot.slotId }
+        MapPickerDialog(
+            city = city,
+            initialLat = existingSaved?.gcj02Lat,
+            initialLng = existingSaved?.gcj02Lng,
+            title = "地图选${slot.label}",
+            onDismiss = { quickPlaceMapSlot = null },
+            onConfirm = { candidate ->
+                quickPlaceMapSlot = null
+                saveQuickPlace(slot, candidate)
+            },
+        )
+    }
+
+    // Manage saved quick place dialog (set destination / update / map pick / remove)
+    manageQuickPlaceDialog?.let { (slot, saved) ->
+        AlertDialog(
+            onDismissRequest = { manageQuickPlaceDialog = null },
+            containerColor = BgSurface,
+            shape = RoundedCornerShape(16.dp),
+            title = {
+                Text(
+                    text = "管理「${slot.label}」",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = saved.name,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = TextPrimary,
+                    )
+                    if (saved.address.isNotBlank()) {
+                        Text(
+                            text = saved.address,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SecondaryActionButton(
+                        text = "设为目的地",
+                        onClick = {
+                            manageQuickPlaceDialog = null
+                            applySavedQuickPlaceAsDestination(saved)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        leadingIcon = Icons.Rounded.LocationOn,
+                    )
+                    SecondaryActionButton(
+                        text = "搜索更换位置",
+                        onClick = {
+                            manageQuickPlaceDialog = null
+                            quickPlaceSearchSlot = slot
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        leadingIcon = Icons.Rounded.Search,
+                    )
+                    SecondaryActionButton(
+                        text = "地图重选位置",
+                        onClick = {
+                            manageQuickPlaceDialog = null
+                            quickPlaceMapSlot = slot
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        leadingIcon = Icons.Rounded.Map,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        manageQuickPlaceDialog = null
+                        pinnedQuickPlaces = quickPlacesStore.removePinned(slot.slotId)
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(text = "清除", color = DangerFg)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { manageQuickPlaceDialog = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(text = "完成", color = BrandPrimary)
+                }
             },
         )
     }
@@ -1470,6 +1732,7 @@ private fun InvitePartyPillButton(
 private fun CommuteInputCard(
     originPlace: GeoCandidate?,
     destinationPlace: GeoCandidate?,
+    pinnedPlaces: List<SavedQuickPlace>,
     isComparing: Boolean,
     isLocating: Boolean,
     locationHint: String?,
@@ -1479,6 +1742,8 @@ private fun CommuteInputCard(
     onLocateOrigin: () -> Unit,
     onMapPickOrigin: () -> Unit,
     onMapPickDestination: () -> Unit,
+    onQuickPlaceClick: (QuickPlaceSlot, SavedQuickPlace?) -> Unit,
+    onQuickPlaceManage: (QuickPlaceSlot, SavedQuickPlace) -> Unit,
     onSwap: () -> Unit,
     onCompare: () -> Unit,
 ) {
@@ -1487,6 +1752,15 @@ private fun CommuteInputCard(
     PorcelainCard(
         contentPadding = PaddingValues(14.dp),
     ) {
+        // Horizontal quick-places strip: 家 / 公司 / 学校
+        QuickPlacesBar(
+            pinnedPlaces = pinnedPlaces,
+            onQuickPlaceClick = onQuickPlaceClick,
+            onQuickPlaceManage = onQuickPlaceManage,
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1598,6 +1872,244 @@ private fun CommuteInputCard(
             modifier = Modifier.fillMaxWidth(),
             leadingIcon = if (isComparing) null else Icons.Rounded.Search,
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuickPlacesBar(
+    pinnedPlaces: List<SavedQuickPlace>,
+    onQuickPlaceClick: (QuickPlaceSlot, SavedQuickPlace?) -> Unit,
+    onQuickPlaceManage: (QuickPlaceSlot, SavedQuickPlace) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        QUICK_PLACE_SLOTS.forEach { slot ->
+            val saved = pinnedPlaces.firstOrNull { it.slotId == slot.slotId }
+            val slotIcon = when (slot.slotId) {
+                QUICK_SLOT_HOME -> Icons.Rounded.Home
+                QUICK_SLOT_WORK -> Icons.Rounded.Work
+                QUICK_SLOT_SCHOOL -> Icons.Rounded.School
+                else -> Icons.Rounded.LocationOn
+            }
+            if (saved == null) {
+                Surface(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onQuickPlaceClick(slot, null) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = BgSubtle,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = slotIcon,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "设置${slot.label}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    shape = RoundedCornerShape(999.dp),
+                    color = BrandTint,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .combinedClickable(
+                                    onClick = { onQuickPlaceClick(slot, saved) },
+                                    onLongClick = { onQuickPlaceManage(slot, saved) },
+                                )
+                                .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = slotIcon,
+                                contentDescription = null,
+                                tint = BrandPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "${slot.label} · ${saved.name}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = BrandPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 160.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onQuickPlaceManage(slot, saved) },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreHoriz,
+                                contentDescription = "管理${slot.label}",
+                                tint = BrandPrimary.copy(alpha = 0.8f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayTravelInspirationCard(
+    inspiration: TodayTravelInspiration,
+    onSearchClick: () -> Unit,
+    onInviteClick: () -> Unit,
+) {
+    PorcelainCard(
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(BrandTint),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = when (inspiration.mood) {
+                        TravelInspirationMood.RAINY -> Icons.Rounded.Umbrella
+                        TravelInspirationMood.SUNNY -> Icons.Rounded.WbSunny
+                        TravelInspirationMood.COLD,
+                        TravelInspirationMood.HOT,
+                        TravelInspirationMood.DEFAULT -> Icons.Rounded.Explore
+                    },
+                    contentDescription = null,
+                    tint = BrandPrimary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "今日出行灵感",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = BrandPrimary,
+                )
+                Text(
+                    text = inspiration.headline,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = inspiration.subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onSearchClick),
+                shape = RoundedCornerShape(12.dp),
+                color = BgSubtle,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = inspiration.searchChipLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onInviteClick),
+                shape = RoundedCornerShape(12.dp),
+                color = BrandTint,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Groups,
+                        contentDescription = null,
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = inspiration.inviteChipLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = BrandPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -2441,27 +2953,33 @@ private fun CityPickerDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LandmarkSearchDialog(
     city: String,
     title: String,
     placeholder: String,
     container: AppContainer,
+    recentPlaces: List<SavedQuickPlace> = emptyList(),
+    initialKeyword: String = "",
+    autoSearchOnOpen: Boolean = false,
     onDismiss: () -> Unit,
     onSelect: (GeoCandidate) -> Unit,
     onOpenMapPicker: () -> Unit,
     onUseCurrentLocation: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    var keyword by remember { mutableStateOf("") }
+    var keyword by remember(initialKeyword) { mutableStateOf(initialKeyword) }
     var isSearching by remember { mutableStateOf(false) }
     var hasSearched by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var candidates by remember { mutableStateOf<List<GeoCandidate>>(emptyList()) }
+    val hotKeywords = remember(city) { hotKeywordsForCity(city) }
 
-    fun executeSearch() {
-        val kw = keyword.trim()
+    fun executeSearch(explicitKeyword: String = keyword) {
+        val kw = explicitKeyword.trim()
         if (kw.isEmpty()) return
+        keyword = kw
         scope.launch {
             isSearching = true
             hasSearched = true
@@ -2481,6 +2999,12 @@ private fun LandmarkSearchDialog(
             } finally {
                 isSearching = false
             }
+        }
+    }
+
+    LaunchedEffect(initialKeyword, autoSearchOnOpen) {
+        if (autoSearchOnOpen && initialKeyword.isNotBlank()) {
+            executeSearch(initialKeyword)
         }
     }
 
@@ -2531,7 +3055,14 @@ private fun LandmarkSearchDialog(
                 ) {
                     OutlinedTextField(
                         value = keyword,
-                        onValueChange = { keyword = it },
+                        onValueChange = { next ->
+                            keyword = next
+                            if (next.isBlank()) {
+                                hasSearched = false
+                                errorMessage = null
+                                candidates = emptyList()
+                            }
+                        },
                         placeholder = {
                             Text(
                                 text = placeholder,
@@ -2554,7 +3085,7 @@ private fun LandmarkSearchDialog(
                     PrimaryActionButton(
                         text = "搜索",
                         enabled = keyword.trim().isNotEmpty() && !isSearching,
-                        onClick = ::executeSearch,
+                        onClick = { executeSearch() },
                     )
                 }
 
@@ -2669,12 +3200,109 @@ private fun LandmarkSearchDialog(
                         }
                     }
                     else -> {
-                        Text(
-                            text = "输入关键词后点击搜索",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted,
-                            modifier = Modifier.padding(vertical = 8.dp),
-                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (recentPlaces.isNotEmpty()) {
+                                item(key = "recent_header") {
+                                    Text(
+                                        text = "最近搜索",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = TextSecondary,
+                                    )
+                                }
+                                items(
+                                    items = recentPlaces,
+                                    key = { "recent_${it.city}_${it.name}_${it.gcj02Lat}_${it.gcj02Lng}" },
+                                ) { recent ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onSelect(recent.toGeoCandidate()) }
+                                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = TextMuted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Text(
+                                                text = recent.name,
+                                                style = MaterialTheme.typography.bodyLarge.copy(
+                                                    fontWeight = FontWeight.Medium,
+                                                ),
+                                                color = TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (recent.address.isNotBlank()) {
+                                                Text(
+                                                    text = recent.address,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item(key = "hot_keywords") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "热门商圈快选",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = TextSecondary,
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        hotKeywords.forEach { kw ->
+                                            Surface(
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable { executeSearch(kw) },
+                                                color = BgSubtle,
+                                                shape = RoundedCornerShape(12.dp),
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                ) {
+                                                    Text(
+                                                        text = kw,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = TextPrimary,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "点击热门词或输入关键词后点击搜索",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextMuted,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2707,6 +3335,106 @@ private fun formatDistance(meters: Int): String {
 }
 
 private fun formatCoordKey(value: Double): String = String.format(Locale.US, "%.4f", value)
+
+private enum class TravelInspirationMood {
+    RAINY,
+    COLD,
+    HOT,
+    SUNNY,
+    DEFAULT,
+}
+
+private data class TodayTravelInspiration(
+    val mood: TravelInspirationMood,
+    val headline: String,
+    val subtitle: String,
+    val searchChipLabel: String,
+    val searchKeyword: String,
+    val inviteChipLabel: String,
+)
+
+internal fun hotKeywordsForCity(city: String): List<String> {
+    return when (normalizeCityKey(city)) {
+        "杭州" -> listOf("湖滨银泰", "武林广场", "城西银泰", "滨江天街")
+        "上海" -> listOf("人民广场", "陆家嘴", "静安寺", "徐家汇")
+        "北京" -> listOf("三里屯", "国贸", "中关村", "西单")
+        else -> listOf("市中心", "万达广场", "火车站", "地铁站")
+    }
+}
+
+private fun resolveTodayTravelInspiration(
+    city: String,
+    briefing: TravelBriefingResponse?,
+): TodayTravelInspiration {
+    val shortCity = normalizeCityKey(city).ifBlank { city.trim().ifBlank { "同城" } }
+    val current = briefing?.current
+    val weatherText = current?.text.orEmpty()
+    val headlineText = briefing?.actionHeadline.orEmpty()
+    val hasRain = (current?.precipMm ?: 0.0) > 0.0 ||
+        weatherText.contains("雨") ||
+        weatherText.contains("雷") ||
+        weatherText.contains("雪") ||
+        briefing?.minutelyBars?.any { it.precipMm > 0.0 } == true ||
+        briefing?.alerts?.any { it.title.contains("雨") || it.title.contains("暴雨") || it.title.contains("雷电") } == true
+    val isCold = (current?.tempC != null && current.tempC <= 10.0) ||
+        headlineText.contains("降温") ||
+        headlineText.contains("偏冷")
+    val isHot = current?.tempC != null && current.tempC >= 32.0
+    val isSunny = weatherText.contains("晴") || weatherText.contains("多云")
+    val primaryHotKeyword = hotKeywordsForCity(city).firstOrNull() ?: "市中心"
+
+    return when {
+        hasRain -> TodayTravelInspiration(
+            mood = TravelInspirationMood.RAINY,
+            headline = "${shortCity}有降水，适合室内逛吃",
+            subtitle = briefing?.minutelySummary?.takeIf { it.isNotBlank() }
+                ?: "减少户外久留，选个地铁直达的室内商圈更舒适",
+            searchChipLabel = "查室内商场商圈",
+            searchKeyword = "商场",
+            inviteChipLabel = "约朋友去室内小聚",
+        )
+        isCold -> TodayTravelInspiration(
+            mood = TravelInspirationMood.COLD,
+            headline = "${shortCity}偏凉降温，注意保暖",
+            subtitle = "优先挑室内商圈或热门聚餐点，出门更省心",
+            searchChipLabel = "逛热门商圈",
+            searchKeyword = primaryHotKeyword,
+            inviteChipLabel = "约人去这聚餐",
+        )
+        isHot -> TodayTravelInspiration(
+            mood = TravelInspirationMood.HOT,
+            headline = "${shortCity}气温偏高，室内避暑更舒服",
+            subtitle = "避开午后暴晒，直奔空调商圈逛吃聊聊天",
+            searchChipLabel = "查室内商场商圈",
+            searchKeyword = "商场",
+            inviteChipLabel = "约朋友去室内小聚",
+        )
+        isSunny -> TodayTravelInspiration(
+            mood = TravelInspirationMood.SUNNY,
+            headline = "${shortCity}${weatherText}，适合出门逛逛",
+            subtitle = "点选热门商圈实时搜地点，或叫上熟人开一局",
+            searchChipLabel = "逛热门商圈",
+            searchKeyword = primaryHotKeyword,
+            inviteChipLabel = "约人去这聚餐",
+        )
+        else -> TodayTravelInspiration(
+            mood = TravelInspirationMood.DEFAULT,
+            headline = "探索${shortCity}今日好去处",
+            subtitle = "一键搜索热门商圈，或直接叫上朋友约一顿",
+            searchChipLabel = "逛热门商圈",
+            searchKeyword = primaryHotKeyword,
+            inviteChipLabel = "约人去这聚餐",
+        )
+    }
+}
+
+private fun normalizeCityKey(raw: String): String {
+    return raw.trim()
+        .removeSuffix("特别行政区")
+        .removeSuffix("市")
+        .removeSuffix("省")
+        .trim()
+}
 
 private fun normalizeCityInput(raw: String): String? {
     val trimmed = raw.trim()

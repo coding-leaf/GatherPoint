@@ -165,8 +165,12 @@ fun MapPickerDialog(
             gcj02Lat = selectedLat,
             gcj02Lng = selectedLng,
         )
-        resolvedPlaceName = place?.takeIf { it.isNotBlank() }
-        resolvedCity = detectedCity?.takeIf { it.isNotBlank() }
+        resolvedPlaceName = place?.trim()?.takeIf {
+            it.isNotEmpty() && !isGooglePlusCode(it) && !LocationHelper.isPureNumericOrCoords(it)
+        }
+        resolvedCity = detectedCity?.trim()?.takeIf {
+            it.isNotEmpty() && !isGooglePlusCode(it) && !LocationHelper.isPureNumericOrCoords(it)
+        }
         isResolvingName = false
     }
 
@@ -446,6 +450,26 @@ fun MapPickerDialog(
             }
         }
     }
+}
+
+private val FULL_PLUS_CODE_REGEX = Regex(
+    "^[23456789CFGHJMPQRVWX]{4,8}\\+[23456789CFGHJMPQRVWX]{2,4}$",
+    RegexOption.IGNORE_CASE,
+)
+
+private val COARSE_PLUS_CODE_REGEX = Regex(
+    "^[23456789CFGHJMPQRVWX]{2,6}0{2,6}\\+$",
+    RegexOption.IGNORE_CASE,
+)
+
+/**
+ * Pure JVM check for Google Open Location Code (Plus Code) short/full strings
+ * such as `6G79+VFM` or `8Q7X6G79+VF`, so they never leak as user-facing place names.
+ */
+internal fun isGooglePlusCode(text: String): Boolean {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty() || !trimmed.contains('+')) return false
+    return FULL_PLUS_CODE_REGEX.matches(trimmed) || COARSE_PLUS_CODE_REGEX.matches(trimmed)
 }
 
 private fun formatPickerCoordLabel(lat: Double, lng: Double): String {

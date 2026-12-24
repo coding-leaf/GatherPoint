@@ -203,6 +203,17 @@ internal fun PartyEscortStage(
     var seatNote by remember { mutableStateOf("") }
     var isSavingCheckin by remember { mutableStateOf(false) }
 
+    LaunchedEffect(sessionDetail?.checkins, myNickname) {
+        val synced = resolveSyncedCheckinStatus(
+            checkins = sessionDetail?.checkins.orEmpty(),
+            preferredNickname = myNickname,
+            fallback = selectedCheckin,
+        )
+        if (synced != selectedCheckin) {
+            selectedCheckin = synced
+        }
+    }
+
     var isRenderingPoster by remember { mutableStateOf(false) }
     var showPushDialog by remember { mutableStateOf(false) }
     var showAfterPartySheet by remember { mutableStateOf(false) }

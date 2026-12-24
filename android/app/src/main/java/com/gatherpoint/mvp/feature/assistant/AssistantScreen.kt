@@ -20,10 +20,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,8 +57,11 @@ import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.RestaurantMenu
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Umbrella
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -972,6 +977,7 @@ private fun LifeChatSubTab(
             if (messages.isEmpty()) {
                 item {
                     EmptyChatCard(
+                        city = lastCity,
                         onSendQuickPrompt = { prompt -> sendChatMessage(promptOverride = prompt) },
                         onPickChatScreenshot = {
                             inputText = "帮我识别这张群聊截图并生成聚会草案"
@@ -985,6 +991,7 @@ private fun LifeChatSubTab(
                 // Quick prompt strip stays reachable above messages
                 item(key = "quick_prompts_row") {
                     QuickPromptsRow(
+                        city = lastCity,
                         onSendQuickPrompt = { prompt -> sendChatMessage(promptOverride = prompt) },
                         onPickChatScreenshot = {
                             inputText = "帮我识别这张群聊截图并生成聚会草案"
@@ -1420,96 +1427,168 @@ private fun LifeChatSubTab(
 
 @Composable
 private fun EmptyChatCard(
+    city: String,
     onSendQuickPrompt: (String) -> Unit,
     onPickChatScreenshot: () -> Unit,
 ) {
-    PorcelainCard {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            MissingPhotoPlaceholder(
-                icon = Icons.Rounded.AutoAwesome,
-                size = 48.dp,
-                iconSize = 24.dp,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "生活问答与聚会参谋",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
+    val activeCity = city.trim().ifBlank { "附近" }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PorcelainCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                MissingPhotoPlaceholder(
+                    icon = Icons.Rounded.AutoAwesome,
+                    size = 48.dp,
+                    iconSize = 24.dp,
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "查实时天气、打车、真实好店，或直接传群聊截图生成草案。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "生活问答与聚会参谋",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "查${activeCity}实时天气、真实好店，或直接传群聊截图生成草案。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                }
             }
         }
-        Spacer(modifier = Modifier.height(14.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuickPromptButton(
-                text = "周六西湖不吃辣 · 查天气和打车",
-                onClick = { onSendQuickPrompt("周六西湖不吃辣 · 查天气和打车") },
-            )
-            QuickPromptButton(
-                text = "传群聊截图快速生成聚会草案",
-                onClick = onPickChatScreenshot,
-                highlight = true,
-            )
-            QuickPromptButton(
-                text = "附近适合聚餐的高口碑餐厅",
-                onClick = { onSendQuickPrompt("附近适合聚餐的高口碑餐厅") },
-            )
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AssistantToolGridCard(
+                    icon = Icons.Rounded.Restaurant,
+                    title = "今天去哪吃",
+                    subtitle = "查${activeCity}天气与口碑聚餐店",
+                    onClick = {
+                        onSendQuickPrompt("今天在${activeCity}去哪吃？帮我查实时天气并推荐真实高口碑聚餐好店")
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+                AssistantToolGridCard(
+                    icon = Icons.Rounded.RestaurantMenu,
+                    title = "预算配菜参谋",
+                    subtitle = "按人数预算给不踩雷搭配",
+                    onClick = {
+                        onSendQuickPrompt("在${activeCity}4个人聚餐，人均120元左右，帮我给一套不踩雷的点菜搭配思路")
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AssistantToolGridCard(
+                    icon = Icons.Rounded.AddPhotoAlternate,
+                    title = "群聊截图建局",
+                    subtitle = "选微信截图一键出草案卡",
+                    onClick = onPickChatScreenshot,
+                    highlight = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+                AssistantToolGridCard(
+                    icon = Icons.Rounded.Umbrella,
+                    title = "雨天室内去处",
+                    subtitle = "避雨餐厅与桌游咖啡续摊",
+                    onClick = {
+                        onSendQuickPrompt("${activeCity}雨天适合聚会的室内去处，推荐避雨餐厅和桌游或咖啡续摊")
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun QuickPromptButton(
-    text: String,
+private fun AssistantToolGridCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     highlight: Boolean = false,
 ) {
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+        modifier = modifier
+            .defaultMinSize(minHeight = 112.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(role = Role.Button, onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = if (highlight) BrandTint else BgSubtle,
+        shape = RoundedCornerShape(16.dp),
+        color = if (highlight) BrandTint else BgSurface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (highlight) BrandPrimary.copy(alpha = 0.35f) else Color(0xFFEAE4DA),
+        ),
+        shadowElevation = if (highlight) 0.dp else 1.dp,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (highlight) BrandPrimary else TextPrimary,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = if (highlight) BrandPrimary else TextMuted,
-                modifier = Modifier.size(18.dp),
-            )
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (highlight) BgSurface else BrandTint),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = BrandPrimary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (highlight) BrandPrimary else TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun QuickPromptsRow(
+    city: String,
     onSendQuickPrompt: (String) -> Unit,
     onPickChatScreenshot: () -> Unit,
 ) {
+    val activeCity = city.trim().ifBlank { "附近" }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1517,8 +1596,8 @@ private fun QuickPromptsRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         QuickPromptChip(
-            text = "周六西湖不吃辣 · 查天气和打车",
-            onClick = { onSendQuickPrompt("周六西湖不吃辣 · 查天气和打车") },
+            text = "今天在${activeCity}去哪吃",
+            onClick = { onSendQuickPrompt("今天在${activeCity}去哪吃？帮我查实时天气并推荐真实高口碑聚餐好店") },
         )
         QuickPromptChip(
             text = "传群聊截图生成草案",
@@ -1526,8 +1605,8 @@ private fun QuickPromptsRow(
             highlight = true,
         )
         QuickPromptChip(
-            text = "附近高口碑聚餐店",
-            onClick = { onSendQuickPrompt("附近适合聚餐的高口碑餐厅") },
+            text = "雨天室内去处",
+            onClick = { onSendQuickPrompt("${activeCity}雨天适合聚会的室内去处，推荐避雨餐厅和桌游或咖啡续摊") },
         )
     }
 }

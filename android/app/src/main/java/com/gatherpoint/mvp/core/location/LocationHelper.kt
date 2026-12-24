@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.gatherpoint.mvp.core.ui.isGooglePlusCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -416,34 +417,51 @@ object LocationHelper {
         val city = cityRaw?.let(::ensureCitySuffix)
 
         val place = listOfNotNull(
-            address.featureName?.takeIf { !isPureNumericOrCoords(it) },
-            address.thoroughfare,
-            address.subLocality,
-        ).firstOrNull { it.isNotBlank() }
+            address.featureName?.takeIf { isValidPlaceLabel(it) },
+            address.thoroughfare?.takeIf { isValidPlaceLabel(it) },
+            address.subLocality?.takeIf { isValidPlaceLabel(it) },
+        ).firstOrNull()
             ?: address.getAddressLine(0)
                 ?.takeIf { it.isNotBlank() }
                 ?.removePrefix("中国")
                 ?.let { raw ->
                     val afterAdmin = address.adminArea?.takeIf { it.isNotBlank() }?.let { raw.removePrefix(it) } ?: raw
                     val afterCity = cityRaw?.let { afterAdmin.removePrefix(it) } ?: afterAdmin
-                    afterCity.trim().takeIf { it.isNotBlank() }
+                    val cleaned = afterCity.trim()
+                        .split(Regex("[,，\\s]+"))
+                        .dropWhile { it.isBlank() || isGooglePlusCode(it) || isPureNumericOrCoords(it) }
+                        .joinToString(" ")
+                        .trim()
+                    cleaned.takeIf { isValidPlaceLabel(it) }
                 }
 
         return place to city
     }
 
-    private fun isPureNumericOrCoords(text: String): Boolean {
+    internal fun isPureNumericOrCoords(text: String): Boolean {
         val trimmed = text.trim()
         return trimmed.isEmpty() || trimmed.all { it.isDigit() || it == '.' || it == '-' || it == ',' || it == ' ' }
     }
 
-    private fun ensureCitySuffix(raw: String): String {
+    private fun isValidPlaceLabel(text: String): Boolean {
+        val trimmed = text.trim()
+        return trimmed.isNotEmpty() && !isPureNumericOrCoords(trimmed) && !isGooglePlusCode(trimmed)
+    }
+
+    internal fun ensureCitySuffix(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return trimmed
+        val containsChinese = trimmed.any { ch ->
+            ch in '\u4e00'..'\u9fff' || ch in '\u3400'..'\u4dbf'
+        }
+        if (!containsChinese) return trimmed
         return if (
             trimmed.endsWith("市") ||
             trimmed.endsWith("州") ||
             trimmed.endsWith("盟") ||
+            trimmed.endsWith("区") ||
+            trimmed.endsWith("县") ||
+            trimmed.endsWith("特别行政区") ||
             trimmed.endsWith("地区")
         ) {
             trimmed
