@@ -11,3 +11,4 @@
 | 2026-12-24 | server-travel-and-ai-assistant | Slice 1C — Tab 1 出行、Tab 3 多模态 AI 助手与 OpenAPI 3.1.0 全量零漂移门禁（server-travel-and-ai-assistant） | [plan.md](2026-12-24-server-travel-and-ai-assistant/plan.md) |
 | 2026-12-24 | web-two-state-h5 | Slice 2A — 同伴免装两态 H5 与服务端挂载（web-two-state-h5） | [plan.md](2026-12-24-web-two-state-h5/plan.md) |
 | 2026-12-24 | android-foundation | Slice 2B — Android 原生工程底座、Room 6 表、网络/SSE 客户端与 4 Tab 骨架（android-foundation） | [plan.md](2026-12-24-android-foundation/plan.md) |
+| 2026-12-24 | android-tabs-complete | Slice 2C — Android 4 Tab 完整原生交互与高德地图/海报/SSE/忌口卡闭环（android-tabs-complete） | [plan.md](2026-12-24-android-tabs-complete/plan.md) |

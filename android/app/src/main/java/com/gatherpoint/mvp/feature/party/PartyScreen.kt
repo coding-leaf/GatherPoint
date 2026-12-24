@@ -1,0 +1,2606 @@
+package com.gatherpoint.mvp.feature.party
+
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.gatherpoint.mvp.core.database.ConfirmedPlanSnapshotEntity
+import com.gatherpoint.mvp.core.database.LocalSessionEntity
+import com.gatherpoint.mvp.core.network.BatchParticipantsRequest
+import com.gatherpoint.mvp.core.network.CategoryGroup
+import com.gatherpoint.mvp.core.network.ConflictPayload
+import com.gatherpoint.mvp.core.network.CreateSessionRequest
+import com.gatherpoint.mvp.core.network.EphemeralImageEncoder
+import com.gatherpoint.mvp.core.network.GatherPointJson
+import com.gatherpoint.mvp.core.network.GeneratePlansRequest
+import com.gatherpoint.mvp.core.network.GenerationJobResponse
+import com.gatherpoint.mvp.core.network.GeoCandidate
+import com.gatherpoint.mvp.core.network.GeoSearchRequest
+import com.gatherpoint.mvp.core.network.HardAvoidTag
+import com.gatherpoint.mvp.core.network.JobStage
+import com.gatherpoint.mvp.core.network.JobStatus
+import com.gatherpoint.mvp.core.network.ParticipantDraft
+import com.gatherpoint.mvp.core.network.ParticipantItem
+import com.gatherpoint.mvp.core.network.ParticipantPatchRequest
+import com.gatherpoint.mvp.core.network.ParticipantSource
+import com.gatherpoint.mvp.core.network.ParticipantUpsertRequest
+import com.gatherpoint.mvp.core.network.ParseChatRequest
+import com.gatherpoint.mvp.core.network.PlansResultBundle
+import com.gatherpoint.mvp.core.network.PublicConfirmedPlan
+import com.gatherpoint.mvp.core.network.PublicMemberCommute
+import com.gatherpoint.mvp.core.network.PublicPoiCard
+import com.gatherpoint.mvp.core.network.RecommendationPlan
+import com.gatherpoint.mvp.core.network.RelaxationPatch
+import com.gatherpoint.mvp.core.network.SessionDetailResponse
+import com.gatherpoint.mvp.core.network.SessionMode
+import com.gatherpoint.mvp.core.network.SessionStatus
+import com.gatherpoint.mvp.core.network.SessionSummary
+import com.gatherpoint.mvp.core.network.SwapPlanRequest
+import com.gatherpoint.mvp.core.network.SwapTarget
+import com.gatherpoint.mvp.core.network.TimeSlot
+import com.gatherpoint.mvp.core.network.TravelMode
+import com.gatherpoint.mvp.core.ui.BgCanvas
+import com.gatherpoint.mvp.core.ui.BgSubtle
+import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BrandPrimary
+import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.NativeHelpers
+import com.gatherpoint.mvp.core.ui.PorcelainCard
+import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.SecondaryActionButton
+import com.gatherpoint.mvp.core.ui.TextMuted
+import com.gatherpoint.mvp.core.ui.TextPrimary
+import com.gatherpoint.mvp.core.ui.TextSecondary
+import com.gatherpoint.mvp.core.ui.WarmPill
+import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.di.AppContainer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+
+private enum class PartyUiStage {
+    LOBBY,
+    PLANS,
+    ESCORT,
+}
+
+private data class DraftRowState(
+    val nickname: String,
+    val originText: String,
+    val originName: String,
+    val originLat: Double?,
+    val originLng: Double?,
+    val travelMode: TravelMode,
+    val budgetMax: Int,
+    val hardAvoidTags: List<HardAvoidTag>,
+    val source: ParticipantSource,
+)
+
+private data class PendingPreSessionImport(
+    val titleSuggestion: String,
+    val city: String,
+    val mode: SessionMode,
+    val targetTimeHint: String?,
+    val drafts: List<DraftRowState>,
+)
+
+@Composable
+fun PartyScreen(
+    container: AppContainer,
+    pendingDestination: Pair<String, String>?,
+    onConsumePendingDestination: () -> Unit,
+    onNavigateToMenuScanner: () -> Unit,
+    onNavigateToFootprint: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val localSessions by container.dao.observeLocalSessions().collectAsState(initial = emptyList())
+    val activeSessionId by container.activeSessionId.collectAsState()
+    val lastCity by container.lastCity.collectAsState()
+    val merchantPrefs by container.dao.observeMerchantPreferences().collectAsState(initial = emptyList())
+
+    val activeLocalSession = remember(localSessions, activeSessionId) {
+        localSessions.firstOrNull { it.sessionId == activeSessionId }
+            ?: localSessions.firstOrNull { it.status != "COMPLETED" }
+    }
+
+    var uiStage by remember { mutableStateOf(PartyUiStage.LOBBY) }
+    var isCreatingNew by remember { mutableStateOf(false) }
+
+    var sessionDetail by remember { mutableStateOf<SessionDetailResponse?>(null) }
+    var plansBundle by remember { mutableStateOf<PlansResultBundle?>(null) }
+    var confirmedSnapshot by remember { mutableStateOf<ConfirmedPlanSnapshotEntity?>(null) }
+    var selectedPlanId by remember { mutableStateOf<String?>(null) }
+
+    var isLoadingDetail by remember { mutableStateOf(false) }
+    var statusError by remember { mutableStateOf<String?>(null) }
+    var isGenerating by remember { mutableStateOf(false) }
+    var generatingJob by remember { mutableStateOf<GenerationJobResponse?>(null) }
+    var conflictPayload by remember { mutableStateOf<ConflictPayload?>(null) }
+    var isSwapping by remember { mutableStateOf(false) }
+    var isConfirming by remember { mutableStateOf(false) }
+    var isSessionMenuExpanded by remember { mutableStateOf(false) }
+
+    var showManualMemberDialog by remember { mutableStateOf(false) }
+    var editingParticipant by remember { mutableStateOf<ParticipantItem?>(null) }
+    var showImportDrawer by remember { mutableStateOf(false) }
+    var showQrModal by remember { mutableStateOf(false) }
+
+    // Pre-filled create form values (also receives pendingDestination from Tab 1)
+    var createTitle by remember { mutableStateOf("周五小聚") }
+    var createCity by remember(lastCity) { mutableStateOf(lastCity.ifBlank { "杭州市" }) }
+    var createTimePresetIndex by remember { mutableIntStateOf(0) }
+    var createCustomDateTime by remember { mutableStateOf(defaultTargetTimeIso(0)) }
+    var createTimeSlot by remember { mutableStateOf(TimeSlot.DINNER) }
+    var createMode by remember { mutableStateOf(SessionMode.COMBO) }
+    var isCreatingSession by remember { mutableStateOf(false) }
+
+    // Pre-session chat screenshot import state (avoids creating empty sessions!)
+    var isParsingPreSessionImage by remember { mutableStateOf(false) }
+    var preSessionImport by remember { mutableStateOf<PendingPreSessionImport?>(null) }
+
+    LaunchedEffect(pendingDestination) {
+        if (pendingDestination != null) {
+            val (destCity, destName) = pendingDestination
+            if (destCity.isNotBlank()) createCity = destCity
+            if (destName.isNotBlank()) createTitle = "去${destName}小聚"
+            isCreatingNew = true
+            uiStage = PartyUiStage.LOBBY
+            onConsumePendingDestination()
+        }
+    }
+
+    // Ensure Room snapshot is observed when active session changes
+    LaunchedEffect(activeLocalSession?.sessionId) {
+        val current = activeLocalSession
+        if (current == null) {
+            sessionDetail = null
+            plansBundle = null
+            confirmedSnapshot = null
+            selectedPlanId = null
+            conflictPayload = null
+            uiStage = PartyUiStage.LOBBY
+            return@LaunchedEffect
+        }
+        if (activeSessionId != current.sessionId) {
+            container.setActiveSession(current.sessionId)
+        }
+        confirmedSnapshot = withContext(Dispatchers.IO) {
+            container.dao.getConfirmedSnapshot(current.sessionId)
+        }
+        statusError = null
+        conflictPayload = null
+        isLoadingDetail = true
+        try {
+            val detail = container.api.getSessionDetail(current.sessionId, current.organizerToken)
+            sessionDetail = detail
+            syncLocalSessionFromSummary(container, detail.session, current.organizerToken)
+
+            when (detail.session.status) {
+                SessionStatus.CONFIRMED, SessionStatus.COMPLETED -> {
+                    uiStage = PartyUiStage.ESCORT
+                    runCatching {
+                        container.api.getSessionPlans(current.sessionId, current.organizerToken)
+                    }.onSuccess { bundle ->
+                        plansBundle = bundle
+                        selectedPlanId = detail.session.selectedPlanId ?: bundle.plans.firstOrNull()?.planId
+                    }
+                }
+                SessionStatus.GENERATED -> {
+                    uiStage = PartyUiStage.PLANS
+                    runCatching {
+                        container.api.getSessionPlans(current.sessionId, current.organizerToken)
+                    }.onSuccess { bundle ->
+                        plansBundle = bundle
+                        selectedPlanId = selectedPlanId?.takeIf { id -> bundle.plans.any { it.planId == id } }
+                            ?: bundle.plans.firstOrNull()?.planId
+                    }
+                }
+                SessionStatus.COLLECTING -> {
+                    uiStage = PartyUiStage.LOBBY
+                    plansBundle = null
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            // Offline resilience: fall back cleanly to confirmed snapshot if available
+            if (confirmedSnapshot != null) {
+                uiStage = PartyUiStage.ESCORT
+                statusError = "当前无法连接网络，已展示本地保存的定案"
+            } else {
+                statusError = "暂无法拉取聚会详情，请检查网络或服务地址"
+            }
+        } finally {
+            isLoadingDetail = false
+        }
+    }
+
+    fun refreshSession() {
+        val current = activeLocalSession ?: return
+        scope.launch {
+            isLoadingDetail = true
+            statusError = null
+            try {
+                val detail = container.api.getSessionDetail(current.sessionId, current.organizerToken)
+                sessionDetail = detail
+                syncLocalSessionFromSummary(container, detail.session, current.organizerToken)
+                if (detail.session.status == SessionStatus.GENERATED ||
+                    detail.session.status == SessionStatus.CONFIRMED
+                ) {
+                    runCatching {
+                        container.api.getSessionPlans(current.sessionId, current.organizerToken)
+                    }.onSuccess { bundle ->
+                        plansBundle = bundle
+                        selectedPlanId = selectedPlanId?.takeIf { id -> bundle.plans.any { it.planId == id } }
+                            ?: detail.session.selectedPlanId
+                            ?: bundle.plans.firstOrNull()?.planId
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                statusError = "刷新失败，请稍后重试"
+            } finally {
+                isLoadingDetail = false
+            }
+        }
+    }
+
+    fun triggerPlanGeneration(
+        forceRecalculate: Boolean = false,
+        relaxationPatch: RelaxationPatch? = null,
+    ) {
+        val current = activeLocalSession ?: return
+        if (isGenerating) return
+        scope.launch {
+            isGenerating = true
+            statusError = null
+            conflictPayload = null
+            generatingJob = null
+            try {
+                val whitelist = merchantPrefs.filter { it.verdict == "WHITELIST" }.map { it.poiId }
+                val blacklist = merchantPrefs.filter { it.verdict == "BLACKLIST" }.map { it.poiId }
+                var job = container.api.startPlanGeneration(
+                    sessionId = current.sessionId,
+                    organizerToken = current.organizerToken,
+                    request = GeneratePlansRequest(
+                        whitelistPoiIds = whitelist,
+                        blacklistPoiIds = blacklist,
+                        forceRecalculate = forceRecalculate,
+                        relaxationPatch = relaxationPatch,
+                    ),
+                )
+                generatingJob = job
+
+                var attempt = 0
+                while (job.status == JobStatus.QUEUED || job.status == JobStatus.RUNNING) {
+                    val waitMs = if (attempt < 2) 1000L else 2000L
+                    delay(waitMs)
+                    attempt += 1
+                    job = container.api.getGenerationJob(
+                        sessionId = current.sessionId,
+                        jobId = job.jobId,
+                        organizerToken = current.organizerToken,
+                    )
+                    generatingJob = job
+                }
+
+                when (job.status) {
+                    JobStatus.SUCCEEDED -> {
+                        val bundle = job.result ?: container.api.getSessionPlans(
+                            current.sessionId,
+                            current.organizerToken,
+                        )
+                        plansBundle = bundle
+                        selectedPlanId = bundle.plans.firstOrNull()?.planId
+                        sessionDetail = runCatching {
+                            container.api.getSessionDetail(current.sessionId, current.organizerToken)
+                        }.getOrNull()?.also { detail ->
+                            syncLocalSessionFromSummary(container, detail.session, current.organizerToken)
+                        } ?: sessionDetail
+                        uiStage = PartyUiStage.PLANS
+                    }
+                    JobStatus.CONFLICT -> {
+                        conflictPayload = job.conflict ?: ConflictPayload(
+                            reason = "当前大家的预算、出行或忌口条件暂时没有同时满足的好店",
+                            relaxationOptions = emptyList(),
+                        )
+                    }
+                    JobStatus.FAILED -> {
+                        statusError = job.error?.message ?: "方案计算未完成，请稍后重试"
+                    }
+                    else -> Unit
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                statusError = readablePartyError(e, "暂时没法开始计算，请确认至少有 1 位有效同伴且网络正常")
+            } finally {
+                isGenerating = false
+            }
+        }
+    }
+
+    fun swapPlan(plan: RecommendationPlan, target: SwapTarget) {
+        val current = activeLocalSession ?: return
+        if (isSwapping) return
+        scope.launch {
+            isSwapping = true
+            try {
+                val res = container.api.swapPlanPoi(
+                    sessionId = current.sessionId,
+                    planId = plan.planId,
+                    organizerToken = current.organizerToken,
+                    request = SwapPlanRequest(
+                        target = target,
+                        excludePoiIds = merchantPrefs.filter { it.verdict == "BLACKLIST" }.map { it.poiId },
+                    ),
+                )
+                plansBundle = plansBundle?.let { old ->
+                    old.copy(
+                        plans = old.plans.map { if (it.planId == plan.planId) res.plan else it },
+                    )
+                }
+                Toast.makeText(
+                    context,
+                    if (target == SwapTarget.DINING) "已换一家正餐，还剩 ${res.remainingCandidatesCount} 家备选"
+                    else "已换一家续摊，还剩 ${res.remainingCandidatesCount} 家备选",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    readablePartyError(e, "暂时没有更多可替换的店了"),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } finally {
+                isSwapping = false
+            }
+        }
+    }
+
+    fun confirmPlan(plan: RecommendationPlan) {
+        val current = activeLocalSession ?: return
+        if (isConfirming) return
+        scope.launch {
+            isConfirming = true
+            try {
+                val res = container.api.confirmSessionPlan(
+                    sessionId = current.sessionId,
+                    organizerToken = current.organizerToken,
+                    request = com.gatherpoint.mvp.core.network.ConfirmPlanRequest(planId = plan.planId),
+                )
+                val snapshot = persistConfirmedSnapshot(
+                    container = container,
+                    session = res.session,
+                    publicPlan = res.publicConfirmedPlan,
+                    weatherSummary = plansBundle?.weatherSnapshot?.advice ?: res.publicConfirmedPlan.weatherSummary,
+                    weatherIsRainy = plansBundle?.weatherSnapshot?.isRainyOrExtreme
+                        ?: res.publicConfirmedPlan.weatherIsRainy,
+                )
+                confirmedSnapshot = snapshot
+                syncLocalSessionFromSummary(container, res.session, current.organizerToken)
+                sessionDetail = runCatching {
+                    container.api.getSessionDetail(current.sessionId, current.organizerToken)
+                }.getOrNull() ?: sessionDetail?.copy(session = res.session)
+                selectedPlanId = res.confirmedPlan.planId
+                plansBundle = plansBundle?.let { old ->
+                    old.copy(
+                        plans = old.plans.map {
+                            if (it.planId == res.confirmedPlan.planId) res.confirmedPlan else it
+                        },
+                    )
+                }
+                uiStage = PartyUiStage.ESCORT
+                Toast.makeText(context, "已定案，快发海报到群里吧", Toast.LENGTH_SHORT).show()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    readablePartyError(e, "定案失败，请稍后重试"),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } finally {
+                isConfirming = false
+            }
+        }
+    }
+
+    val preSessionImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isParsingPreSessionImage = true
+            statusError = null
+            try {
+                val deviceId = container.getOrEnsureDeviceId()
+                val jpegBytes = withContext(Dispatchers.IO) {
+                    EphemeralImageEncoder.encodeUriToJpegBytes(context.contentResolver, uri)
+                }
+                val resp = container.api.parseChatImage(
+                    image = EphemeralImageEncoder.toImageMultipartPart(jpegBytes),
+                    city = EphemeralImageEncoder.toTextRequestBody(createCity.ifBlank { "杭州市" }),
+                    sessionId = null,
+                    deviceId = deviceId,
+                    organizerToken = null,
+                )
+                if (resp.drafts.isEmpty()) {
+                    Toast.makeText(context, "没识别到明确的成员信息，可换一张截图或手动建局", Toast.LENGTH_SHORT).show()
+                } else {
+                    preSessionImport = PendingPreSessionImport(
+                        titleSuggestion = resp.titleSuggestion?.takeIf { it.isNotBlank() } ?: createTitle,
+                        city = createCity.ifBlank { "杭州市" },
+                        mode = resp.modeSuggestion ?: createMode,
+                        targetTimeHint = resp.targetTimeHint,
+                        drafts = resp.drafts.map { it.toDraftRowState(ParticipantSource.CHAT_IMAGE_AI) },
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                statusError = readablePartyError(e, "截图识别暂不可用，你可以先新建聚会再手动添加")
+            } finally {
+                isParsingPreSessionImage = false
+            }
+        }
+    }
+
+    // Stage routing when active session exists and not in "+ 新建聚会" mode
+    val effectiveShowCreate = isCreatingNew || activeLocalSession == null
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgCanvas),
+    ) {
+        // Multi-session switcher top bar (shown in LOBBY / create mode; Stage 2 has its own floating bar)
+        if (effectiveShowCreate || uiStage != PartyUiStage.PLANS) {
+            PartyTopSwitcherBar(
+                sessions = localSessions,
+                activeSession = if (effectiveShowCreate) null else activeLocalSession,
+                menuExpanded = isSessionMenuExpanded,
+                onToggleMenu = { isSessionMenuExpanded = it },
+                onSelectSession = { chosen ->
+                    isSessionMenuExpanded = false
+                    isCreatingNew = false
+                    scope.launch { container.setActiveSession(chosen.sessionId) }
+                },
+                onCreateNew = {
+                    isSessionMenuExpanded = false
+                    isCreatingNew = true
+                    uiStage = PartyUiStage.LOBBY
+                },
+                onRefresh = if (!effectiveShowCreate && activeLocalSession != null) ::refreshSession else null,
+            )
+        }
+
+        when {
+            effectiveShowCreate -> {
+                CreateSessionLobbyContent(
+                    localSessionsCount = localSessions.size,
+                    title = createTitle,
+                    onTitleChange = { createTitle = it },
+                    city = createCity,
+                    onCityChange = { createCity = it },
+                    presetIndex = createTimePresetIndex,
+                    onPresetSelect = { idx ->
+                        createTimePresetIndex = idx
+                        createCustomDateTime = defaultTargetTimeIso(idx)
+                    },
+                    customTargetTime = createCustomDateTime,
+                    onCustomTargetTimeChange = { createCustomDateTime = it },
+                    timeSlot = createTimeSlot,
+                    onTimeSlotChange = { createTimeSlot = it },
+                    mode = createMode,
+                    onModeChange = { createMode = it },
+                    isCreating = isCreatingSession,
+                    isParsingImage = isParsingPreSessionImage,
+                    errorMessage = statusError,
+                    onCancel = if (activeLocalSession != null) ({ isCreatingNew = false }) else null,
+                    onPickScreenshot = {
+                        preSessionImagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    onCreate = {
+                        if (isCreatingSession) return@CreateSessionLobbyContent
+                        scope.launch {
+                            isCreatingSession = true
+                            statusError = null
+                            try {
+                                val normalizedTime = normalizeIsoWithOffset(createCustomDateTime)
+                                val res = container.api.createSession(
+                                    CreateSessionRequest(
+                                        title = createTitle.trim().ifBlank { "周五小聚" },
+                                        city = createCity.trim().ifBlank { "杭州市" },
+                                        targetTime = normalizedTime,
+                                        timeSlot = createTimeSlot,
+                                        mode = createMode,
+                                    ),
+                                )
+                                container.setLastCity(res.session.city)
+                                syncLocalSessionFromSummary(container, res.session, res.organizerToken)
+                                container.setActiveSession(res.session.sessionId)
+                                isCreatingNew = false
+                                uiStage = PartyUiStage.LOBBY
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                statusError = readablePartyError(e, "创建失败，请检查网络或服务地址")
+                            } finally {
+                                isCreatingSession = false
+                            }
+                        }
+                    },
+                )
+            }
+
+            uiStage == PartyUiStage.PLANS && plansBundle != null -> {
+                PartyMapAndPlanStage(
+                    container = container,
+                    sessionSummary = sessionDetail?.session,
+                    organizerToken = activeLocalSession.organizerToken,
+                    plansBundle = plansBundle!!,
+                    selectedPlanId = selectedPlanId,
+                    merchantPreferences = merchantPrefs,
+                    isSwapping = isSwapping,
+                    isConfirming = isConfirming,
+                    isRecalculating = isGenerating,
+                    onSelectPlan = { selectedPlanId = it },
+                    onBackToLobby = { uiStage = PartyUiStage.LOBBY },
+                    onRecalculate = { triggerPlanGeneration(forceRecalculate = true) },
+                    onSwapPoi = ::swapPlan,
+                    onConfirmPlan = ::confirmPlan,
+                    onTogglePreference = { poiId, poiName, categoryGroup, verdict ->
+                        scope.launch(Dispatchers.IO) {
+                            val existing = merchantPrefs.firstOrNull { it.poiId == poiId }
+                            if (existing?.verdict == verdict) {
+                                container.dao.deleteMerchantPreference(poiId)
+                            } else {
+                                container.dao.upsertMerchantPreference(
+                                    com.gatherpoint.mvp.core.database.MerchantPreferenceEntity(
+                                        poiId = poiId,
+                                        poiName = poiName,
+                                        categoryGroup = categoryGroup.name,
+                                        verdict = verdict,
+                                        updatedAt = OffsetDateTime.now().toString(),
+                                    ),
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+
+            uiStage == PartyUiStage.ESCORT && (confirmedSnapshot != null || sessionDetail?.session?.status == SessionStatus.CONFIRMED || sessionDetail?.session?.status == SessionStatus.COMPLETED) -> {
+                PartyEscortStage(
+                    container = container,
+                    localSession = activeLocalSession,
+                    sessionDetail = sessionDetail,
+                    confirmedSnapshot = confirmedSnapshot,
+                    plansBundle = plansBundle,
+                    merchantPreferences = merchantPrefs,
+                    onBackToPlans = if (plansBundle != null && sessionDetail?.session?.status != SessionStatus.COMPLETED) {
+                        { uiStage = PartyUiStage.PLANS }
+                    } else null,
+                    onCheckinsUpdated = { updatedBoard ->
+                        sessionDetail = sessionDetail?.copy(checkins = updatedBoard)
+                    },
+                    onNavigateToMenuScanner = onNavigateToMenuScanner,
+                    onNavigateToFootprint = onNavigateToFootprint,
+                    onSessionCompleted = {
+                        sessionDetail = sessionDetail?.copy(
+                            session = sessionDetail!!.session.copy(status = SessionStatus.COMPLETED),
+                        )
+                    },
+                )
+            }
+
+            else -> {
+                Stage1LobbyContent(
+                    localSession = activeLocalSession,
+                    detail = sessionDetail,
+                    plansAvailable = plansBundle != null && plansBundle!!.plans.isNotEmpty(),
+                    isLoading = isLoadingDetail,
+                    isGenerating = isGenerating,
+                    generatingJob = generatingJob,
+                    conflictPayload = conflictPayload,
+                    errorMessage = statusError,
+                    onDismissConflict = { conflictPayload = null },
+                    onApplyRelaxation = { patch -> triggerPlanGeneration(forceRecalculate = true, relaxationPatch = patch) },
+                    onOpenAddMember = {
+                        editingParticipant = null
+                        showManualMemberDialog = true
+                    },
+                    onEditMember = { member ->
+                        editingParticipant = member
+                        showManualMemberDialog = true
+                    },
+                    onToggleMemberActive = { member, active ->
+                        scope.launch {
+                            try {
+                                container.api.updateParticipant(
+                                    sessionId = activeLocalSession.sessionId,
+                                    participantId = member.id,
+                                    organizerToken = activeLocalSession.organizerToken,
+                                    request = ParticipantPatchRequest(isActive = active),
+                                )
+                                refreshSession()
+                            } catch (e: Exception) {
+                                Toast.makeText(context, readablePartyError(e, "切换状态失败"), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onDeleteMember = { member ->
+                        scope.launch {
+                            try {
+                                container.api.deleteParticipant(
+                                    sessionId = activeLocalSession.sessionId,
+                                    participantId = member.id,
+                                    organizerToken = activeLocalSession.organizerToken,
+                                )
+                                refreshSession()
+                            } catch (e: Exception) {
+                                Toast.makeText(context, readablePartyError(e, "移除同伴失败"), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onOpenImportDrawer = { showImportDrawer = true },
+                    onCopyInviteLink = {
+                        val url = sessionDetail?.session?.joinUrl ?: activeLocalSession.joinUrl
+                        NativeHelpers.copyToClipboard(context, "聚会邀请链接", url)
+                        Toast.makeText(context, "已复制邀请链接，去微信群粘贴吧", Toast.LENGTH_SHORT).show()
+                    },
+                    onOpenQrModal = { showQrModal = true },
+                    onViewPlans = { uiStage = PartyUiStage.PLANS },
+                    onStartGenerate = { triggerPlanGeneration(forceRecalculate = false) },
+                )
+            }
+        }
+    }
+
+    // Manual add / edit member dialog
+    if (showManualMemberDialog && activeLocalSession != null) {
+        val cityForSearch = sessionDetail?.session?.city ?: activeLocalSession.city
+        MemberEditorDialog(
+            container = container,
+            city = cityForSearch,
+            existing = editingParticipant,
+            onDismiss = {
+                showManualMemberDialog = false
+                editingParticipant = null
+            },
+            onSave = { req ->
+                scope.launch {
+                    try {
+                        val current = editingParticipant
+                        if (current == null) {
+                            container.api.addParticipant(
+                                sessionId = activeLocalSession.sessionId,
+                                organizerToken = activeLocalSession.organizerToken,
+                                request = req,
+                            )
+                        } else {
+                            container.api.updateParticipant(
+                                sessionId = activeLocalSession.sessionId,
+                                participantId = current.id,
+                                organizerToken = activeLocalSession.organizerToken,
+                                request = ParticipantPatchRequest(
+                                    nickname = req.nickname,
+                                    originName = req.originName,
+                                    originGcj02Lat = req.originGcj02Lat,
+                                    originGcj02Lng = req.originGcj02Lng,
+                                    travelMode = req.travelMode,
+                                    budgetMax = req.budgetMax,
+                                    hardAvoidTags = req.hardAvoidTags,
+                                    isActive = req.isActive,
+                                ),
+                            )
+                        }
+                        showManualMemberDialog = false
+                        editingParticipant = null
+                        refreshSession()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, readablePartyError(e, "保存同伴信息失败"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
+    }
+
+    // In-session WeChat text / screenshot import sheet
+    if (showImportDrawer && activeLocalSession != null) {
+        val cityForSearch = sessionDetail?.session?.city ?: activeLocalSession.city
+        ChatImportBottomSheet(
+            container = container,
+            city = cityForSearch,
+            sessionId = activeLocalSession.sessionId,
+            organizerToken = activeLocalSession.organizerToken,
+            onDismiss = { showImportDrawer = false },
+            onImported = { rows ->
+                scope.launch {
+                    try {
+                        val reqs = rows.map { row ->
+                            ParticipantUpsertRequest(
+                                nickname = row.nickname,
+                                originName = row.originName,
+                                originGcj02Lat = row.originLat ?: error("请先确认「${row.nickname}」的出发地"),
+                                originGcj02Lng = row.originLng ?: error("请先确认「${row.nickname}」的出发地"),
+                                travelMode = row.travelMode,
+                                budgetMax = row.budgetMax,
+                                hardAvoidTags = row.hardAvoidTags,
+                                isActive = true,
+                                source = row.source,
+                            )
+                        }
+                        container.api.batchAddParticipants(
+                            sessionId = activeLocalSession.sessionId,
+                            organizerToken = activeLocalSession.organizerToken,
+                            request = BatchParticipantsRequest(replaceExisting = false, participants = reqs),
+                        )
+                        showImportDrawer = false
+                        refreshSession()
+                        Toast.makeText(context, "已导入 ${reqs.size} 位同伴", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, readablePartyError(e, "导入失败，请确认出发地"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
+    }
+
+    // Pre-session screenshot draft confirm sheet (only creates session when user confirms!)
+    preSessionImport?.let { pending ->
+        PreSessionDraftConfirmDialog(
+            container = container,
+            initial = pending,
+            onDismiss = { preSessionImport = null },
+            onConfirmCreateAndImport = { title, city, mode, rows ->
+                scope.launch {
+                    try {
+                        val missing = rows.firstOrNull { it.originLat == null || it.originLng == null }
+                        if (missing != null) {
+                            Toast.makeText(context, "请先点选「${missing.nickname}」的出发地", Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        val normalizedTime = normalizeIsoWithOffset(createCustomDateTime)
+                        val created = container.api.createSession(
+                            CreateSessionRequest(
+                                title = title.ifBlank { "周五小聚" },
+                                city = city.ifBlank { "杭州市" },
+                                targetTime = normalizedTime,
+                                timeSlot = createTimeSlot,
+                                mode = mode,
+                            ),
+                        )
+                        container.setLastCity(created.session.city)
+                        syncLocalSessionFromSummary(container, created.session, created.organizerToken)
+
+                        if (rows.isNotEmpty()) {
+                            container.api.batchAddParticipants(
+                                sessionId = created.session.sessionId,
+                                organizerToken = created.organizerToken,
+                                request = BatchParticipantsRequest(
+                                    replaceExisting = false,
+                                    participants = rows.map { row ->
+                                        ParticipantUpsertRequest(
+                                            nickname = row.nickname,
+                                            originName = row.originName,
+                                            originGcj02Lat = row.originLat!!,
+                                            originGcj02Lng = row.originLng!!,
+                                            travelMode = row.travelMode,
+                                            budgetMax = row.budgetMax,
+                                            hardAvoidTags = row.hardAvoidTags,
+                                            isActive = true,
+                                            source = ParticipantSource.CHAT_IMAGE_AI,
+                                        )
+                                    },
+                                ),
+                            )
+                        }
+                        preSessionImport = null
+                        isCreatingNew = false
+                        container.setActiveSession(created.session.sessionId)
+                        uiStage = PartyUiStage.LOBBY
+                        Toast.makeText(context, "已创建聚会并导入 ${rows.size} 位同伴", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(context, readablePartyError(e, "建局失败，请稍后重试"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
+    }
+
+    // QR Code modal
+    if (showQrModal && activeLocalSession != null) {
+        val joinUrl = sessionDetail?.session?.joinUrl ?: activeLocalSession.joinUrl
+        val qrBitmap = remember(joinUrl) { NativeHelpers.generateQrBitmap(joinUrl, 512) }
+        Dialog(onDismissRequest = { showQrModal = false }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = BgSurface,
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "当面扫码填表",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = sessionDetail?.session?.title ?: activeLocalSession.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    if (qrBitmap != null) {
+                        Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = "聚会填表二维码",
+                            modifier = Modifier
+                                .size(220.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White)
+                                .padding(8.dp),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(220.dp)
+                                .background(BgSubtle, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("暂无法生成二维码", color = TextSecondary)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    WarmPill(
+                        text = "请用系统相机扫码，或复制链接到浏览器打开",
+                        tone = WarmPillTone.Warn,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SecondaryActionButton(
+                            text = "复制链接",
+                            onClick = {
+                                NativeHelpers.copyToClipboard(context, "聚会邀请链接", joinUrl)
+                                Toast.makeText(context, "已复制链接", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        PrimaryActionButton(
+                            text = "关闭",
+                            onClick = { showQrModal = false },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PartyTopSwitcherBar(
+    sessions: List<LocalSessionEntity>,
+    activeSession: LocalSessionEntity?,
+    menuExpanded: Boolean,
+    onToggleMenu: (Boolean) -> Unit,
+    onSelectSession: (LocalSessionEntity) -> Unit,
+    onCreateNew: () -> Unit,
+    onRefresh: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Box {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = BgSurface,
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { onToggleMenu(true) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Group,
+                        contentDescription = null,
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = activeSession?.title ?: "新建聚会",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "切换聚会",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { onToggleMenu(false) },
+                containerColor = BgSurface,
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = BrandPrimary)
+                            Text("新建聚会", color = BrandPrimary, fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                    onClick = onCreateNew,
+                )
+                if (sessions.isNotEmpty()) {
+                    HorizontalDivider(color = BgSubtle)
+                    sessions.forEach { item ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = if (item.sessionId == activeSession?.sessionId) BrandPrimary else TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${item.city} · ${statusLabel(item.status)} · ${NativeHelpers.formatIsoTimeShort(item.targetTime)}",
+                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                        color = TextMuted,
+                                    )
+                                }
+                            },
+                            onClick = { onSelectSession(item) },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (onRefresh != null) {
+            IconButton(
+                onClick = onRefresh,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "刷新",
+                    tint = TextSecondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateSessionLobbyContent(
+    localSessionsCount: Int,
+    title: String,
+    onTitleChange: (String) -> Unit,
+    city: String,
+    onCityChange: (String) -> Unit,
+    presetIndex: Int,
+    onPresetSelect: (Int) -> Unit,
+    customTargetTime: String,
+    onCustomTargetTimeChange: (String) -> Unit,
+    timeSlot: TimeSlot,
+    onTimeSlotChange: (TimeSlot) -> Unit,
+    mode: SessionMode,
+    onModeChange: (SessionMode) -> Unit,
+    isCreating: Boolean,
+    isParsingImage: Boolean,
+    errorMessage: String?,
+    onCancel: (() -> Unit)?,
+    onPickScreenshot: () -> Unit,
+    onCreate: () -> Unit,
+) {
+    val presetLabels = listOf("今晚 18:30", "明午 12:00", "周六 18:30")
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = if (localSessionsCount == 0) "发起第一场小聚" else "新建一场聚会",
+            style = MaterialTheme.typography.titleLarge,
+            color = TextPrimary,
+        )
+
+        // Screenshot pre-session quick import card (zero empty sessions!)
+        PorcelainCard(
+            backgroundColor = BrandTint,
+            onClick = if (isParsingImage) null else onPickScreenshot,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(BgSurface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isParsingImage) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = BrandPrimary,
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Image,
+                            contentDescription = null,
+                            tint = BrandPrimary,
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isParsingImage) "正在识别群聊截图…" else "上传微信群聊截图一键建局",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = BrandPrimary,
+                    )
+                    Text(
+                        text = "确认提取名单后再创建聚会，不产生空局",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
+        }
+
+        PorcelainCard {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = onTitleChange,
+                    label = { Text("聚会名称") },
+                    placeholder = { Text("例如：周五湖滨吃牛肉锅") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = warmTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                OutlinedTextField(
+                    value = city,
+                    onValueChange = onCityChange,
+                    label = { Text("城市") },
+                    placeholder = { Text("例如：杭州市") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = warmTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "聚会时间",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        presetLabels.forEachIndexed { idx, label ->
+                            FilterChip(
+                                selected = presetIndex == idx,
+                                onClick = { onPresetSelect(idx) },
+                                label = { Text(label, style = MaterialTheme.typography.bodyMedium.tabularNums()) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                colors = warmFilterChipColors(),
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = customTargetTime,
+                        onValueChange = onCustomTargetTimeChange,
+                        label = { Text("具体时间（可点上方快捷选择）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = warmTextFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium.tabularNums(),
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "时段",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TimeSlot.entries.forEach { slot ->
+                            FilterChip(
+                                selected = timeSlot == slot,
+                                onClick = { onTimeSlotChange(slot) },
+                                label = { Text(timeSlotLabel(slot)) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                colors = warmFilterChipColors(),
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "聚会形式",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    WarmSegmentedTwoWay(
+                        leftLabel = "只吃正餐",
+                        rightLabel = "正餐 + 室内续摊",
+                        selectedRight = mode == SessionMode.COMBO,
+                        onSelectRight = { isCombo ->
+                            onModeChange(if (isCombo) SessionMode.COMBO else SessionMode.DINING_ONLY)
+                        },
+                    )
+                }
+            }
+        }
+
+        if (!errorMessage.isNullOrBlank()) {
+            WarmPill(text = errorMessage, tone = WarmPillTone.Danger, leadingIcon = Icons.Rounded.WarningAmber)
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (onCancel != null) {
+                SecondaryActionButton(
+                    text = "返回当前局",
+                    onClick = onCancel,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            PrimaryActionButton(
+                text = if (isCreating) "创建中…" else "创建征集大厅",
+                onClick = onCreate,
+                enabled = !isCreating,
+                modifier = Modifier.weight(1.4f),
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun Stage1LobbyContent(
+    localSession: LocalSessionEntity,
+    detail: SessionDetailResponse?,
+    plansAvailable: Boolean,
+    isLoading: Boolean,
+    isGenerating: Boolean,
+    generatingJob: GenerationJobResponse?,
+    conflictPayload: ConflictPayload?,
+    errorMessage: String?,
+    onDismissConflict: () -> Unit,
+    onApplyRelaxation: (RelaxationPatch) -> Unit,
+    onOpenAddMember: () -> Unit,
+    onEditMember: (ParticipantItem) -> Unit,
+    onToggleMemberActive: (ParticipantItem, Boolean) -> Unit,
+    onDeleteMember: (ParticipantItem) -> Unit,
+    onOpenImportDrawer: () -> Unit,
+    onCopyInviteLink: () -> Unit,
+    onOpenQrModal: () -> Unit,
+    onViewPlans: () -> Unit,
+    onStartGenerate: () -> Unit,
+) {
+    val participants = detail?.participants.orEmpty()
+    val activeCount = participants.count { it.isActive }
+    val session = detail?.session
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Session overview card
+            item {
+                PorcelainCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${session?.city ?: localSession.city} · ${NativeHelpers.formatIsoTimeShort(session?.targetTime ?: localSession.targetTime)}",
+                                style = MaterialTheme.typography.titleMedium.tabularNums(),
+                                color = TextPrimary,
+                            )
+                            WarmPill(
+                                text = if ((session?.mode?.name ?: localSession.mode) == "COMBO") "正餐+续摊" else "只吃正餐",
+                                tone = WarmPillTone.Brand,
+                            )
+                        }
+                        if (detail?.weatherSnapshot != null) {
+                            val w = detail.weatherSnapshot
+                            WarmPill(
+                                text = "${w.text} ${w.tempC.toInt()}° · ${w.advice}",
+                                tone = if (w.isRainyOrExtreme) WarmPillTone.Warn else WarmPillTone.Safe,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SecondaryActionButton(
+                                text = "复制群邀请链接",
+                                onClick = onCopyInviteLink,
+                                leadingIcon = Icons.Rounded.ContentCopy,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SecondaryActionButton(
+                                text = "当面扫码填表",
+                                onClick = onOpenQrModal,
+                                leadingIcon = Icons.Rounded.QrCode2,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick import entry
+            item {
+                PorcelainCard(
+                    backgroundColor = BrandTint,
+                    onClick = onOpenImportDrawer,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = BrandPrimary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "粘贴微信群聊文字 / 传截图导入",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = BrandPrimary,
+                            )
+                            Text(
+                                text = "自动提取出发地、预算和忌口，确认后再加入名单",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // View generated plans shortcut when returning to lobby
+            if (plansAvailable) {
+                item {
+                    PorcelainCard(
+                        backgroundColor = GatherPointThemeTokens.extendedColors.safeBg,
+                        onClick = onViewPlans,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "已有算好的公平方案",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = GatherPointThemeTokens.extendedColors.safeFg,
+                            )
+                            Text(
+                                text = "去查看 ›",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = GatherPointThemeTokens.extendedColors.safeFg,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Async generation progress card
+            if (isGenerating && generatingJob != null) {
+                item {
+                    PorcelainCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = generatingJob.stageMessage ?: stageLabel(generatingJob.stage),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    text = "${generatingJob.progressPercent}%",
+                                    style = MaterialTheme.typography.titleMedium.tabularNums(),
+                                    color = BrandPrimary,
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { (generatingJob.progressPercent / 100f).coerceIn(0.05f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp)),
+                                color = BrandPrimary,
+                                trackColor = BgSubtle,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Conflict relaxation card (up to 3 actionable buttons!)
+            if (conflictPayload != null) {
+                item {
+                    PorcelainCard(
+                        backgroundColor = GatherPointThemeTokens.extendedColors.warnBg,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = GatherPointThemeTokens.extendedColors.warnFg,
+                                    )
+                                    Text(
+                                        text = "当前条件暂时凑不出合适好店",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = GatherPointThemeTokens.extendedColors.warnFg,
+                                    )
+                                }
+                                IconButton(onClick = onDismissConflict, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = TextSecondary)
+                                }
+                            }
+                            Text(
+                                text = conflictPayload.reason,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary,
+                            )
+                            conflictPayload.relaxationOptions.take(3).forEach { opt ->
+                                PrimaryActionButton(
+                                    text = opt.label,
+                                    onClick = { onApplyRelaxation(opt.patchPayload) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Error notice
+            if (!errorMessage.isNullOrBlank()) {
+                item {
+                    WarmPill(
+                        text = errorMessage,
+                        tone = WarmPillTone.Danger,
+                        leadingIcon = Icons.Rounded.WarningAmber,
+                    )
+                }
+            }
+
+            // Progress & members header
+            item {
+                PorcelainCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "同伴名单（$activeCount 位参与 / ${participants.size} 人已填）",
+                                style = MaterialTheme.typography.titleMedium.tabularNums(),
+                                color = TextPrimary,
+                            )
+                            TextButton(
+                                onClick = onOpenAddMember,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("添加同伴", color = BrandPrimary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { (participants.size / 8f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            color = BrandPrimary,
+                            trackColor = BgSubtle,
+                        )
+                        if (isLoading && participants.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = BrandPrimary, modifier = Modifier.size(28.dp))
+                            }
+                        } else if (participants.isEmpty()) {
+                            Text(
+                                text = "还没有同伴加入，可点「添加同伴」、导入群聊或分享链接邀请大家填写。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(participants, key = { it.id }) { member ->
+                ParticipantRowCard(
+                    member = member,
+                    onEdit = { onEditMember(member) },
+                    onToggleActive = { checked -> onToggleMemberActive(member, checked) },
+                    onDelete = { onDeleteMember(member) },
+                )
+            }
+        }
+
+        // Sticky bottom CTA
+        Surface(
+            modifier = Modifier.align(Alignment.BottomCenter),
+            color = BgCanvas.copy(alpha = 0.96f),
+            shadowElevation = 6.dp,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                PrimaryActionButton(
+                    text = when {
+                        isGenerating -> "正在计算公平方案…"
+                        activeCount == 0 -> "至少添加 1 位参与同伴"
+                        else -> "开始算公平方案（${activeCount}人）"
+                    },
+                    onClick = onStartGenerate,
+                    enabled = !isGenerating && activeCount > 0,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParticipantRowCard(
+    member: ParticipantItem,
+    onEdit: () -> Unit,
+    onToggleActive: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
+    PorcelainCard(
+        backgroundColor = if (member.isActive) BgSurface else BgSubtle,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (member.isActive) BrandTint else Color(0xFFD6CFC4)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = member.nickname.take(1).ifBlank { "友" },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (member.isActive) BrandPrimary else TextSecondary,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = member.nickname,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (member.isActive) TextPrimary else TextMuted,
+                        )
+                        WarmPill(text = sourceLabel(member.source), tone = WarmPillTone.Subtle)
+                    }
+                    Text(
+                        text = "${member.originName} · ${travelModeLabel(member.travelMode)} · 人均≤¥${member.budgetMax}",
+                        style = MaterialTheme.typography.bodySmall.tabularNums(),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Switch(
+                    checked = member.isActive,
+                    onCheckedChange = onToggleActive,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = BrandPrimary,
+                    ),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (member.hardAvoidTags.isEmpty()) {
+                        WarmPill(text = "无忌口", tone = WarmPillTone.Safe)
+                    } else {
+                        member.hardAvoidTags.forEach { tag ->
+                            WarmPill(text = hardAvoidLabel(tag), tone = WarmPillTone.Danger)
+                        }
+                    }
+                }
+                Row {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "移除", tint = TextMuted, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MemberEditorDialog(
+    container: AppContainer,
+    city: String,
+    existing: ParticipantItem?,
+    onDismiss: () -> Unit,
+    onSave: (ParticipantUpsertRequest) -> Unit,
+) {
+    val context = LocalContext.current
+    var nickname by remember { mutableStateOf(existing?.nickname.orEmpty()) }
+    var originName by remember { mutableStateOf(existing?.originName.orEmpty()) }
+    var originLat by remember { mutableStateOf(existing?.originGcj02Lat) }
+    var originLng by remember { mutableStateOf(existing?.originGcj02Lng) }
+    var travelMode by remember { mutableStateOf(existing?.travelMode ?: TravelMode.TRANSIT) }
+    var budgetText by remember { mutableStateOf((existing?.budgetMax ?: 150).toString()) }
+    val selectedAvoids = remember {
+        mutableStateListOf<HardAvoidTag>().apply {
+            addAll(existing?.hardAvoidTags.orEmpty())
+        }
+    }
+    var showGeoSearch by remember { mutableStateOf(false) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = BgSurface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = if (existing == null) "添加同伴" else "编辑同伴",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                )
+
+                OutlinedTextField(
+                    value = nickname,
+                    onValueChange = { nickname = it },
+                    label = { Text("昵称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = warmTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = BgSubtle,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showGeoSearch = true },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = BrandPrimary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = originName.ifBlank { "点击搜索出发地（地铁站/小区/商圈）" },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (originName.isBlank()) TextMuted else TextPrimary,
+                            )
+                        }
+                        Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = TextSecondary)
+                    }
+                }
+
+                Text("出行方式", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(TravelMode.TRANSIT, TravelMode.TAXI, TravelMode.DRIVING).forEach { m ->
+                        FilterChip(
+                            selected = travelMode == m,
+                            onClick = { travelMode = m },
+                            label = { Text(travelModeLabel(m)) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                            colors = warmFilterChipColors(),
+                        )
+                    }
+                }
+
+                Text("人均预算上限（元）", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(80, 120, 150, 200, 300).forEach { preset ->
+                        FilterChip(
+                            selected = budgetText == preset.toString(),
+                            onClick = { budgetText = preset.toString() },
+                            label = { Text("¥$preset", style = MaterialTheme.typography.bodyMedium.tabularNums()) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            colors = warmFilterChipColors(),
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = budgetText,
+                    onValueChange = { budgetText = it.filter(Char::isDigit).take(4) },
+                    label = { Text("自定义预算") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = warmTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                Text("饮食忌口（可多选）", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                FlowChipGrid(HardAvoidTag.entries) { tag ->
+                    val checked = selectedAvoids.contains(tag)
+                    FilterChip(
+                        selected = checked,
+                        onClick = {
+                            if (checked) selectedAvoids.remove(tag) else selectedAvoids.add(tag)
+                        },
+                        label = { Text(hardAvoidLabel(tag)) },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        colors = warmFilterChipColors(),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SecondaryActionButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
+                    PrimaryActionButton(
+                        text = "保存",
+                        onClick = {
+                            val cleanName = nickname.trim()
+                            val lat = originLat
+                            val lng = originLng
+                            val budget = budgetText.toIntOrNull()?.coerceIn(20, 5000) ?: 150
+                            if (cleanName.isBlank()) {
+                                Toast.makeText(context, "请先填写昵称", Toast.LENGTH_SHORT).show()
+                                return@PrimaryActionButton
+                            }
+                            if (lat == null || lng == null || originName.isBlank()) {
+                                Toast.makeText(context, "请点击搜索并选择一个真实出发地", Toast.LENGTH_SHORT).show()
+                                return@PrimaryActionButton
+                            }
+                            onSave(
+                                ParticipantUpsertRequest(
+                                    nickname = cleanName,
+                                    originName = originName,
+                                    originGcj02Lat = lat,
+                                    originGcj02Lng = lng,
+                                    travelMode = travelMode,
+                                    budgetMax = budget,
+                                    hardAvoidTags = selectedAvoids.toList(),
+                                    isActive = existing?.isActive ?: true,
+                                    source = existing?.source ?: ParticipantSource.MANUAL,
+                                ),
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+
+    if (showGeoSearch) {
+        LandmarkSearchDialog(
+            container = container,
+            city = city,
+            initialKeyword = originName,
+            onDismiss = { showGeoSearch = false },
+            onSelect = { candidate ->
+                originName = candidate.name
+                originLat = candidate.gcj02Lat
+                originLng = candidate.gcj02Lng
+                showGeoSearch = false
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatImportBottomSheet(
+    container: AppContainer,
+    city: String,
+    sessionId: String,
+    organizerToken: String,
+    onDismiss: () -> Unit,
+    onImported: (List<DraftRowState>) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var useImageTab by remember { mutableStateOf(false) }
+    var rawText by remember { mutableStateOf("") }
+    var isParsing by remember { mutableStateOf(false) }
+    var parseError by remember { mutableStateOf<String?>(null) }
+    var drafts by remember { mutableStateOf<List<DraftRowState>>(emptyList()) }
+    var pickingIndex by remember { mutableStateOf<Int?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isParsing = true
+            parseError = null
+            try {
+                val deviceId = container.getOrEnsureDeviceId()
+                val jpegBytes = withContext(Dispatchers.IO) {
+                    EphemeralImageEncoder.encodeUriToJpegBytes(context.contentResolver, uri)
+                }
+                val resp = container.api.parseChatImage(
+                    image = EphemeralImageEncoder.toImageMultipartPart(jpegBytes),
+                    city = EphemeralImageEncoder.toTextRequestBody(city),
+                    sessionId = EphemeralImageEncoder.toTextRequestBody(sessionId),
+                    deviceId = deviceId,
+                    organizerToken = organizerToken,
+                )
+                drafts = resp.drafts.map { it.toDraftRowState(ParticipantSource.CHAT_IMAGE_AI) }
+                if (drafts.isEmpty()) parseError = "没识别到明确的同行名单，请换一张清晰的截图"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                parseError = readablePartyError(e, "截图识别暂不可用")
+            } finally {
+                isParsing = false
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = BgSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "快速导入群聊",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
+            )
+
+            WarmSegmentedTwoWay(
+                leftLabel = "粘贴群聊文字",
+                rightLabel = "上传聊天截图",
+                selectedRight = useImageTab,
+                onSelectRight = { useImageTab = it },
+            )
+
+            if (!useImageTab) {
+                OutlinedTextField(
+                    value = rawText,
+                    onValueChange = { rawText = it },
+                    placeholder = { Text("例如：小明从西湖文化广场坐地铁预算150不吃辣；小红从滨江天街打车预算120") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = warmTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+                PrimaryActionButton(
+                    text = if (isParsing) "识别中…" else "提取同伴信息",
+                    enabled = !isParsing && rawText.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            isParsing = true
+                            parseError = null
+                            try {
+                                val res = container.api.parseWeChatText(
+                                    sessionId = sessionId,
+                                    organizerToken = organizerToken,
+                                    request = ParseChatRequest(rawText = rawText.trim()),
+                                )
+                                drafts = res.drafts.map { it.toDraftRowState(ParticipantSource.CHAT_AI) }
+                                if (drafts.isEmpty()) parseError = "没识别到明确的成员，请补全昵称和出发地"
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                parseError = readablePartyError(e, "文字解析暂不可用")
+                            } finally {
+                                isParsing = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                PrimaryActionButton(
+                    text = if (isParsing) "正在识别截图…" else "选择群聊截图（仅本次识别）",
+                    enabled = !isParsing,
+                    leadingIcon = Icons.Rounded.Image,
+                    onClick = {
+                        imagePicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (!parseError.isNullOrBlank()) {
+                WarmPill(text = parseError!!, tone = WarmPillTone.Warn, leadingIcon = Icons.Rounded.WarningAmber)
+            }
+
+            if (drafts.isNotEmpty()) {
+                Text(
+                    text = "预览提取结果（共 ${drafts.size} 人）",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                )
+                drafts.forEachIndexed { idx, row ->
+                    DraftRowPreviewCard(
+                        row = row,
+                        onPickOrigin = { pickingIndex = idx },
+                        onRemove = { drafts = drafts.filterIndexed { i, _ -> i != idx } },
+                    )
+                }
+                PrimaryActionButton(
+                    text = "确认加入名单（${drafts.size}人）",
+                    enabled = drafts.isNotEmpty() && drafts.all { it.originLat != null && it.originLng != null },
+                    leadingIcon = Icons.Rounded.CheckCircle,
+                    onClick = { onImported(drafts) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+
+    pickingIndex?.let { idx ->
+        val target = drafts.getOrNull(idx)
+        if (target != null) {
+            LandmarkSearchDialog(
+                container = container,
+                city = city,
+                initialKeyword = target.originText.ifBlank { target.originName },
+                onDismiss = { pickingIndex = null },
+                onSelect = { candidate ->
+                    drafts = drafts.mapIndexed { i, r ->
+                        if (i == idx) {
+                            r.copy(
+                                originName = candidate.name,
+                                originLat = candidate.gcj02Lat,
+                                originLng = candidate.gcj02Lng,
+                            )
+                        } else r
+                    }
+                    pickingIndex = null
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreSessionDraftConfirmDialog(
+    container: AppContainer,
+    initial: PendingPreSessionImport,
+    onDismiss: () -> Unit,
+    onConfirmCreateAndImport: (String, String, SessionMode, List<DraftRowState>) -> Unit,
+) {
+    var title by remember { mutableStateOf(initial.titleSuggestion) }
+    var city by remember { mutableStateOf(initial.city) }
+    var mode by remember { mutableStateOf(initial.mode) }
+    var rows by remember { mutableStateOf(initial.drafts) }
+    var pickingIndex by remember { mutableStateOf<Int?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgSurface,
+        title = { Text("确认截图识别结果", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("聚会名称") },
+                    singleLine = true,
+                    colors = warmTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+                WarmSegmentedTwoWay(
+                    leftLabel = "只吃正餐",
+                    rightLabel = "正餐 + 续摊",
+                    selectedRight = mode == SessionMode.COMBO,
+                    onSelectRight = { mode = if (it) SessionMode.COMBO else SessionMode.DINING_ONLY },
+                )
+                rows.forEachIndexed { idx, row ->
+                    DraftRowPreviewCard(
+                        row = row,
+                        onPickOrigin = { pickingIndex = idx },
+                        onRemove = { rows = rows.filterIndexed { i, _ -> i != idx } },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            PrimaryActionButton(
+                text = "确认建局并导入",
+                enabled = rows.isNotEmpty() && rows.all { it.originLat != null && it.originLng != null },
+                onClick = { onConfirmCreateAndImport(title, city, mode, rows) },
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                Text("取消", color = TextSecondary)
+            }
+        },
+    )
+
+    pickingIndex?.let { idx ->
+        val target = rows.getOrNull(idx)
+        if (target != null) {
+            LandmarkSearchDialog(
+                container = container,
+                city = city,
+                initialKeyword = target.originText.ifBlank { target.originName },
+                onDismiss = { pickingIndex = null },
+                onSelect = { candidate ->
+                    rows = rows.mapIndexed { i, r ->
+                        if (i == idx) {
+                            r.copy(
+                                originName = candidate.name,
+                                originLat = candidate.gcj02Lat,
+                                originLng = candidate.gcj02Lng,
+                            )
+                        } else r
+                    }
+                    pickingIndex = null
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DraftRowPreviewCard(
+    row: DraftRowState,
+    onPickOrigin: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val needsOrigin = row.originLat == null || row.originLng == null
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = BgSubtle,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "${row.nickname} · ${travelModeLabel(row.travelMode)} · ≤¥${row.budgetMax}",
+                    style = MaterialTheme.typography.titleSmall.tabularNums(),
+                    color = TextPrimary,
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (needsOrigin) GatherPointThemeTokens.extendedColors.warnBg else GatherPointThemeTokens.extendedColors.safeBg,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onPickOrigin),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (needsOrigin) "待确认出发地：${row.originText.ifBlank { "点此搜索" }}" else "出发地：${row.originName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (needsOrigin) GatherPointThemeTokens.extendedColors.warnFg else GatherPointThemeTokens.extendedColors.safeFg,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = "移除", tint = TextMuted)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LandmarkSearchDialog(
+    container: AppContainer,
+    city: String,
+    initialKeyword: String,
+    onDismiss: () -> Unit,
+    onSelect: (GeoCandidate) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var keyword by remember { mutableStateOf(initialKeyword) }
+    var results by remember { mutableStateOf<List<GeoCandidate>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = BgSurface,
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("搜索出发地（$city）", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = keyword,
+                        onValueChange = { keyword = it },
+                        placeholder = { Text("输入地铁站、商圈或小区") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = warmTextFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Button(
+                        onClick = {
+                            val kw = keyword.trim()
+                            if (kw.isBlank()) return@Button
+                            scope.launch {
+                                isSearching = true
+                                errorMsg = null
+                                try {
+                                    val deviceId = container.getOrEnsureDeviceId()
+                                    val resp = container.api.searchGeoLandmarks(
+                                        request = GeoSearchRequest(city = city, keyword = kw),
+                                        deviceId = deviceId,
+                                    )
+                                    results = resp.candidates
+                                    if (results.isEmpty()) errorMsg = "没找到匹配地点，换个关键词试试"
+                                } catch (e: Exception) {
+                                    errorMsg = readablePartyError(e, "地点搜索暂不可用")
+                                } finally {
+                                    isSearching = false
+                                }
+                            }
+                        },
+                        enabled = !isSearching,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                    ) {
+                        Text("搜索")
+                    }
+                }
+
+                if (isSearching) {
+                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = BrandPrimary, modifier = Modifier.size(24.dp))
+                    }
+                }
+                if (!errorMsg.isNullOrBlank()) {
+                    Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = GatherPointThemeTokens.extendedColors.warnFg)
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    results.take(6).forEach { cand ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = BgSubtle,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelect(cand) },
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(cand.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text(
+                                    "${cand.district} · ${cand.address}".trim(' ', '·'),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text("取消", color = TextSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WarmSegmentedTwoWay(
+    leftLabel: String,
+    rightLabel: String,
+    selectedRight: Boolean,
+    onSelectRight: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(BgSubtle, RoundedCornerShape(999.dp))
+            .padding(4.dp),
+    ) {
+        listOf(false to leftLabel, true to rightLabel).forEach { (isRight, label) ->
+            val selected = selectedRight == isRight
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selected) BgSurface else Color.Transparent)
+                    .clickable { onSelectRight(isRight) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) TextPrimary else TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> FlowChipGrid(
+    items: List<T>,
+    chip: @Composable (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        items.chunked(3).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                rowItems.forEach { item ->
+                    Box(modifier = Modifier.weight(1f)) { chip(item) }
+                }
+                repeat(3 - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun warmTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = BrandPrimary,
+    unfocusedBorderColor = Color(0xFFD6CFC4),
+    focusedContainerColor = BgSurface,
+    unfocusedContainerColor = BgSubtle,
+    focusedTextColor = TextPrimary,
+    unfocusedTextColor = TextPrimary,
+    cursorColor = BrandPrimary,
+)
+
+@Composable
+internal fun warmFilterChipColors() = FilterChipDefaults.filterChipColors(
+    containerColor = BgSubtle,
+    labelColor = TextSecondary,
+    selectedContainerColor = BrandTint,
+    selectedLabelColor = BrandPrimary,
+)
+
+internal fun timeSlotLabel(slot: TimeSlot): String = when (slot) {
+    TimeSlot.LUNCH -> "午餐"
+    TimeSlot.AFTERNOON_TEA -> "下午茶"
+    TimeSlot.DINNER -> "晚餐"
+    TimeSlot.LATE_NIGHT -> "夜宵"
+}
+
+internal fun travelModeLabel(mode: TravelMode): String = when (mode) {
+    TravelMode.TRANSIT -> "地铁公交"
+    TravelMode.TAXI -> "打车"
+    TravelMode.DRIVING -> "自驾"
+    TravelMode.WALKING -> "步行"
+}
+
+internal fun hardAvoidLabel(tag: HardAvoidTag): String = when (tag) {
+    HardAvoidTag.NO_SPICY -> "不吃辣"
+    HardAvoidTag.NO_SEAFOOD -> "不吃海鲜"
+    HardAvoidTag.HALAL -> "清真"
+    HardAvoidTag.NO_BEEF_LAMB -> "不吃牛羊"
+    HardAvoidTag.VEGETARIAN -> "素食"
+    HardAvoidTag.NO_ALCOHOL -> "不喝酒"
+}
+
+internal fun sourceLabel(source: ParticipantSource): String = when (source) {
+    ParticipantSource.MANUAL -> "手动"
+    ParticipantSource.CHAT_AI -> "群聊"
+    ParticipantSource.CHAT_IMAGE_AI -> "截图"
+    ParticipantSource.WEB_FORM -> "填表"
+}
+
+internal fun categoryGroupLabel(group: CategoryGroup): String = when (group) {
+    CategoryGroup.DINING -> "正餐"
+    CategoryGroup.ENTERTAINMENT -> "室内续摊"
+    CategoryGroup.LIGHT_SOCIAL -> "轻社交"
+}
+
+private fun stageLabel(stage: JobStage): String = when (stage) {
+    JobStage.INIT -> "正在准备聚会信息…"
+    JobStage.CALC_HUB -> "正在计算对大家都公平的商圈…"
+    JobStage.FETCH_WEATHER_AND_POI -> "正在查天气和周边真实好店…"
+    JobStage.AI_TAGGING -> "正在核对忌口与适合聚餐的店…"
+    JobStage.RANKING -> "正在按公平度、预算与口碑排序…"
+    JobStage.DONE -> "马上就好…"
+}
+
+private fun statusLabel(status: String): String = when (status) {
+    "COLLECTING" -> "征集中"
+    "GENERATED" -> "待定案"
+    "CONFIRMED" -> "已定案"
+    "COMPLETED" -> "已结束"
+    else -> "进行中"
+}
+
+private fun ParticipantDraft.toDraftRowState(source: ParticipantSource): DraftRowState = DraftRowState(
+    nickname = nickname,
+    originText = originText.orEmpty(),
+    originName = originName.orEmpty(),
+    originLat = originGcj02Lat,
+    originLng = originGcj02Lng,
+    travelMode = travelMode,
+    budgetMax = budgetMax ?: 150,
+    hardAvoidTags = hardAvoidTags,
+    source = source,
+)
+
+private fun defaultTargetTimeIso(presetIndex: Int): String {
+    val zone = ZoneId.of("Asia/Shanghai")
+    val today = LocalDate.now(zone)
+    val (date, time) = when (presetIndex) {
+        0 -> today to LocalTime.of(18, 30)
+        1 -> today.plusDays(1) to LocalTime.of(12, 0)
+        else -> today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY)) to LocalTime.of(18, 30)
+    }
+    return OffsetDateTime.of(date, time, zone.rules.getOffset(date.atTime(time))).toString()
+}
+
+private fun normalizeIsoWithOffset(raw: String): String {
+    val trimmed = raw.trim()
+    runCatching { return OffsetDateTime.parse(trimmed).toString() }
+    val defaultZone = ZoneId.of("Asia/Shanghai")
+    val fallback = defaultTargetTimeIso(0)
+    return if (trimmed.isBlank()) {
+        fallback
+    } else {
+        runCatching {
+            val ldt = java.time.LocalDateTime.parse(
+                trimmed.replace(" ", "T"),
+                DateTimeFormatter.ISO_LOCAL_DATE_TIME,
+            )
+            OffsetDateTime.of(ldt, defaultZone.rules.getOffset(ldt)).toString()
+        }.getOrDefault(fallback)
+    }
+}
+
+internal suspend fun syncLocalSessionFromSummary(
+    container: AppContainer,
+    summary: SessionSummary,
+    organizerToken: String,
+) {
+    val nowIso = OffsetDateTime.now().toString()
+    withContext(Dispatchers.IO) {
+        container.dao.upsertLocalSession(
+            LocalSessionEntity(
+                sessionId = summary.sessionId,
+                shareCode = summary.shareCode,
+                joinUrl = summary.joinUrl,
+                organizerToken = organizerToken,
+                title = summary.title,
+                city = summary.city,
+                targetTime = summary.targetTime,
+                timeSlot = summary.timeSlot.name,
+                mode = summary.mode.name,
+                status = summary.status.name,
+                lastOpenedAt = nowIso,
+                createdAt = summary.createdAt,
+                updatedAt = summary.updatedAt,
+            ),
+        )
+    }
+}
+
+internal suspend fun persistConfirmedSnapshot(
+    container: AppContainer,
+    session: SessionSummary,
+    publicPlan: PublicConfirmedPlan,
+    weatherSummary: String?,
+    weatherIsRainy: Boolean,
+): ConfirmedPlanSnapshotEntity {
+    val entity = ConfirmedPlanSnapshotEntity(
+        sessionId = session.sessionId,
+        planId = publicPlan.planId,
+        title = session.title,
+        city = session.city,
+        targetTime = session.targetTime,
+        hubName = publicPlan.hubName,
+        hubGcj02Lat = publicPlan.hubGcj02Lat,
+        hubGcj02Lng = publicPlan.hubGcj02Lng,
+        weatherSummary = weatherSummary ?: publicPlan.weatherSummary,
+        weatherIsRainy = weatherIsRainy || publicPlan.weatherIsRainy,
+        diningPoiJson = GatherPointJson.encodeToString<PublicPoiCard>(publicPlan.diningPoi),
+        afterPoiJson = publicPlan.afterPoi?.let { GatherPointJson.encodeToString<PublicPoiCard>(it) },
+        sameMallComplex = publicPlan.sameMallComplex,
+        walkSecondsBetween = publicPlan.walkSecondsBetween,
+        totalCostEstimate = publicPlan.totalCostEstimate?.toDouble(),
+        costCompleteFlag = publicPlan.costCompleteFlag,
+        matchScore = publicPlan.matchScore.toDouble(),
+        memberCommutesJson = GatherPointJson.encodeToString<List<PublicMemberCommute>>(publicPlan.memberCommutes),
+        explainReasonsJson = GatherPointJson.encodeToString<List<String>>(publicPlan.explainReasons),
+        savedAt = OffsetDateTime.now().toString(),
+    )
+    withContext(Dispatchers.IO) {
+        container.dao.upsertConfirmedSnapshot(entity)
+    }
+    return entity
+}
+
+internal fun readablePartyError(e: Throwable, fallback: String): String {
+    val msg = e.message.orEmpty()
+    return when {
+        msg.contains("Unable to resolve host", ignoreCase = true) ||
+            msg.contains("Failed to connect", ignoreCase = true) ->
+            "当前连不上服务器，请检查网络或顶部服务地址"
+        msg.contains("timeout", ignoreCase = true) ->
+            "响应超时，请稍后重试"
+        msg.contains("409") ->
+            "条件暂时无解，请放宽一个限制后再试"
+        msg.contains("422") ->
+            "填写内容有误，请检查后再试"
+        else -> fallback
+    }
+}

@@ -1,0 +1,1134 @@
+package com.gatherpoint.mvp.feature.party
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.RestaurantMenu
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Umbrella
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import coil.ImageLoader
+import coil.request.ImageRequest
+import com.gatherpoint.mvp.core.database.ConfirmedPlanSnapshotEntity
+import com.gatherpoint.mvp.core.database.LocalSessionEntity
+import com.gatherpoint.mvp.core.database.MerchantPreferenceEntity
+import com.gatherpoint.mvp.core.network.AfterPartyCandidate
+import com.gatherpoint.mvp.core.network.AfterPartyRequest
+import com.gatherpoint.mvp.core.network.CheckinItem
+import com.gatherpoint.mvp.core.network.CheckinStatus
+import com.gatherpoint.mvp.core.network.CheckinUpsertRequest
+import com.gatherpoint.mvp.core.network.GatherPointJson
+import com.gatherpoint.mvp.core.network.IndoorFlag
+import com.gatherpoint.mvp.core.network.PlansResultBundle
+import com.gatherpoint.mvp.core.network.PublicMemberCommute
+import com.gatherpoint.mvp.core.network.PublicPoiCard
+import com.gatherpoint.mvp.core.network.SessionDetailResponse
+import com.gatherpoint.mvp.core.network.SessionStatus
+import com.gatherpoint.mvp.core.network.UpdateSessionRequest
+import com.gatherpoint.mvp.core.ui.BgCanvas
+import com.gatherpoint.mvp.core.ui.BgSubtle
+import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BrandPrimary
+import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.NativeHelpers
+import com.gatherpoint.mvp.core.ui.PorcelainCard
+import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.SecondaryActionButton
+import com.gatherpoint.mvp.core.ui.TextMuted
+import com.gatherpoint.mvp.core.ui.TextPrimary
+import com.gatherpoint.mvp.core.ui.TextSecondary
+import com.gatherpoint.mvp.core.ui.WarmPill
+import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.di.AppContainer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.util.UUID
+
+private data class EscortDisplayData(
+    val sessionId: String,
+    val shareCode: String,
+    val title: String,
+    val city: String,
+    val targetTime: String,
+    val hubName: String,
+    val weatherSummary: String?,
+    val weatherIsRainy: Boolean,
+    val diningName: String,
+    val diningAddress: String,
+    val diningCostDisplay: String,
+    val diningOpenTimeDisplay: String,
+    val diningLat: Double,
+    val diningLng: Double,
+    val diningNavUri: String?,
+    val diningPhotoUrl: String?,
+    val afterName: String?,
+    val afterAddress: String?,
+    val afterCostDisplay: String?,
+    val sameMallComplex: Boolean,
+    val totalCostDisplay: String,
+    val matchScore: Int?,
+    val memberLines: List<String>,
+    val isCompleted: Boolean,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PartyEscortStage(
+    container: AppContainer,
+    localSession: LocalSessionEntity,
+    sessionDetail: SessionDetailResponse?,
+    confirmedSnapshot: ConfirmedPlanSnapshotEntity?,
+    plansBundle: PlansResultBundle?,
+    merchantPreferences: List<MerchantPreferenceEntity>,
+    onBackToPlans: (() -> Unit)?,
+    onCheckinsUpdated: (List<CheckinItem>) -> Unit,
+    onNavigateToMenuScanner: () -> Unit,
+    onNavigateToFootprint: () -> Unit,
+    onSessionCompleted: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val display = remember(localSession, sessionDetail, confirmedSnapshot, plansBundle) {
+        buildEscortDisplayData(localSession, sessionDetail, confirmedSnapshot, plansBundle)
+    }
+
+    var myNickname by remember { mutableStateOf("团长") }
+    var selectedCheckin by remember { mutableStateOf(CheckinStatus.NOT_STARTED) }
+    var seatNote by remember { mutableStateOf("") }
+    var isSavingCheckin by remember { mutableStateOf(false) }
+
+    var isRenderingPoster by remember { mutableStateOf(false) }
+    var showPushDialog by remember { mutableStateOf(false) }
+    var showAfterPartySheet by remember { mutableStateOf(false) }
+    var showCompleteDialog by remember { mutableStateOf(false) }
+    var isCompleting by remember { mutableStateOf(false) }
+
+    val countdownText = remember(display.targetTime, display.isCompleted) {
+        if (display.isCompleted) "聚会已结束" else formatCountdownLabel(display.targetTime)
+    }
+
+    val checkins = sessionDetail?.checkins.orEmpty()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Optional return to plans link
+        if (onBackToPlans != null) {
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onBackToPlans)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                Text("查看方案对比", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+            }
+        }
+
+        // Top hero card: countdown + venue summary + 48dp primary navigation button
+        PorcelainCard {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WarmPill(
+                        text = countdownText,
+                        tone = if (display.isCompleted) WarmPillTone.Subtle else WarmPillTone.Brand,
+                    )
+                    Text(
+                        text = NativeHelpers.formatIsoTimeShort(display.targetTime),
+                        style = MaterialTheme.typography.labelLarge.tabularNums(),
+                        color = TextSecondary,
+                    )
+                }
+
+                Text(
+                    text = display.diningName,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                )
+                Text(
+                    text = display.diningAddress.ifBlank { "${display.city} · ${display.hubName}" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    WarmPill(text = display.diningCostDisplay.ifBlank { "人均待定" }, tone = WarmPillTone.Subtle)
+                    if (display.sameMallComplex) {
+                        WarmPill("同楼零淋雨", tone = WarmPillTone.Safe, leadingIcon = Icons.Rounded.Umbrella)
+                    }
+                    display.matchScore?.let {
+                        WarmPill(text = "${it}分方案", tone = WarmPillTone.Brand)
+                    }
+                }
+
+                Text(
+                    text = display.diningOpenTimeDisplay.ifBlank { "营业时间建议致电确认" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                )
+
+                if (!display.afterName.isNullOrBlank()) {
+                    Surface(
+                        color = BgSubtle,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "续摊安排：${display.afterName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = listOfNotNull(display.afterCostDisplay, display.afterAddress).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                if (!display.weatherSummary.isNullOrBlank()) {
+                    WarmPill(
+                        text = display.weatherSummary,
+                        tone = if (display.weatherIsRainy) WarmPillTone.Warn else WarmPillTone.Safe,
+                        leadingIcon = if (display.weatherIsRainy) Icons.Rounded.Umbrella else null,
+                    )
+                }
+
+                PrimaryActionButton(
+                    text = "一键高德导航",
+                    leadingIcon = Icons.Rounded.Navigation,
+                    onClick = {
+                        NativeHelpers.openAmapNavigation(
+                            context = context,
+                            navUri = display.diningNavUri,
+                            name = display.diningName,
+                            lat = display.diningLat,
+                            lng = display.diningLng,
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        // Mid card: 4-state light check-in pills + 40-char table/seat note
+        PorcelainCard {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("我的状态与桌号", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CheckinStatus.entries.forEach { state ->
+                        val selected = selectedCheckin == state
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) BrandPrimary else BgSubtle,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { selectedCheckin = state },
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                Text(
+                                    text = checkinLabel(state),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) Color.White else TextSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = myNickname,
+                        onValueChange = { myNickname = it.take(16) },
+                        label = { Text("昵称") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.9f),
+                        colors = warmTextFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    OutlinedTextField(
+                        value = seatNote,
+                        onValueChange = { seatNote = it.take(40) },
+                        label = { Text("桌号备注（≤40字）") },
+                        placeholder = { Text("如：4楼A18靠窗") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.6f),
+                        colors = warmTextFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                }
+
+                SecondaryActionButton(
+                    text = if (isSavingCheckin) "更新中…" else "更新我的状态",
+                    enabled = !isSavingCheckin,
+                    onClick = {
+                        val name = myNickname.trim().ifBlank { "团长" }
+                        scope.launch {
+                            isSavingCheckin = true
+                            try {
+                                val res = container.api.upsertSessionCheckin(
+                                    shareCode = display.shareCode,
+                                    idempotencyKey = UUID.randomUUID().toString(),
+                                    request = CheckinUpsertRequest(
+                                        nickname = name,
+                                        status = selectedCheckin,
+                                        seatNote = seatNote.trim().ifBlank { null },
+                                    ),
+                                )
+                                onCheckinsUpdated(res.checkins)
+                                Toast.makeText(context, "状态已同步", Toast.LENGTH_SHORT).show()
+                            } catch (e: Exception) {
+                                Toast.makeText(context, readablePartyError(e, "当前离线，状态暂未同步"), Toast.LENGTH_SHORT).show()
+                            } finally {
+                                isSavingCheckin = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (checkins.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        checkins.forEach { item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append(item.nickname)
+                                        if (!item.seatNote.isNullOrBlank()) append(" · ${item.seatNote}")
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                WarmPill(
+                                    text = checkinLabel(item.status),
+                                    tone = when (item.status) {
+                                        CheckinStatus.ARRIVED -> WarmPillTone.Safe
+                                        CheckinStatus.ARRIVING_SOON -> WarmPillTone.Warn
+                                        CheckinStatus.ON_THE_WAY -> WarmPillTone.Brand
+                                        CheckinStatus.NOT_STARTED -> WarmPillTone.Subtle
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3-button toolbar: Poster | Calendar (+ reminder) | Group Share
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SecondaryActionButton(
+                text = if (isRenderingPoster) "生成中…" else "聚会海报",
+                enabled = !isRenderingPoster,
+                leadingIcon = Icons.Rounded.Image,
+                onClick = {
+                    scope.launch {
+                        isRenderingPoster = true
+                        try {
+                            val posterFile = generateAndSavePoster(context, display, seatNote)
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                posterFile,
+                            )
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "分享聚会海报"))
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "海报生成失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                        } finally {
+                            isRenderingPoster = false
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            )
+            SecondaryActionButton(
+                text = "加入日历",
+                leadingIcon = Icons.Rounded.CalendarMonth,
+                onClick = {
+                    val millis = parseEpochMillisOrNow(display.targetTime)
+                    NativeHelpers.openAddToCalendarIntent(
+                        context = context,
+                        title = "${display.title} · ${display.diningName}",
+                        location = display.diningAddress.ifBlank { display.hubName },
+                        startEpochMillis = millis,
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            )
+            SecondaryActionButton(
+                text = "推送群聊",
+                leadingIcon = Icons.Rounded.Send,
+                onClick = { showPushDialog = true },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        // Optional departure reminder notification (2 native actions: 已在路上 / 一键导航)
+        SecondaryActionButton(
+            text = "开启出发提醒",
+            leadingIcon = Icons.Rounded.NotificationsActive,
+            onClick = {
+                val timeShort = NativeHelpers.formatIsoTimeShort(display.targetTime)
+                val subtitle = buildString {
+                    append(display.weatherSummary?.take(24) ?: "记得提前出发")
+                    if (seatNote.isNotBlank()) append("｜桌号：${seatNote.trim()}")
+                }
+                NativeHelpers.showEscortReminderNotification(
+                    context = context,
+                    title = "$timeShort ${display.diningName}",
+                    subtitle = subtitle,
+                    navUri = display.diningNavUri,
+                )
+                Toast.makeText(context, "已在通知栏发送赴约提醒", Toast.LENGTH_SHORT).show()
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        // Dual handoff cards: Menu Scanner & After-party 500m cached sheet
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            PorcelainCard(
+                modifier = Modifier.weight(1f),
+                onClick = onNavigateToMenuScanner,
+                contentPadding = PaddingValues(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.RestaurantMenu, contentDescription = null, tint = BrandPrimary)
+                        Spacer(Modifier.height(6.dp))
+                        Text("到店拍菜单", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text("自动带入忌口", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextMuted)
+                }
+            }
+
+            PorcelainCard(
+                modifier = Modifier.weight(1f),
+                onClick = { showAfterPartySheet = true },
+                contentPadding = PaddingValues(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = GatherPointThemeTokens.extendedColors.safeFg)
+                        Spacer(Modifier.height(6.dp))
+                        Text("临时加场续摊", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text("500米室内好去处", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextMuted)
+                }
+            }
+        }
+
+        // Complete party & archive into Tab 4 Footprint
+        if (!display.isCompleted) {
+            PrimaryActionButton(
+                text = if (isCompleting) "归档中…" else "结束聚会并归入足迹",
+                leadingIcon = Icons.Rounded.CheckCircle,
+                enabled = !isCompleting,
+                onClick = { showCompleteDialog = true },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            SecondaryActionButton(
+                text = "前往足迹查看回顾 ›",
+                onClick = onNavigateToFootprint,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+    }
+
+    // Group share / optional bot push dialog
+    if (showPushDialog) {
+        val summaryText = remember(display, seatNote) {
+            buildConfirmedShareText(display, seatNote)
+        }
+        var botUrl by remember { mutableStateOf("") }
+        var isSendingBot by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showPushDialog = false },
+            containerColor = BgSurface,
+            title = { Text("推送定案到群聊", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(color = BgSubtle, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = summaryText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = botUrl,
+                        onValueChange = { botUrl = it },
+                        label = { Text("群机器人链接（选填）") },
+                        placeholder = { Text("https://...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = warmTextFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    if (botUrl.trim().startsWith("http")) {
+                        SecondaryActionButton(
+                            text = if (isSendingBot) "发送中…" else "推给群机器人",
+                            enabled = !isSendingBot,
+                            onClick = {
+                                scope.launch {
+                                    isSendingBot = true
+                                    try {
+                                        val ok = postGroupBotMessage(container, botUrl.trim(), summaryText)
+                                        Toast.makeText(
+                                            context,
+                                            if (ok) "已推送到群机器人" else "推送失败，请检查链接",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        if (ok) showPushDialog = false
+                                    } finally {
+                                        isSendingBot = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                PrimaryActionButton(
+                    text = "分享文字",
+                    onClick = {
+                        NativeHelpers.sharePlainText(context, summaryText, "分享定案到微信群")
+                        showPushDialog = false
+                    },
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showPushDialog = false }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                    Text("关闭", color = TextSecondary)
+                }
+            },
+        )
+    }
+
+    // After-party 500m cached bottom sheet
+    if (showAfterPartySheet) {
+        AfterPartyBottomSheet(
+            container = container,
+            sessionId = localSession.sessionId,
+            organizerToken = localSession.organizerToken,
+            weatherIsRainy = display.weatherIsRainy,
+            merchantPreferences = merchantPreferences,
+            onDismiss = { showAfterPartySheet = false },
+        )
+    }
+
+    // Confirm completion & archive dialog
+    if (showCompleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showCompleteDialog = false },
+            containerColor = BgSurface,
+            title = { Text("结束聚会并归入足迹？", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "结束后本次聚会将自动归档到「足迹」，你可以在那边补充合照、实际花销和点评。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+            },
+            confirmButton = {
+                PrimaryActionButton(
+                    text = "确认结束",
+                    onClick = {
+                        showCompleteDialog = false
+                        scope.launch {
+                            isCompleting = true
+                            try {
+                                runCatching {
+                                    container.api.updateSession(
+                                        sessionId = localSession.sessionId,
+                                        organizerToken = localSession.organizerToken,
+                                        request = UpdateSessionRequest(status = SessionStatus.COMPLETED.name),
+                                    )
+                                }
+                                withContext(Dispatchers.IO) {
+                                    container.dao.updateLocalSessionStatus(
+                                        sessionId = localSession.sessionId,
+                                        status = SessionStatus.COMPLETED.name,
+                                        updatedAt = OffsetDateTime.now().toString(),
+                                    )
+                                }
+                                container.autoArchiveCompletedSessions()
+                                onSessionCompleted()
+                                Toast.makeText(context, "已归入足迹", Toast.LENGTH_SHORT).show()
+                                onNavigateToFootprint()
+                            } finally {
+                                isCompleting = false
+                            }
+                        }
+                    },
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showCompleteDialog = false }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                    Text("再等等", color = TextSecondary)
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AfterPartyBottomSheet(
+    container: AppContainer,
+    sessionId: String,
+    organizerToken: String,
+    weatherIsRainy: Boolean,
+    merchantPreferences: List<MerchantPreferenceEntity>,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var candidates by remember { mutableStateOf<List<AfterPartyCandidate>>(emptyList()) }
+    var anchorName by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(sessionId) {
+        isLoading = true
+        errorMsg = null
+        try {
+            val whitelist = merchantPreferences.filter { it.verdict == "WHITELIST" }.map { it.poiId }
+            val blacklist = merchantPreferences.filter { it.verdict == "BLACKLIST" }.map { it.poiId }.toSet()
+            val res = container.api.getAfterPartySuggestions(
+                sessionId = sessionId,
+                organizerToken = organizerToken,
+                request = AfterPartyRequest(whitelist, blacklist.toList()),
+            )
+            anchorName = res.anchorDiningName
+            // Apply client blacklist & rainy indoor priority filter
+            val filtered = res.candidates.filter { it.poi.poiId !in blacklist }
+            candidates = if (weatherIsRainy) {
+                filtered.sortedByDescending {
+                    (if (it.sameMallComplex) 10 else 0) +
+                        (if (it.poi.indoorFlag == IndoorFlag.INDOOR || it.poi.indoorFlag == IndoorFlag.MALL_COMPLEX) 5 else 0)
+                }
+            } else {
+                filtered
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            errorMsg = readablePartyError(e, "暂时拉取不到附近的续摊候选")
+        } finally {
+            isLoading = false
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = BgSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = if (anchorName.isNotBlank()) "「$anchorName」500米内续摊" else "附近 500 米临时加场",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
+            )
+            if (weatherIsRainy) {
+                WarmPill("已优先展示室内/同楼避雨去处", tone = WarmPillTone.Safe, leadingIcon = Icons.Rounded.Umbrella)
+            }
+            when {
+                isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = BrandPrimary)
+                }
+                !errorMsg.isNullOrBlank() -> WarmPill(errorMsg!!, tone = WarmPillTone.Warn)
+                candidates.isEmpty() -> Text("附近暂时没有合适的续摊备选", color = TextSecondary)
+                else -> {
+                    candidates.forEach { cand ->
+                        PorcelainCard(backgroundColor = BgCanvas) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PoiThumbnail56(cand.poi)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(cand.poi.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (cand.sameMallComplex) {
+                                            WarmPill("同楼零淋雨", tone = WarmPillTone.Safe)
+                                        }
+                                        WarmPill(
+                                            text = "步行约${(cand.walkSeconds / 60).coerceAtLeast(1)}分钟",
+                                            tone = WarmPillTone.Subtle,
+                                        )
+                                    }
+                                    Text(
+                                        text = "${cand.poi.costDisplay.ifBlank { "人均待定" }} · ${cand.poi.opentimeDisplay.ifBlank { "营业时间建议致电确认" }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                SecondaryActionButton(
+                                    text = "导航",
+                                    onClick = {
+                                        NativeHelpers.openAmapNavigation(
+                                            context,
+                                            cand.poi.amapNavUri,
+                                            cand.poi.name,
+                                            cand.poi.gcj02Lat,
+                                            cand.poi.gcj02Lng,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private suspend fun generateAndSavePoster(
+    context: Context,
+    data: EscortDisplayData,
+    seatNote: String,
+): File {
+    // Load venue photo offscreen with allowHardware(false) and 3s timeout, falling back to warm vector header!
+    val loadedPhoto: Bitmap? = data.diningPhotoUrl?.takeIf { it.isNotBlank() }?.let { url ->
+        withTimeoutOrNull(3000L) {
+            runCatching {
+                val loader = ImageLoader(context)
+                val req = ImageRequest.Builder(context)
+                    .data(url)
+                    .allowHardware(false)
+                    .size(1080, 560)
+                    .build()
+                val result = loader.execute(req)
+                (result.drawable as? BitmapDrawable)?.bitmap
+            }.getOrNull()
+        }
+    }
+
+    return withContext(Dispatchers.Default) {
+        val width = 1080
+        val memberSectionHeight = (data.memberLines.size.coerceAtLeast(1) * 56) + 90
+        val afterHeight = if (!data.afterName.isNullOrBlank()) 170 else 0
+        val height = 1080 + afterHeight + memberSectionHeight
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        // Warm Hearth canvas background
+        canvas.drawColor(0xFFF6F4EF.toInt())
+
+        // Header visual (loaded photo or warm gradient vector fallback)
+        val headerRect = Rect(0, 0, width, 460)
+        if (loadedPhoto != null) {
+            canvas.drawBitmap(loadedPhoto, null, headerRect, Paint(Paint.FILTER_BITMAP_FLAG))
+            val scrim = Paint().apply {
+                shader = LinearGradient(
+                    0f, 180f, 0f, 460f,
+                    0x22000000, 0xCC1C1917.toInt(),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(headerRect, scrim)
+        } else {
+            val grad = Paint().apply {
+                shader = LinearGradient(
+                    0f, 0f, width.toFloat(), 460f,
+                    0xFFC2410C.toInt(), 0xFF9A3412.toInt(),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(headerRect, grad)
+        }
+
+        val whiteBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 58f
+        }
+        val whiteSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFF1E8.toInt()
+            textSize = 34f
+        }
+        canvas.drawText("聚点 · 定案海报", 60f, 110f, whiteSub)
+        canvas.drawText(data.title.take(16), 60f, 340f, whiteBold)
+        canvas.drawText(
+            "${data.city} · ${NativeHelpers.formatIsoTimeShort(data.targetTime)}",
+            60f,
+            405f,
+            whiteSub,
+        )
+
+        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+        val primaryText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF1C1917.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 46f
+        }
+        val bodyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF57534E.toInt()
+            textSize = 32f
+        }
+        val brandText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFC2410C.toInt()
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 32f
+        }
+
+        var y = 500f
+        val mainCardBottom = y + 360f
+        canvas.drawRoundRect(RectF(48f, y, width - 48f, mainCardBottom), 36f, 36f, cardPaint)
+        canvas.drawText("正餐地点", 88f, y + 66f, brandText)
+        canvas.drawText(data.diningName.take(18), 88f, y + 132f, primaryText)
+        canvas.drawText(data.diningAddress.ifBlank { data.hubName }.take(26), 88f, y + 190f, bodyText)
+        canvas.drawText("${data.diningCostDisplay}  ｜  ${data.diningOpenTimeDisplay}", 88f, y + 250f, bodyText)
+        if (seatNote.isNotBlank()) {
+            canvas.drawText("桌号备注：${seatNote.trim().take(24)}", 88f, y + 310f, brandText)
+        } else {
+            canvas.drawText(
+                if (data.sameMallComplex) "同楼零淋雨 · 到店拍菜单更省心" else "记得按时出发 · 祝聚餐愉快",
+                88f,
+                y + 310f,
+                bodyText,
+            )
+        }
+        y = mainCardBottom + 36f
+
+        if (!data.afterName.isNullOrBlank()) {
+            val afterBottom = y + 140f
+            canvas.drawRoundRect(RectF(48f, y, width - 48f, afterBottom), 32f, 32f, cardPaint)
+            canvas.drawText("续摊：${data.afterName.take(18)}", 88f, y + 66f, primaryText.apply { textSize = 38f })
+            canvas.drawText(data.afterCostDisplay ?: "人均待定", 88f, y + 114f, bodyText)
+            primaryText.textSize = 46f
+            y = afterBottom + 36f
+        }
+
+        // Members commute section
+        val memberBottom = y + memberSectionHeight - 24f
+        canvas.drawRoundRect(RectF(48f, y, width - 48f, memberBottom), 32f, 32f, cardPaint)
+        canvas.drawText("大家怎么过来", 88f, y + 62f, brandText)
+        var lineY = y + 118f
+        if (data.memberLines.isEmpty()) {
+            canvas.drawText("全员导航集合见", 88f, lineY, bodyText)
+        } else {
+            data.memberLines.forEach { line ->
+                canvas.drawText(line.take(30), 88f, lineY, bodyText)
+                lineY += 56f
+            }
+        }
+
+        // Footer
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF6B6560.toInt()
+            textSize = 28f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("由 聚点 GatherPoint 生成 · 直接扫码导航赴约", width / 2f, height - 48f, footerPaint)
+
+        val dir = File(context.filesDir, "posters").apply { mkdirs() }
+        val file = File(dir, "party_${data.sessionId.take(16)}.png")
+        FileOutputStream(file).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 92, out)
+        }
+        bitmap.recycle()
+        file
+    }
+}
+
+private suspend fun postGroupBotMessage(
+    container: AppContainer,
+    url: String,
+    content: String,
+): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        val payload = JSONObject()
+            .put("msgtype", "text")
+            .put("text", JSONObject().put("content", content))
+            .toString()
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        container.okHttpClient.newCall(req).execute().use { it.isSuccessful }
+    }.getOrDefault(false)
+}
+
+private fun buildConfirmedShareText(data: EscortDisplayData, seatNote: String): String = buildString {
+    appendLine("【聚点定案】${data.title}")
+    appendLine("时间：${NativeHelpers.formatIsoTimeShort(data.targetTime)}")
+    appendLine("正餐：${data.diningName}（${data.diningCostDisplay}）")
+    if (data.diningAddress.isNotBlank()) appendLine("地址：${data.diningAddress}")
+    if (!data.afterName.isNullOrBlank()) appendLine("续摊：${data.afterName}")
+    if (seatNote.isNotBlank()) appendLine("桌号：${seatNote.trim()}")
+    if (!data.weatherSummary.isNullOrBlank()) appendLine("天气：${data.weatherSummary}")
+    append("高德地图搜店名或点导航即可直达！")
+}
+
+private fun buildEscortDisplayData(
+    localSession: LocalSessionEntity,
+    detail: SessionDetailResponse?,
+    snapshot: ConfirmedPlanSnapshotEntity?,
+    plansBundle: PlansResultBundle?,
+): EscortDisplayData {
+    val selectedPlanId = detail?.session?.selectedPlanId ?: snapshot?.planId
+    val livePlan = plansBundle?.plans?.firstOrNull { it.planId == selectedPlanId }
+        ?: plansBundle?.plans?.firstOrNull()
+
+    val isCompleted = detail?.session?.status == SessionStatus.COMPLETED ||
+        localSession.status == SessionStatus.COMPLETED.name
+
+    if (livePlan != null) {
+        return EscortDisplayData(
+            sessionId = localSession.sessionId,
+            shareCode = detail?.session?.shareCode ?: localSession.shareCode,
+            title = detail?.session?.title ?: localSession.title,
+            city = detail?.session?.city ?: localSession.city,
+            targetTime = detail?.session?.targetTime ?: localSession.targetTime,
+            hubName = livePlan.hubName,
+            weatherSummary = plansBundle?.weatherSnapshot?.advice ?: detail?.weatherSnapshot?.advice,
+            weatherIsRainy = plansBundle?.weatherSnapshot?.isRainyOrExtreme
+                ?: detail?.weatherSnapshot?.isRainyOrExtreme ?: false,
+            diningName = livePlan.diningPoi.name,
+            diningAddress = livePlan.diningPoi.address,
+            diningCostDisplay = livePlan.diningPoi.costDisplay.ifBlank { "人均待定" },
+            diningOpenTimeDisplay = livePlan.diningPoi.opentimeDisplay.ifBlank { "营业时间建议致电确认" },
+            diningLat = livePlan.diningPoi.gcj02Lat,
+            diningLng = livePlan.diningPoi.gcj02Lng,
+            diningNavUri = livePlan.diningPoi.amapNavUri,
+            diningPhotoUrl = livePlan.diningPoi.photoUrls.firstOrNull(),
+            afterName = livePlan.afterPoi?.name,
+            afterAddress = livePlan.afterPoi?.address,
+            afterCostDisplay = livePlan.afterPoi?.costDisplay,
+            sameMallComplex = livePlan.sameMallComplex,
+            totalCostDisplay = livePlan.totalCostDisplay,
+            matchScore = livePlan.matchScore,
+            memberLines = livePlan.memberCommutes.map {
+                "${it.nickname} · ${travelModeLabel(it.travelMode)}约${it.durationMinutes}分钟"
+            },
+            isCompleted = isCompleted,
+        )
+    }
+
+    val snapDining = snapshot?.diningPoiJson?.let {
+        runCatching { GatherPointJson.decodeFromString<PublicPoiCard>(it) }.getOrNull()
+    }
+    val snapAfter = snapshot?.afterPoiJson?.let {
+        runCatching { GatherPointJson.decodeFromString<PublicPoiCard>(it) }.getOrNull()
+    }
+    val snapCommutes = snapshot?.memberCommutesJson?.let {
+        runCatching { GatherPointJson.decodeFromString<List<PublicMemberCommute>>(it) }.getOrNull()
+    }.orEmpty()
+
+    return EscortDisplayData(
+        sessionId = localSession.sessionId,
+        shareCode = detail?.session?.shareCode ?: localSession.shareCode,
+        title = snapshot?.title ?: detail?.session?.title ?: localSession.title,
+        city = snapshot?.city ?: detail?.session?.city ?: localSession.city,
+        targetTime = snapshot?.targetTime ?: detail?.session?.targetTime ?: localSession.targetTime,
+        hubName = snapshot?.hubName.orEmpty(),
+        weatherSummary = snapshot?.weatherSummary ?: detail?.weatherSnapshot?.advice,
+        weatherIsRainy = snapshot?.weatherIsRainy ?: detail?.weatherSnapshot?.isRainyOrExtreme ?: false,
+        diningName = snapDining?.name ?: snapshot?.hubName ?: localSession.title,
+        diningAddress = snapDining?.address.orEmpty(),
+        diningCostDisplay = snapDining?.costDisplay?.ifBlank { "人均待定" } ?: "人均待定",
+        diningOpenTimeDisplay = snapDining?.opentimeDisplay?.ifBlank { "营业时间建议致电确认" } ?: "营业时间建议致电确认",
+        diningLat = snapDining?.gcj02Lat ?: snapshot?.hubGcj02Lat ?: 30.25,
+        diningLng = snapDining?.gcj02Lng ?: snapshot?.hubGcj02Lng ?: 120.16,
+        diningNavUri = snapDining?.amapNavUri,
+        diningPhotoUrl = snapDining?.photoUrls?.firstOrNull(),
+        afterName = snapAfter?.name,
+        afterAddress = snapAfter?.address,
+        afterCostDisplay = snapAfter?.costDisplay,
+        sameMallComplex = snapshot?.sameMallComplex ?: false,
+        totalCostDisplay = snapshot?.totalCostEstimate?.let { "人均约¥${it.toInt()}" } ?: "人均待定",
+        matchScore = snapshot?.matchScore?.toInt(),
+        memberLines = snapCommutes.map {
+            "${it.nickname} · ${travelModeLabel(it.travelMode)}约${it.durationMinutes}分钟"
+        },
+        isCompleted = isCompleted,
+    )
+}
+
+private fun checkinLabel(status: CheckinStatus): String = when (status) {
+    CheckinStatus.NOT_STARTED -> "未出发"
+    CheckinStatus.ON_THE_WAY -> "在路上"
+    CheckinStatus.ARRIVING_SOON -> "5分钟到"
+    CheckinStatus.ARRIVED -> "已落座"
+}
+
+private fun formatCountdownLabel(targetTimeIso: String): String {
+    val target = parseEpochMillisOrNull(targetTimeIso) ?: return "即将出发"
+    val diff = Duration.between(Instant.now(), Instant.ofEpochMilli(target))
+    val mins = diff.toMinutes()
+    return when {
+        mins < -60 -> "聚会进行中"
+        mins < 0 -> "已到约定时间"
+        mins < 60 -> "距开局 ${mins} 分钟"
+        mins < 24 * 60 -> "距开局 ${mins / 60} 小时 ${mins % 60} 分"
+        else -> "距开局 ${mins / (24 * 60)} 天"
+    }
+}
+
+private fun parseEpochMillisOrNow(raw: String): Long =
+    parseEpochMillisOrNull(raw) ?: System.currentTimeMillis() + 3600_000L
+
+private fun parseEpochMillisOrNull(raw: String): Long? = runCatching {
+    OffsetDateTime.parse(raw).toInstant().toEpochMilli()
+}.getOrElse {
+    runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull()
+}

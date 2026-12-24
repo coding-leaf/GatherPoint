@@ -2,6 +2,7 @@ package com.gatherpoint.mvp
 
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -11,29 +12,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
@@ -52,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,30 +56,45 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.gatherpoint.mvp.core.database.LocalSessionEntity
+import com.gatherpoint.mvp.core.network.BatchParticipantsRequest
+import com.gatherpoint.mvp.core.network.CreateSessionRequest
+import com.gatherpoint.mvp.core.network.HardAvoidTag
 import com.gatherpoint.mvp.core.network.HealthResponse
+import com.gatherpoint.mvp.core.network.ParticipantSource
+import com.gatherpoint.mvp.core.network.ParticipantUpsertRequest
+import com.gatherpoint.mvp.core.network.SessionMode
+import com.gatherpoint.mvp.core.network.TimeSlot
+import com.gatherpoint.mvp.core.network.TravelMode
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.DangerFg
 import com.gatherpoint.mvp.core.ui.GatherPointTheme
-import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
-import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
-import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
-import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.di.AppContainer
+import com.gatherpoint.mvp.feature.assistant.AssistantScreen
+import com.gatherpoint.mvp.feature.footprint.FootprintScreen
+import com.gatherpoint.mvp.feature.footprint.decodeSquadMembers
+import com.gatherpoint.mvp.feature.party.PartyScreen
+import com.gatherpoint.mvp.feature.travel.TravelScreen
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 private enum class MainTab(
     val route: String,
@@ -130,18 +139,19 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun GatherPointShell(container: AppContainer) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.TRAVEL) }
     var connectionState by remember { mutableStateOf<ConnectionState>(ConnectionState.Idle) }
     var showServerDialog by remember { mutableStateOf(false) }
 
+    // Cross-tab handoff state
+    var pendingDestination by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var assistantInitialSubTab by rememberSaveable { mutableIntStateOf(0) }
+
     val serverBaseUrl by container.serverBaseUrl.collectAsState()
     val lastCity by container.lastCity.collectAsState()
-    val activeSessionId by container.activeSessionId.collectAsState()
-    val localSessions by container.dao.observeLocalSessions().collectAsState(initial = emptyList())
-    val footprints by container.dao.observeFootprints().collectAsState(initial = emptyList())
-    val squads by container.dao.observeSquads().collectAsState(initial = emptyList())
-
-    val scope = rememberCoroutineScope()
 
     val checkConnection: () -> Unit = {
         scope.launch {
@@ -218,56 +228,160 @@ private fun GatherPointShell(container: AppContainer) {
         ) {
             ShellTopBar(
                 tab = selectedTab,
-                city = lastCity,
                 connectionState = connectionState,
                 onOpenServerDialog = { showServerDialog = true },
             )
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
             ) {
                 when (selectedTab) {
                     MainTab.TRAVEL -> {
-                        item {
-                            TravelPlaceholderSection(
-                                city = lastCity,
-                                connectionState = connectionState,
-                                onRetryConnection = checkConnection,
-                                onGoParty = { selectedTab = MainTab.PARTY },
-                            )
-                        }
+                        TravelScreen(
+                            container = container,
+                            onInviteToParty = { city, destName ->
+                                pendingDestination = city to destName
+                                selectedTab = MainTab.PARTY
+                            },
+                        )
                     }
 
                     MainTab.PARTY -> {
-                        item {
-                            PartyPlaceholderSection(
-                                sessionCount = localSessions.size,
-                                hasActiveSession = activeSessionId != null,
-                                onOpenAssistant = { selectedTab = MainTab.ASSISTANT },
-                            )
-                        }
+                        PartyScreen(
+                            container = container,
+                            pendingDestination = pendingDestination,
+                            onConsumePendingDestination = { pendingDestination = null },
+                            onNavigateToMenuScanner = {
+                                assistantInitialSubTab = 1
+                                selectedTab = MainTab.ASSISTANT
+                            },
+                            onNavigateToFootprint = {
+                                selectedTab = MainTab.FOOTPRINT
+                            },
+                        )
                     }
 
                     MainTab.ASSISTANT -> {
-                        item {
-                            AssistantPlaceholderSection(
-                                connectionState = connectionState,
-                                onOpenServerDialog = { showServerDialog = true },
-                            )
-                        }
+                        AssistantScreen(
+                            container = container,
+                            initialSubTab = assistantInitialSubTab,
+                            onSubTabConsumed = { assistantInitialSubTab = 0 },
+                            onJumpToPartySession = { sessionId ->
+                                scope.launch {
+                                    container.setActiveSession(sessionId)
+                                    selectedTab = MainTab.PARTY
+                                }
+                            },
+                        )
                     }
 
                     MainTab.FOOTPRINT -> {
-                        item {
-                            FootprintPlaceholderSection(
-                                footprintCount = footprints.size,
-                                squadCount = squads.size,
-                                sessionCount = localSessions.size,
-                                onGoParty = { selectedTab = MainTab.PARTY },
-                            )
-                        }
+                        FootprintScreen(
+                            container = container,
+                            onQuickStartSquad = { squadId ->
+                                scope.launch {
+                                    val squad = container.dao.getSquad(squadId)
+                                    if (squad == null) {
+                                        selectedTab = MainTab.PARTY
+                                        return@launch
+                                    }
+                                    val activeMembers = decodeSquadMembers(squad.membersJson)
+                                        .filter { it.isActive }
+                                    if (activeMembers.isEmpty()) {
+                                        Toast.makeText(context, "请先勾选至少 1 位参与成员", Toast.LENGTH_SHORT).show()
+                                        return@launch
+                                    }
+                                    val zone = ZoneId.systemDefault()
+                                    val now = OffsetDateTime.now(zone)
+                                    val eveningTarget = now
+                                        .withHour(18)
+                                        .withMinute(30)
+                                        .truncatedTo(ChronoUnit.MINUTES)
+                                        .let { if (it.isBefore(now)) it.plusDays(1) else it }
+                                        .toString()
+
+                                    val createResult = runCatching {
+                                        val created = container.api.createSession(
+                                            CreateSessionRequest(
+                                                title = squad.squadName,
+                                                city = lastCity,
+                                                targetTime = eveningTarget,
+                                                timeSlot = TimeSlot.DINNER,
+                                                mode = SessionMode.COMBO,
+                                            ),
+                                        )
+                                        val batchPayload = activeMembers.map { member ->
+                                            val mode = runCatching {
+                                                TravelMode.valueOf(member.travelMode)
+                                            }.getOrDefault(TravelMode.TRANSIT)
+                                            val avoids = member.hardAvoids.mapNotNull { raw ->
+                                                runCatching { HardAvoidTag.valueOf(raw) }.getOrNull()
+                                            }
+                                            ParticipantUpsertRequest(
+                                                nickname = member.nickname,
+                                                originName = member.originName,
+                                                originGcj02Lat = member.originLat,
+                                                originGcj02Lng = member.originLng,
+                                                travelMode = mode,
+                                                budgetMax = member.budgetMax,
+                                                hardAvoidTags = avoids,
+                                                isActive = true,
+                                                source = ParticipantSource.MANUAL,
+                                            )
+                                        }
+                                        container.api.batchAddParticipants(
+                                            sessionId = created.session.sessionId,
+                                            organizerToken = created.organizerToken,
+                                            request = BatchParticipantsRequest(
+                                                replaceExisting = false,
+                                                participants = batchPayload,
+                                            ),
+                                        )
+                                        val nowIso = now.toString()
+                                        container.dao.upsertLocalSession(
+                                            LocalSessionEntity(
+                                                sessionId = created.session.sessionId,
+                                                shareCode = created.session.shareCode,
+                                                joinUrl = created.session.joinUrl,
+                                                organizerToken = created.organizerToken,
+                                                title = created.session.title,
+                                                city = created.session.city,
+                                                targetTime = created.session.targetTime,
+                                                timeSlot = created.session.timeSlot.name,
+                                                mode = created.session.mode.name,
+                                                status = created.session.status.name,
+                                                lastOpenedAt = nowIso,
+                                                createdAt = created.session.createdAt,
+                                                updatedAt = created.session.updatedAt,
+                                            ),
+                                        )
+                                        container.setActiveSession(created.session.sessionId)
+                                        created.session.sessionId
+                                    }
+
+                                    createResult.onSuccess {
+                                        Toast.makeText(
+                                            context,
+                                            "已按「${squad.squadName}」创建新局（${activeMembers.size} 人）",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        selectedTab = MainTab.PARTY
+                                    }.onFailure {
+                                        Toast.makeText(
+                                            context,
+                                            "暂未连上服务，已切到聚点大厅，连网后可重试",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        selectedTab = MainTab.PARTY
+                                    }
+                                }
+                            },
+                            onJumpToPartyLobby = {
+                                selectedTab = MainTab.PARTY
+                            },
+                        )
                     }
                 }
             }
@@ -279,12 +393,9 @@ private fun GatherPointShell(container: AppContainer) {
             initialUrl = serverBaseUrl,
             connectionState = connectionState,
             onDismiss = { showServerDialog = false },
-            onSaveAndCheck = { newUrl ->
+            onSaveAndCheck = { normalizedUrl ->
                 scope.launch {
-                    val trimmed = newUrl.trim().trimEnd('/')
-                    if (trimmed.isNotEmpty()) {
-                        container.setServerBaseUrl(trimmed)
-                    }
+                    container.setServerBaseUrl(normalizedUrl)
                     connectionState = ConnectionState.Checking
                     connectionState = runCatching { container.api.getHealth() }
                         .fold(
@@ -304,7 +415,6 @@ private fun GatherPointShell(container: AppContainer) {
 @Composable
 private fun ShellTopBar(
     tab: MainTab,
-    city: String,
     connectionState: ConnectionState,
     onOpenServerDialog: () -> Unit,
 ) {
@@ -318,7 +428,7 @@ private fun ShellTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 8.dp),
+            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -327,7 +437,7 @@ private fun ShellTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = if (tab == MainTab.TRAVEL) city else stringResource(tab.labelRes),
+                text = stringResource(tab.labelRes),
                 style = MaterialTheme.typography.titleLarge,
                 color = TextPrimary,
                 maxLines = 1,
@@ -359,277 +469,6 @@ private fun ShellTopBar(
 }
 
 @Composable
-private fun TravelPlaceholderSection(
-    city: String,
-    connectionState: ConnectionState,
-    onRetryConnection: () -> Unit,
-    onGoParty: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PorcelainCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = city,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = when (connectionState) {
-                            is ConnectionState.Connected -> "服务已就绪，可查实时天气与出行比价"
-                            ConnectionState.Checking -> "正在确认服务连接状态"
-                            is ConnectionState.Failed -> "暂未连上服务，点击右上角状态可修改地址"
-                            ConnectionState.Idle -> "点击下方按钮检查服务连接"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                    )
-                }
-                MissingPhotoPlaceholder(
-                    icon = Icons.Rounded.LocationOn,
-                    size = 48.dp,
-                    iconSize = 24.dp,
-                )
-            }
-
-            if (connectionState is ConnectionState.Connected) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    WarmPill(
-                        text = if (connectionState.health.weatherConfigured) "天气就绪" else "天气待配置",
-                        tone = if (connectionState.health.weatherConfigured) WarmPillTone.Safe else WarmPillTone.Warn,
-                    )
-                    WarmPill(
-                        text = if (connectionState.health.llmConfigured) "助手就绪" else "助手待配置",
-                        tone = if (connectionState.health.llmConfigured) WarmPillTone.Safe else WarmPillTone.Warn,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SecondaryActionButton(
-                    text = "检查连接",
-                    onClick = onRetryConnection,
-                    leadingIcon = Icons.Rounded.Refresh,
-                    modifier = Modifier.weight(1f),
-                )
-                PrimaryActionButton(
-                    text = "去聚点",
-                    onClick = onGoParty,
-                    modifier = Modifier.weight(1.25f),
-                )
-            }
-        }
-
-        PorcelainCard {
-            Text(
-                text = "同城出行与周边便民",
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "实时降雨提醒、公共交通与打车对比、停车场及 24 小时药店入口将在此呈现。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PartyPlaceholderSection(
-    sessionCount: Int,
-    hasActiveSession: Boolean,
-    onOpenAssistant: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PorcelainCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MissingPhotoPlaceholder(
-                    icon = Icons.Rounded.Restaurant,
-                    size = 56.dp,
-                    iconSize = 26.dp,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "3–8 人众意聚会",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (sessionCount > 0) {
-                            "本机已记录 $sessionCount 场聚会"
-                        } else {
-                            "还没有聚会记录"
-                        },
-                        style = MaterialTheme.typography.bodyMedium.tabularNums(),
-                        color = TextSecondary,
-                    )
-                }
-                if (hasActiveSession) {
-                    WarmPill(text = "进行中", tone = WarmPillTone.Brand)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WarmPill(text = "只吃正餐", tone = WarmPillTone.Subtle)
-                WarmPill(text = "正餐 + 室内续摊", tone = WarmPillTone.Safe)
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            SecondaryActionButton(
-                text = "先问 AI 助手",
-                onClick = onOpenAssistant,
-                leadingIcon = Icons.Rounded.AutoAwesome,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun AssistantPlaceholderSection(
-    connectionState: ConnectionState,
-    onOpenServerDialog: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PorcelainCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MissingPhotoPlaceholder(
-                    icon = Icons.Rounded.AutoAwesome,
-                    size = 56.dp,
-                    iconSize = 26.dp,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "本地生活与点菜参谋",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (connectionState is ConnectionState.Connected && connectionState.health.llmConfigured) {
-                            "智能对话与拍菜单服务已就绪"
-                        } else {
-                            "连接服务后可使用生活问答与拍菜单"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WarmPill(text = "生活对话", tone = WarmPillTone.Brand)
-                WarmPill(
-                    text = "拍菜单",
-                    tone = WarmPillTone.Subtle,
-                    leadingIcon = Icons.Rounded.CameraAlt,
-                )
-            }
-
-            if (connectionState !is ConnectionState.Connected) {
-                Spacer(modifier = Modifier.height(14.dp))
-                SecondaryActionButton(
-                    text = "设置服务地址",
-                    onClick = onOpenServerDialog,
-                    leadingIcon = Icons.Rounded.Settings,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FootprintPlaceholderSection(
-    footprintCount: Int,
-    squadCount: Int,
-    sessionCount: Int,
-    onGoParty: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PorcelainCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                FootprintStatItem(value = footprintCount.toString(), label = "场足迹")
-                FootprintStatItem(value = squadCount.toString(), label = "组搭子")
-                FootprintStatItem(value = sessionCount.toString(), label = "场记录")
-            }
-        }
-
-        PorcelainCard {
-            Text(
-                text = if (footprintCount == 0) "还没有聚会足迹" else "已归档的聚会与常聚搭子",
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "定案超过 12 小时的聚会自动留存在本机，离线也可随时查看。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-            PrimaryActionButton(
-                text = "前往聚点",
-                onClick = onGoParty,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun FootprintStatItem(
-    value: String,
-    label: String,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.widthIn(min = 72.dp),
-    ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge.tabularNums(),
-            color = TextPrimary,
-            fontWeight = FontWeight.ExtraBold,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = TextMuted,
-        )
-    }
-}
-
-@Composable
 private fun ServerAddressDialog(
     initialUrl: String,
     connectionState: ConnectionState,
@@ -637,6 +476,7 @@ private fun ServerAddressDialog(
     onSaveAndCheck: (String) -> Unit,
 ) {
     var draftUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var validationError by remember(initialUrl) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -652,8 +492,12 @@ private fun ServerAddressDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = draftUrl,
-                    onValueChange = { draftUrl = it },
+                    onValueChange = {
+                        draftUrl = it
+                        validationError = null
+                    },
                     singleLine = true,
+                    isError = validationError != null,
                     placeholder = { Text("http://10.0.2.2:8000") },
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -661,9 +505,18 @@ private fun ServerAddressDialog(
                         unfocusedContainerColor = BgSubtle,
                         focusedBorderColor = BrandPrimary,
                         unfocusedBorderColor = Color.Transparent,
+                        errorBorderColor = DangerFg,
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                if (validationError != null) {
+                    Text(
+                        text = validationError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DangerFg,
+                    )
+                }
 
                 val statusText = when (connectionState) {
                     ConnectionState.Idle -> null
@@ -679,7 +532,7 @@ private fun ServerAddressDialog(
                     is ConnectionState.Failed -> "无法连接：${connectionState.message}"
                 }
 
-                if (statusText != null) {
+                if (statusText != null && validationError == null) {
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.bodySmall,
@@ -695,7 +548,16 @@ private fun ServerAddressDialog(
         confirmButton = {
             PrimaryActionButton(
                 text = "保存并检查",
-                onClick = { onSaveAndCheck(draftUrl) },
+                onClick = {
+                    val trimmed = draftUrl.trim().trimEnd('/')
+                    val parsed = trimmed.toHttpUrlOrNull()
+                    if (parsed == null || (parsed.scheme != "http" && parsed.scheme != "https")) {
+                        validationError = "请输入有效的服务地址（以 http:// 或 https:// 开头）"
+                    } else {
+                        validationError = null
+                        onSaveAndCheck(trimmed)
+                    }
+                },
             )
         },
         dismissButton = {

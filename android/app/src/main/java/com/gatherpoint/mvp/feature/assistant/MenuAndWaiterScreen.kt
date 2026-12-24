@@ -1,0 +1,1086 @@
+package com.gatherpoint.mvp.feature.assistant
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.BitmapFactory
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestaurantMenu
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import com.gatherpoint.mvp.core.database.LocalSessionEntity
+import com.gatherpoint.mvp.core.network.EphemeralImageEncoder
+import com.gatherpoint.mvp.core.network.GatherPointJson
+import com.gatherpoint.mvp.core.network.HardAvoidTag
+import com.gatherpoint.mvp.core.network.MenuAnalyzeMode
+import com.gatherpoint.mvp.core.network.MenuAnalyzeResponse
+import com.gatherpoint.mvp.core.network.MenuBucket
+import com.gatherpoint.mvp.core.network.MenuDishItem
+import com.gatherpoint.mvp.core.network.WaiterCardSummary
+import com.gatherpoint.mvp.core.ui.BgCanvas
+import com.gatherpoint.mvp.core.ui.BgSubtle
+import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BrandPrimary
+import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.DangerBg
+import com.gatherpoint.mvp.core.ui.DangerFg
+import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
+import com.gatherpoint.mvp.core.ui.PorcelainCard
+import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.SafeBg
+import com.gatherpoint.mvp.core.ui.SafeFg
+import com.gatherpoint.mvp.core.ui.SecondaryActionButton
+import com.gatherpoint.mvp.core.ui.TextMuted
+import com.gatherpoint.mvp.core.ui.TextPrimary
+import com.gatherpoint.mvp.core.ui.TextSecondary
+import com.gatherpoint.mvp.core.ui.WaiterAlert
+import com.gatherpoint.mvp.core.ui.WaiterAlertBg
+import com.gatherpoint.mvp.core.ui.WaiterBg
+import com.gatherpoint.mvp.core.ui.WaiterFg
+import com.gatherpoint.mvp.core.ui.WarmPill
+import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.WarnBg
+import com.gatherpoint.mvp.core.ui.WarnFg
+import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.di.AppContainer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import java.io.IOException
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MenuScannerTab(container: AppContainer) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val activeSessionId by container.activeSessionId.collectAsState()
+    var activeSession by remember { mutableStateOf<LocalSessionEntity?>(null) }
+    var sessionGuestCount by remember { mutableStateOf<Int?>(null) }
+    var sessionAvoidTags by remember { mutableStateOf<List<HardAvoidTag>>(emptyList()) }
+
+    var modeName by rememberSaveable { mutableStateOf(MenuAnalyzeMode.SESSION.name) }
+    val selectedMode = if (modeName == MenuAnalyzeMode.SOLO.name) MenuAnalyzeMode.SOLO else MenuAnalyzeMode.SESSION
+    var soloAvoidTags by remember { mutableStateOf<Set<HardAvoidTag>>(emptySet()) }
+
+    var selectedBucket by rememberSaveable { mutableStateOf(MenuBucket.AVOID) }
+    var analysisResult by remember { mutableStateOf<MenuAnalyzeResponse?>(null) }
+    var lastMenuBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var menuPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var isAnalyzing by remember { mutableStateOf(false) }
+    var analyzeError by remember { mutableStateOf<String?>(null) }
+    var showWaiterCard by remember { mutableStateOf(false) }
+
+    // Load active session entity from local DB and fetch live guest/avoid summary best-effort
+    LaunchedEffect(activeSessionId) {
+        val sid = activeSessionId
+        if (sid.isNullOrBlank()) {
+            activeSession = null
+            sessionGuestCount = null
+            sessionAvoidTags = emptyList()
+            return@LaunchedEffect
+        }
+        val local = withContext(Dispatchers.IO) {
+            container.dao.getLocalSession(sid)
+        }
+        activeSession = local
+        if (local != null) {
+            runCatching {
+                container.api.getSessionDetail(local.sessionId, local.organizerToken)
+            }.onSuccess { detail ->
+                val activeMembers = detail.participants.filter { it.isActive }
+                sessionGuestCount = activeMembers.size.coerceAtLeast(1)
+                sessionAvoidTags = activeMembers.flatMap { it.hardAvoidTags }.distinct()
+            }
+        }
+    }
+
+    fun runMenuAnalysis(jpegBytes: ByteArray) {
+        val sessionSnapshot = activeSession
+        if (selectedMode == MenuAnalyzeMode.SESSION && sessionSnapshot == null) {
+            Toast.makeText(context, "当前没有进行中的聚会，请先建局或切到单人点菜", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch {
+            isAnalyzing = true
+            analyzeError = null
+            runCatching {
+                val deviceId = container.getOrEnsureDeviceId()
+                val imagePart = EphemeralImageEncoder.toImageMultipartPart(jpegBytes)
+                if (selectedMode == MenuAnalyzeMode.SESSION && sessionSnapshot != null) {
+                    container.api.analyzeMenuPhoto(
+                        deviceId = deviceId,
+                        image = imagePart,
+                        mode = EphemeralImageEncoder.toTextRequestBody(MenuAnalyzeMode.SESSION.name),
+                        sessionId = EphemeralImageEncoder.toTextRequestBody(sessionSnapshot.sessionId),
+                        guestCount = sessionGuestCount?.let {
+                            EphemeralImageEncoder.toTextRequestBody(it.toString())
+                        },
+                        organizerToken = sessionSnapshot.organizerToken,
+                    )
+                } else {
+                    val tagsJson = GatherPointJson.encodeToString(soloAvoidTags.toList())
+                    container.api.analyzeMenuPhoto(
+                        deviceId = deviceId,
+                        image = imagePart,
+                        mode = EphemeralImageEncoder.toTextRequestBody(MenuAnalyzeMode.SOLO.name),
+                        hardAvoidTagsJson = EphemeralImageEncoder.toTextRequestBody(tagsJson),
+                        guestCount = EphemeralImageEncoder.toTextRequestBody("1"),
+                    )
+                }
+            }.onSuccess { response ->
+                analysisResult = response
+                // Auto-focus first non-empty bucket starting from warnings
+                val avoidCount = response.dishes.count { it.bucket == MenuBucket.AVOID }
+                val adjustCount = response.dishes.count { it.bucket == MenuBucket.ADJUST }
+                selectedBucket = when {
+                    avoidCount > 0 -> MenuBucket.AVOID
+                    adjustCount > 0 -> MenuBucket.ADJUST
+                    else -> MenuBucket.SAFE
+                }
+            }.onFailure { err ->
+                analyzeError = when (err) {
+                    is IOException -> "网络连接不稳，请重试"
+                    else -> err.message?.takeIf { it.isNotBlank() && it.length < 40 }
+                        ?: "菜单识别失败，请重试"
+                }
+            }
+            isAnalyzing = false
+        }
+    }
+
+    val menuPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isAnalyzing = true
+            analyzeError = null
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    EphemeralImageEncoder.encodeUriToJpegBytes(context.contentResolver, uri)
+                }
+            }.onSuccess { bytes ->
+                lastMenuBytes = bytes
+                menuPreviewBitmap = withContext(Dispatchers.Default) {
+                    runCatching {
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    }.getOrNull()
+                }
+                isAnalyzing = false
+                runMenuAnalysis(bytes)
+            }.onFailure { err ->
+                isAnalyzing = false
+                analyzeError = err.message?.takeIf { it.isNotBlank() } ?: "无法读取菜单图片"
+            }
+        }
+    }
+
+    // Build fallback waiter card from selected avoid tags so card works even before photo scan
+    val effectiveWaiterCard: WaiterCardSummary? = remember(
+        analysisResult,
+        selectedMode,
+        sessionGuestCount,
+        sessionAvoidTags,
+        soloAvoidTags,
+    ) {
+        analysisResult?.waiterCard ?: run {
+            val tags = if (selectedMode == MenuAnalyzeMode.SESSION) sessionAvoidTags else soloAvoidTags.toList()
+            val guestCount = if (selectedMode == MenuAnalyzeMode.SESSION) sessionGuestCount ?: 1 else 1
+            if (tags.isEmpty()) null else WaiterCardSummary(
+                guestCount = guestCount,
+                headline = "请留意以下忌口",
+                hardAvoidLabels = tags.map(::hardAvoidLabel),
+                adjustNotes = emptyList(),
+                avoidDishNames = emptyList(),
+            )
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 6.dp,
+                bottom = 96.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Mode toggle: 当前局 | 单人点菜
+            item {
+                MenuModeToggle(
+                    selectedMode = selectedMode,
+                    sessionLabel = activeSession?.let {
+                        val count = sessionGuestCount
+                        if (count != null) "当前 ${count} 人局" else "当前局"
+                    } ?: "当前局",
+                    onSelectMode = { mode ->
+                        modeName = mode.name
+                        analyzeError = null
+                    },
+                )
+            }
+
+            // Mode context card + upload button
+            item {
+                if (selectedMode == MenuAnalyzeMode.SESSION && activeSession == null) {
+                    PorcelainCard {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            MissingPhotoPlaceholder(
+                                icon = Icons.Rounded.Groups,
+                                size = 48.dp,
+                                iconSize = 24.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "当前还没有进行中的聚会",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = "在「聚点」页建局后会自动带入全员忌口，也可先用单人点菜。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        SecondaryActionButton(
+                            text = "切到单人点菜",
+                            onClick = { modeName = MenuAnalyzeMode.SOLO.name },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else {
+                    PorcelainCard {
+                        if (selectedMode == MenuAnalyzeMode.SESSION && activeSession != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = activeSession!!.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = buildString {
+                                            append(activeSession!!.city)
+                                            sessionGuestCount?.let { append(" · $it 人") }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                        color = TextSecondary,
+                                    )
+                                }
+                                WarmPill(text = "自动带入忌口", tone = WarmPillTone.Brand)
+                            }
+                            if (sessionAvoidTags.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    sessionAvoidTags.forEach { tag ->
+                                        WarmPill(
+                                            text = hardAvoidLabel(tag),
+                                            tone = WarmPillTone.Danger,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Standalone SOLO mode with optional 6 hard-avoid chip selector
+                            Text(
+                                text = "可选忌口（可不选）",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                HardAvoidTag.entries.forEach { tag ->
+                                    val selected = tag in soloAvoidTags
+                                    Surface(
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 40.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable(role = Role.Checkbox) {
+                                                soloAvoidTags = if (selected) {
+                                                    soloAvoidTags - tag
+                                                } else {
+                                                    soloAvoidTags + tag
+                                                }
+                                            },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (selected) BrandTint else BgSubtle,
+                                        border = if (selected) BorderStroke(1.5.dp, BrandPrimary) else null,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = hardAvoidLabel(tag),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (selected) BrandPrimary else TextPrimary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (menuPreviewBitmap != null) {
+                                Image(
+                                    bitmap = menuPreviewBitmap!!,
+                                    contentDescription = "已选菜单预览",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                )
+                            }
+                            PrimaryActionButton(
+                                text = when {
+                                    isAnalyzing -> "正在识别菜单…"
+                                    analysisResult != null -> "换一张菜单重新分析"
+                                    else -> "拍/选菜单照片分析"
+                                },
+                                enabled = !isAnalyzing,
+                                leadingIcon = Icons.Rounded.CameraAlt,
+                                onClick = {
+                                    menuPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        if (isAnalyzing) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = BrandPrimary,
+                                )
+                                Text(
+                                    text = "正在逐道核对菜品与忌口，原图不会留存",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Inline error with retry
+            if (!analyzeError.isNullOrBlank()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = DangerBg,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = DangerFg,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = analyzeError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DangerFg,
+                                modifier = Modifier.weight(1f),
+                            )
+                            val retryBytes = lastMenuBytes
+                            if (retryBytes != null) {
+                                Surface(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 40.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(role = Role.Button) { runMenuAnalysis(retryBytes) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = BgSurface,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = DangerFg,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = "重试",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = DangerFg,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Honest partial read / fallback banner + 3-bucket filter + dish cards
+            val result = analysisResult
+            if (result != null) {
+                if (result.degradations.isNotEmpty()) {
+                    item {
+                        WarmPill(
+                            text = "部分菜品未能完整看清，价格与辣度建议下单时核实",
+                            tone = WarmPillTone.Warn,
+                        )
+                    }
+                }
+
+                val avoidDishes = result.dishes.filter { it.bucket == MenuBucket.AVOID }
+                val adjustDishes = result.dishes.filter { it.bucket == MenuBucket.ADJUST }
+                val safeDishes = result.dishes.filter { it.bucket == MenuBucket.SAFE }
+
+                item {
+                    BucketFilterBar(
+                        selected = selectedBucket,
+                        avoidCount = avoidDishes.size,
+                        adjustCount = adjustDishes.size,
+                        safeCount = safeDishes.size,
+                        onSelect = { selectedBucket = it },
+                    )
+                }
+
+                val displayedDishes = when (selectedBucket) {
+                    MenuBucket.AVOID -> avoidDishes
+                    MenuBucket.ADJUST -> adjustDishes
+                    MenuBucket.SAFE -> safeDishes
+                }
+
+                if (displayedDishes.isEmpty()) {
+                    item {
+                        PorcelainCard {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RestaurantMenu,
+                                    contentDescription = null,
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = "这一栏暂无菜品",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(displayedDishes) { dish ->
+                        MenuDishCard(dish = dish)
+                    }
+                }
+            }
+        }
+
+        // Sticky bottom CTA with soft canvas gradient fade
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        0f to BgCanvas.copy(alpha = 0f),
+                        0.32f to BgCanvas,
+                        1f to BgCanvas,
+                    ),
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            PrimaryActionButton(
+                text = "全屏大字 · 服务员忌口卡",
+                leadingIcon = Icons.Rounded.Visibility,
+                enabled = effectiveWaiterCard != null,
+                onClick = { showWaiterCard = true },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    if (showWaiterCard && effectiveWaiterCard != null) {
+        WaiterDietaryCardDialog(
+            card = effectiveWaiterCard,
+            onDismiss = { showWaiterCard = false },
+        )
+    }
+}
+
+@Composable
+private fun MenuModeToggle(
+    selectedMode: MenuAnalyzeMode,
+    sessionLabel: String,
+    onSelectMode: (MenuAnalyzeMode) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(BgSubtle, RoundedCornerShape(999.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        listOf(
+            MenuAnalyzeMode.SESSION to sessionLabel,
+            MenuAnalyzeMode.SOLO to "单人点菜",
+        ).forEach { (mode, label) ->
+            val selected = mode == selectedMode
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 40.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(role = Role.Tab) { onSelectMode(mode) },
+                shape = RoundedCornerShape(999.dp),
+                color = if (selected) BgSurface else Color.Transparent,
+                shadowElevation = if (selected) 2.dp else 0.dp,
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) BrandPrimary else TextSecondary,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BucketFilterBar(
+    selected: MenuBucket,
+    avoidCount: Int,
+    adjustCount: Int,
+    safeCount: Int,
+    onSelect: (MenuBucket) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        BucketTabChip(
+            label = "忌口避雷",
+            count = avoidCount,
+            selected = selected == MenuBucket.AVOID,
+            activeBg = DangerBg,
+            activeFg = DangerFg,
+            onClick = { onSelect(MenuBucket.AVOID) },
+            modifier = Modifier.weight(1f),
+        )
+        BucketTabChip(
+            label = "需嘱微调",
+            count = adjustCount,
+            selected = selected == MenuBucket.ADJUST,
+            activeBg = WarnBg,
+            activeFg = WarnFg,
+            onClick = { onSelect(MenuBucket.ADJUST) },
+            modifier = Modifier.weight(1f),
+        )
+        BucketTabChip(
+            label = "放心推荐",
+            count = safeCount,
+            selected = selected == MenuBucket.SAFE,
+            activeBg = SafeBg,
+            activeFg = SafeFg,
+            onClick = { onSelect(MenuBucket.SAFE) },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun BucketTabChip(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    activeBg: Color,
+    activeFg: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Tab, onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) activeBg else BgSurface,
+        border = if (selected) BorderStroke(1.5.dp, activeFg) else null,
+        shadowElevation = if (selected) 0.dp else 1.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) activeFg else TextPrimary,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Text(
+                text = "$count 道",
+                style = MaterialTheme.typography.labelMedium.tabularNums(),
+                color = if (selected) activeFg else TextMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MenuDishCard(dish: MenuDishItem) {
+    val (accentIcon, accentColor, noteBg) = when (dish.bucket) {
+        MenuBucket.AVOID -> Triple(Icons.Rounded.Block, DangerFg, DangerBg)
+        MenuBucket.ADJUST -> Triple(Icons.Rounded.Tune, WarnFg, WarnBg)
+        MenuBucket.SAFE -> Triple(Icons.Rounded.CheckCircle, SafeFg, SafeBg)
+    }
+    val honestPrice = dish.priceDisplay.ifBlank { "待核实" }
+    val priceUnknown = dish.priceYuan == null || honestPrice == "待核实"
+
+    PorcelainCard(
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        // Row 1: Dish name + honest price
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = accentIcon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = dish.dishName,
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (priceUnknown) BgSubtle else BrandTint,
+            ) {
+                Text(
+                    text = honestPrice,
+                    style = MaterialTheme.typography.labelMedium.tabularNums(),
+                    color = if (priceUnknown) TextMuted else BrandPrimary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
+
+        // Foreign dish translation line (when present)
+        if (!dish.translatedName.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "译：${dish.translatedName}",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Row 2: Concise reason
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = dish.reason,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        // Optional waiter instruction note
+        if (!dish.waiterInstruction.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(noteBg, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "嘱咐：${dish.waiterInstruction}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accentColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen high-contrast Obsidian Waiter Dietary Card:
+ * Locked to `#111111` background, `#FFFFFF` large `32.sp` bold dietary text,
+ * `#EF4444` alert borders on `#2A1215` cards, auto-boosting screen brightness
+ * to `0.9f` on open and strictly restoring original brightness in `onDispose`.
+ */
+@Composable
+private fun WaiterDietaryCardDialog(
+    card: WaiterCardSummary,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+
+    DisposableEffect(Unit) {
+        val activityWindow = context.findActivity()?.window
+        val originalActivityBrightness = activityWindow?.attributes?.screenBrightness
+
+        activityWindow?.let { w ->
+            val attrs = w.attributes
+            attrs.screenBrightness = 0.9f
+            w.attributes = attrs
+        }
+
+        onDispose {
+            activityWindow?.let { w ->
+                if (originalActivityBrightness != null) {
+                    val attrs = w.attributes
+                    attrs.screenBrightness = originalActivityBrightness
+                    w.attributes = attrs
+                }
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        val dialogView = LocalView.current
+        DisposableEffect(dialogView) {
+            val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
+            val originalDialogBrightness = dialogWindow?.attributes?.screenBrightness
+            dialogWindow?.let { w ->
+                val attrs = w.attributes
+                attrs.screenBrightness = 0.9f
+                w.attributes = attrs
+            }
+            onDispose {
+                dialogWindow?.let { w ->
+                    if (originalDialogBrightness != null) {
+                        val attrs = w.attributes
+                        attrs.screenBrightness = originalDialogBrightness
+                        w.attributes = attrs
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(WaiterBg)
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+        ) {
+            // Top bar: guest count + close
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = WaiterAlertBg,
+                    border = BorderStroke(1.5.dp, WaiterAlert),
+                ) {
+                    Text(
+                        text = "${card.guestCount} 人用餐",
+                        style = MaterialTheme.typography.titleMedium.tabularNums(),
+                        color = WaiterFg,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(Color(0xFF262626), RoundedCornerShape(999.dp)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭服务员忌口卡",
+                        tint = WaiterFg,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    text = card.headline.ifBlank { "请特别注意忌口" },
+                    fontSize = 32.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = WaiterFg,
+                )
+
+                // Hard avoid alert cards (#2A1215 fill + #EF4444 border)
+                if (card.hardAvoidLabels.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        card.hardAvoidLabels.forEach { label ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = WaiterAlertBg,
+                                border = BorderStroke(2.dp, WaiterAlert),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Block,
+                                        contentDescription = null,
+                                        tint = WaiterAlert,
+                                        modifier = Modifier.size(30.dp),
+                                    )
+                                    Text(
+                                        text = label,
+                                        fontSize = 32.sp,
+                                        lineHeight = 38.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = WaiterFg,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Dishes to avoid
+                if (card.avoidDishNames.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = WaiterAlertBg,
+                        border = BorderStroke(1.5.dp, WaiterAlert),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "请避开以下菜品",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = WaiterAlert,
+                            )
+                            Text(
+                                text = card.avoidDishNames.joinToString("、"),
+                                fontSize = 24.sp,
+                                lineHeight = 32.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = WaiterFg,
+                            )
+                        }
+                    }
+                }
+
+                // Kitchen adjustment instructions
+                if (card.adjustNotes.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF1F1F1F),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "请后厨协助调整",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFCD34D),
+                            )
+                            card.adjustNotes.forEach { note ->
+                                Text(
+                                    text = "• $note",
+                                    fontSize = 22.sp,
+                                    lineHeight = 30.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WaiterFg,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Prominent close & restore brightness button
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(role = Role.Button, onClick = onDismiss),
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF262626),
+            ) {
+                Box(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "关闭并返回（恢复亮度）",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = WaiterFg,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
