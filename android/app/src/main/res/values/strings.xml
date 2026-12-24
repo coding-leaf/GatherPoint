@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">聚点</string>
+    <string name="tab_travel">出行</string>
+    <string name="tab_party">聚点</string>
+    <string name="tab_assistant">AI 助手</string>
+    <string name="tab_footprint">足迹</string>
+</resources>

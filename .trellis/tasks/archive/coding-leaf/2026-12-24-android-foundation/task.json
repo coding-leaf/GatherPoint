@@ -1,0 +1,11 @@
+{
+  "slug": "android-foundation",
+  "dirName": "2026-12-24-android-foundation",
+  "title": "Slice 2B — Android 原生工程底座、Room 6 表、网络/SSE 客户端与 4 Tab 骨架（android-foundation）",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-24T04:32:06.111Z",
+  "baseCommit": "93cf2b4dc4d937171b46d40444be199bf8676401",
+  "startedAt": "2026-12-24T04:33:05.916Z",
+  "archivedAt": "2026-12-24T04:45:05.776Z"
+}
