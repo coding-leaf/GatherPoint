@@ -1261,35 +1261,86 @@ class PlanningService:
         avg_lng: float,
         degradations: list[str],
     ) -> list[dict[str, Any]]:
-        hub_ids = await self._fetch_hub_group_poi_ids(
-            city,
-            avg_lat,
-            avg_lng,
-            "HUB",
-            AMAP_TYPES_HUB,
-            radius=4000,
-            degradations=degradations,
-            persist_as_poi=False,
-        )
+        gh5 = encode_geohash(avg_lat, avg_lng, precision=5)
+        cache_key = f"{city.strip()}:{gh5}:HUB"
+        cached = await self.db.get_hub_grid_cache(cache_key, allow_stale=False)
         hubs: list[dict[str, Any]] = []
-        if hub_ids:
-            # hub_ids is stored as serialized dicts or poi_ids when cached as hub grid
-            poi_map = await self._load_poi_map(set(hub_ids))
-            for pid in hub_ids:
-                p = poi_map.get(pid)
-                if p is not None:
-                    hubs.append(
-                        {
-                            "hub_id": str(p["poi_id"]),
-                            "hub_name": str(p["name"]),
-                            "gcj02_lat": float(p["gcj02_lat"]),
-                            "gcj02_lng": float(p["gcj02_lng"]),
-                        }
+        if cached.hit and isinstance(cached.value, list) and cached.value:
+            if isinstance(cached.value[0], dict):
+                for item in cached.value:
+                    if isinstance(item, dict) and item.get("hub_id") and item.get("hub_name"):
+                        hubs.append(
+                            {
+                                "hub_id": str(item["hub_id"]),
+                                "hub_name": str(item["hub_name"]),
+                                "gcj02_lat": float(item["gcj02_lat"]),
+                                "gcj02_lng": float(item["gcj02_lng"]),
+                            }
+                        )
+            else:
+                hub_ids = [str(pid) for pid in cached.value]
+                poi_map = await self._load_poi_map(set(hub_ids))
+                for pid in hub_ids:
+                    p = poi_map.get(pid)
+                    if p is not None:
+                        hubs.append(
+                            {
+                                "hub_id": str(p["poi_id"]),
+                                "hub_name": str(p["name"]),
+                                "gcj02_lat": float(p["gcj02_lat"]),
+                                "gcj02_lng": float(p["gcj02_lng"]),
+                            }
+                        )
+        else:
+            try:
+                raw_pois = await self.amap.search_around(
+                    city=city,
+                    gcj02_lat=avg_lat,
+                    gcj02_lng=avg_lng,
+                    types=AMAP_TYPES_HUB,
+                    radius=4000,
+                    page_size=20,
+                )
+            except GatewayError as exc:
+                if exc.code == ErrorCode.AMAP_QUOTA_EXCEEDED.value:
+                    degradations.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN.value)
+                stale = await self.db.get_hub_grid_cache(cache_key, allow_stale=True)
+                if stale.hit and isinstance(stale.value, list) and stale.value:
+                    degradations.append(DegradationCode.STALE_CACHE_FALLBACK.value)
+                    if isinstance(stale.value[0], dict):
+                        hubs = [
+                            {
+                                "hub_id": str(item["hub_id"]),
+                                "hub_name": str(item["hub_name"]),
+                                "gcj02_lat": float(item["gcj02_lat"]),
+                                "gcj02_lng": float(item["gcj02_lng"]),
+                            }
+                            for item in stale.value
+                            if isinstance(item, dict) and item.get("hub_id") and item.get("hub_name")
+                        ]
+            else:
+                # Never upsert hub POIs (060101|060102) into cached_poi_profiles as DINING.
+                for p in raw_pois:
+                    if p.get("poi_id") and p.get("name"):
+                        hubs.append(
+                            {
+                                "hub_id": str(p["poi_id"]),
+                                "hub_name": str(p["name"]),
+                                "gcj02_lat": float(p["gcj02_lat"]),
+                                "gcj02_lng": float(p["gcj02_lng"]),
+                            }
+                        )
+                if hubs:
+                    await self.db.set_hub_grid_cache(
+                        cache_key,
+                        hubs[:5],  # type: ignore[arg-type]
+                        ttl_seconds=_HUB_GRID_TTL_SECONDS,
                     )
+
         if not hubs:
             hubs.append(
                 {
-                    "hub_id": f"hub_center_{encode_geohash(avg_lat, avg_lng, 5)}",
+                    "hub_id": f"hub_center_{gh5}",
                     "hub_name": f"{city.removesuffix('市')}中心圈",
                     "gcj02_lat": avg_lat,
                     "gcj02_lng": avg_lng,
@@ -1336,9 +1387,10 @@ class PlanningService:
         if not raw_pois:
             return []
 
-        cat_group = group_key if group_key in ("DINING", "ENTERTAINMENT", "LIGHT_SOCIAL") else "DINING"
-        await self._upsert_raw_pois(city, raw_pois, cat_group)
         poi_ids = [str(p["poi_id"]) for p in raw_pois if p.get("poi_id")]
+        if persist_as_poi:
+            cat_group = group_key if group_key in ("DINING", "ENTERTAINMENT", "LIGHT_SOCIAL") else "DINING"
+            await self._upsert_raw_pois(city, raw_pois, cat_group)
         await self.db.set_hub_grid_cache(cache_key, poi_ids, ttl_seconds=_HUB_GRID_TTL_SECONDS)
         return poi_ids
 

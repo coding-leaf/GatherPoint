@@ -752,4 +752,4 @@ def test_openapi_slice_1b_has_19_ops_zero_nullable_zero_votes(tmp_path: Path) ->
         "swapPlanPoi",
         "getAfterPartySuggestions",
     }
-    assert op_ids == expected_ops
+    assert expected_ops.issubset(op_ids), f"Missing Slice 1B ops: {sorted(expected_ops - op_ids)}"

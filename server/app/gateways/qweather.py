@@ -122,8 +122,6 @@ class QWeatherGateway:
         self._owns_client = client is None
         self._client: httpx.AsyncClient | None = client
         self._singleflight = SingleFlight()
-        # Cached preference once confirmed: "v1" (/weatheralert/v1/current) or "v7" (/v7/warning/now)
-        self._alert_path_mode: str = "v1"
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -470,20 +468,7 @@ class QWeatherGateway:
                 )
 
             v1_path = f"/weatheralert/v1/current/{lat:.2f}/{lng:.2f}"
-            v7_path = "/v7/warning/now"
-            v7_params = {"location": f"{lng:.2f},{lat:.2f}"}
-
-            if self._alert_path_mode == "v7":
-                status, payload = await self._request_json(v7_path, v7_params)
-            else:
-                status, payload = await self._request_json(v1_path)
-                if status == 404:
-                    # Fallback once on 404 to legacy /v7/warning/now within quota.
-                    if await self._reserve_weather_quota():
-                        status2, payload2 = await self._request_json(v7_path, v7_params)
-                        if status2 == 200 and payload2 is not None and str(payload2.get("code", "200")) == "200":
-                            self._alert_path_mode = "v7"
-                            status, payload = status2, payload2
+            status, payload = await self._request_json(v1_path)
 
             valid = (
                 status == 200

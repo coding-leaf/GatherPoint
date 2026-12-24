@@ -13,9 +13,12 @@ from uuid import uuid4
 import httpx
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
+from pydantic import TypeAdapter
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.agent.graph import AssistantService
 from app.config import Settings, get_settings
 from app.db.checkpoint import CheckpointStore
 from app.db.database import Database
@@ -23,7 +26,7 @@ from app.gateways import GatewayError
 from app.gateways.amap import AmapGateway
 from app.gateways.deepseek import DeepSeekGateway
 from app.gateways.qweather import QWeatherGateway
-from app.routers import participants, planning, public, sessions
+from app.routers import assistant, participants, planning, public, sessions, travel
 from app.schemas.foundation import (
     CacheMeta,
     ErrorCode,
@@ -35,6 +38,7 @@ from app.schemas.foundation import (
     HealthResponse,
     QuotaStatusItem,
 )
+from app.schemas.travel_ai import AiStreamEvent, AiStreamEventType
 from app.services.planner import PlanningService
 
 logger = logging.getLogger("gatherpoint.api")
@@ -247,10 +251,22 @@ def create_app(
         )
         app_instance.state.planning_service = planning_service
 
+        assistant_service = AssistantService(
+            resolved_settings,
+            db,
+            checkpoint_store,
+            app_instance.state.amap_gateway,
+            app_instance.state.qweather_gateway,
+            app_instance.state.deepseek_gateway,
+        )
+        await assistant_service.init()
+        app_instance.state.assistant_service = assistant_service
+
         try:
             yield
         finally:
             await planning_service.shutdown()
+            await assistant_service.close()
             if owns_client:
                 await client.aclose()
             await checkpoint_store.close()
@@ -408,6 +424,72 @@ def create_app(
     app_instance.include_router(participants.router)
     app_instance.include_router(public.router)
     app_instance.include_router(planning.router)
+    app_instance.include_router(travel.router)
+    app_instance.include_router(assistant.router)
+
+    def custom_openapi() -> dict[str, Any]:
+        if app_instance.openapi_schema:
+            return app_instance.openapi_schema
+        schema = get_openapi(
+            title=app_instance.title,
+            version=app_instance.version,
+            routes=app_instance.routes,
+            openapi_version="3.1.0",
+        )
+        components = schema.setdefault("components", {})
+        security_schemes = components.setdefault("securitySchemes", {})
+        security_schemes.setdefault(
+            "OrganizerTokenAuth",
+            {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-Organizer-Token",
+                "description": "创建聚会局时一次性颁发的团长私匙，存放在组织者 Android 本地 Room。",
+            },
+        )
+        security_schemes.setdefault(
+            "ShareCodeHeaderAuth",
+            {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-Share-Code",
+                "description": "10 位去易混 Base32 公开短码，供免装 H5 调用 /api/v1/geo/search 时鉴权防刷。",
+            },
+        )
+        security_schemes.setdefault(
+            "DeviceIdHeaderAuth",
+            {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-Device-Id",
+                "description": "Android 客户端首次安装生成的 UUIDv4（存 DataStore），用于 Tab 1 Travel、Tab 3 Assistant 及 /api/v1/geo/search 设备级隔离与防刷（配合 Nginx 严格 IP 限流）。缺失或非合法 UUIDv4 时返 401 DEVICE_ID_REQUIRED。",
+            },
+        )
+        # Register SSE union & event-type enum in components.schemas from Pydantic SSOT.
+        comp_schemas = components.setdefault("schemas", {})
+        sse_schema = TypeAdapter(AiStreamEvent).json_schema(ref_template="#/components/schemas/{model}")
+        sse_defs = sse_schema.pop("$defs", {})
+        for def_name, def_body in sse_defs.items():
+            comp_schemas.setdefault(def_name, def_body)
+        comp_schemas.setdefault("AiStreamEvent", sse_schema)
+        comp_schemas.setdefault(
+            "AiStreamEventType",
+            TypeAdapter(AiStreamEventType).json_schema(ref_template="#/components/schemas/{model}"),
+        )
+        stream_content = (
+            schema.get("paths", {})
+            .get("/api/v1/ai/chat/stream", {})
+            .get("post", {})
+            .get("responses", {})
+            .get("200", {})
+            .get("content", {})
+        )
+        if "text/event-stream" in stream_content:
+            stream_content["text/event-stream"]["schema"] = {"$ref": "#/components/schemas/AiStreamEvent"}
+        app_instance.openapi_schema = schema
+        return schema
+
+    app_instance.openapi = custom_openapi
 
     return app_instance
 

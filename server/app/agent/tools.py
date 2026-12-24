@@ -1,0 +1,689 @@
+"""Strictly read-only tools and multimodal vision analyzers for the Tab 3 AI assistant.
+
+Safety guarantees:
+- ZERO direct writes to ``party_sessions`` or ``participant_expectations``.
+- ZERO hallucinated venues: ``poi_cards`` are constructed exclusively from verified Amap POIs.
+- ZERO disk persistence: uploaded images stay strictly in memory and are cleared by callers.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+from uuid import uuid4
+
+from app.db.database import Database
+from app.gateways import GatewayError
+from app.gateways.amap import AmapGateway
+from app.gateways.deepseek import DeepSeekGateway
+from app.gateways.qweather import QWeatherGateway
+from app.schemas.foundation import DegradationCode
+from app.schemas.party import (
+    CategoryGroup,
+    HardAvoidTag,
+    IndoorFlag,
+    ParticipantDraft,
+    PoiDetail,
+    SessionMode,
+    TimeSlot,
+)
+from app.schemas.travel_ai import (
+    AiSessionDraftCard,
+    MenuAnalyzeMode,
+    MenuAnalyzeResponse,
+    MenuBucket,
+    MenuDishItem,
+    ParseChatImageResponse,
+    WaiterCardSummary,
+)
+from app.services.lifecycle import (
+    _fallback_parse_wechat_text,
+    _sanitize_llm_drafts,
+    load_participant_rows,
+)
+
+logger = logging.getLogger(__name__)
+
+HARD_AVOID_LABELS: dict[HardAvoidTag, str] = {
+    HardAvoidTag.NO_SPICY: "不吃辣",
+    HardAvoidTag.NO_SEAFOOD: "海鲜过敏",
+    HardAvoidTag.HALAL: "清真",
+    HardAvoidTag.NO_BEEF_LAMB: "不吃牛羊",
+    HardAvoidTag.VEGETARIAN: "素食",
+    HardAvoidTag.NO_ALCOHOL: "不喝酒",
+}
+
+_VALID_SESSION_MODES = frozenset(m.value for m in SessionMode)
+_VALID_MENU_BUCKETS = frozenset(b.value for b in MenuBucket)
+_PRICE_NUM_RE = re.compile(r"^\d+(?:\.\d{1,2})?$")
+
+_CHAT_IMAGE_SYSTEM_PROMPT = """你是聚点（GatherPoint）的微信群聊截图解析助手。
+请仔细阅读群聊截图中的对话内容，仅提取群聊里真实出现的成员期望草案、标题建议、聚会模式建议和时间提示。
+必须严格返回如下 JSON 对象：
+{
+  "title_suggestion": "简短标题（不超过40字）或null",
+  "mode_suggestion": "DINING_ONLY|COMBO|null",
+  "target_time_hint": "例如 本周六 18:30 或null",
+  "drafts": [
+    {
+      "nickname": "昵称（最多24字）",
+      "origin_text": "出发地点原文或null",
+      "travel_mode": "TRANSIT|TAXI|DRIVING|WALKING",
+      "budget_max": 整数元或null,
+      "hard_avoid_tags": ["NO_SPICY|NO_SEAFOOD|HALAL|NO_BEEF_LAMB|VEGETARIAN|NO_ALCOHOL"],
+      "prefer_categories": ["HOTPOT|BBQ|SICHUAN_HUNAN|CANTON_ZHEJIANG|REGIONAL_CN|BUFFET|JAPANESE_KOREAN|WESTERN|KTV|BOARD_GAME|BILLIARDS|ARCADE_CAFE|CINEMA|COFFEE_TEA_DESSERT|LOUNGE_BAR|MUSEUM_PARK"]
+    }
+  ]
+}
+硬规则：
+1. 只能使用上述枚举值，最多提取 8 位成员。
+2. 严禁虚构截图中不存在的人、出发地坐标或商家信息。
+3. 未明确提及交通方式时默认 "TRANSIT"。
+4. 同一人发多条消息请合并为一条。"""
+
+_MENU_ANALYZE_SYSTEM_PROMPT = """你是聚点（GatherPoint）的拍菜单智能参谋。
+请结合提供的菜单照片、用餐人数与硬忌口清单，识别可见菜品并严格分入三个桶：
+- AVOID：明确命中硬忌口或高风险应避雷
+- ADJUST：可通过备注免辣/去葱/少油/不加酒等方式微调
+- SAFE：符合当前忌口、可放心推荐
+必须严格返回如下 JSON 对象：
+{
+  "dishes": [
+    {
+      "dish_name": "菜单原菜名（外语菜保留原文）",
+      "translated_name": "若为外语菜填中文直译，中文菜填null",
+      "bucket": "AVOID|ADJUST|SAFE",
+      "reason": "简短中文判定理由",
+      "price_yuan": 数字价格或null,
+      "waiter_instruction": "给服务员的简短叮嘱（如免辣、不放蒜）或null"
+    }
+  ],
+  "adjust_notes": ["汇总需要叮嘱服务员的关键要求"]
+}
+硬规则：
+1. 严禁猜价：如果价格模糊、被遮挡或未标明，price_yuan 必须严格为 null。
+2. 仅输出菜单照片中真实可见的菜品，不得编造菜名。"""
+
+_CITY_DEFAULT_CENTERS: dict[str, tuple[float, float]] = {
+    "杭州": (30.256414, 120.163649),
+    "北京": (39.908561, 116.461231),
+    "上海": (31.232784, 121.475190),
+    "广州": (23.131580, 113.321580),
+    "深圳": (22.535948, 114.027366),
+    "成都": (30.654818, 104.079385),
+    "南京": (32.041544, 118.784006),
+    "武汉": (30.581084, 114.316200),
+    "西安": (34.263161, 108.948024),
+    "重庆": (29.563010, 106.551557),
+}
+
+
+def resolve_city_center(city: str) -> tuple[float, float] | None:
+    """Return an approximate GCJ-02 anchor for a supported city when GPS is absent."""
+    cleaned = city.strip().removesuffix("市")
+    return _CITY_DEFAULT_CENTERS.get(cleaned)
+
+
+def format_price_display(price_yuan: float | None) -> str:
+    """Format nullable dish price honestly; missing prices MUST be '待核实'."""
+    if price_yuan is None:
+        return "待核实"
+    if float(price_yuan).is_integer():
+        return f"¥{int(price_yuan)}"
+    return f"¥{price_yuan:.2f}".rstrip("0").rstrip(".")
+
+
+def _parse_nullable_price(raw: Any) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        return val if 0.0 <= val <= 50000.0 else None
+    text = str(raw).strip().lstrip("¥￥").strip()
+    if not text or not _PRICE_NUM_RE.fullmatch(text):
+        return None
+    try:
+        val = float(text)
+    except ValueError:
+        return None
+    return val if 0.0 <= val <= 50000.0 else None
+
+
+def _infer_category_group(typecode: str) -> CategoryGroup:
+    code = (typecode or "").strip()
+    if code.startswith("05"):
+        return CategoryGroup.DINING
+    if code.startswith(("0801", "0802", "0803", "0804", "0805", "0806")):
+        return CategoryGroup.ENTERTAINMENT
+    if code.startswith("0505") or code.startswith("0506"):
+        return CategoryGroup.LIGHT_SOCIAL
+    return CategoryGroup.DINING
+
+
+def _infer_around_types(query: str) -> str:
+    text = query.lower()
+    if any(k in text for k in ("ktv", "唱歌", "桌游", "台球", "剧本杀", "电影", "影院", "密室", "电玩")):
+        return "080000|080300"
+    if any(k in text for k in ("咖啡", "奶茶", "甜品", "下午茶", "茶馆", "清吧", "酒吧")):
+        return "050500|050600|080304"
+    return "050000|050500"
+
+
+def build_poi_detail_from_amap(raw: dict[str, Any]) -> PoiDetail | None:
+    """Convert a real Amap POI dict into PoiDetail; rejects entries missing poi_id/name."""
+    poi_id = str(raw.get("poi_id") or "").strip()
+    name = str(raw.get("name") or "").strip()
+    lat = raw.get("gcj02_lat")
+    lng = raw.get("gcj02_lng")
+    if not poi_id or not name or lat is None or lng is None:
+        return None
+
+    lat_f = float(lat)
+    lng_f = float(lng)
+    typecode = str(raw.get("typecode") or "050000").strip() or "050000"
+    avg_cost = raw.get("avg_cost")
+    avg_cost_int = int(avg_cost) if isinstance(avg_cost, (int, float)) and avg_cost > 0 else None
+    cost_display = f"¥{avg_cost_int}/人" if avg_cost_int is not None else "人均待定"
+
+    opentime_raw_val = raw.get("opentime_raw")
+    opentime_raw = str(opentime_raw_val).strip() if isinstance(opentime_raw_val, str) and opentime_raw_val.strip() else None
+    opentime_display = opentime_raw or "营业时间建议致电确认"
+
+    indoor_cpid_val = raw.get("indoor_cpid")
+    indoor_cpid = str(indoor_cpid_val).strip() if isinstance(indoor_cpid_val, str) and indoor_cpid_val.strip() else None
+
+    photo_urls = [
+        str(url).strip()
+        for url in (raw.get("photo_urls") or [])
+        if isinstance(url, str) and url.strip()
+    ]
+
+    return PoiDetail(
+        poi_id=poi_id,
+        name=name,
+        category_group=_infer_category_group(typecode),
+        typecode=typecode,
+        gcj02_lat=lat_f,
+        gcj02_lng=lng_f,
+        business_area=str(raw.get("business_area")).strip() if raw.get("business_area") else None,
+        indoor_cpid=indoor_cpid,
+        floor_display=str(raw.get("floor_display")).strip() if raw.get("floor_display") else None,
+        address=str(raw.get("address") or raw.get("district") or name).strip(),
+        tel=str(raw.get("tel")).strip() if raw.get("tel") else None,
+        rating=float(raw["rating"]) if isinstance(raw.get("rating"), (int, float)) else None,
+        avg_cost=avg_cost_int,
+        cost_display=cost_display,
+        photo_urls=photo_urls,
+        opentime_raw=opentime_raw,
+        opentime_display=opentime_display,
+        is_group_friendly=None,
+        indoor_flag=IndoorFlag.MALL_COMPLEX if indoor_cpid else IndoorFlag.UNKNOWN,
+        dietary_tags=[],
+        vibe_tags=[],
+        tag_source=None,
+        is_whitelisted=False,
+        amap_nav_uri=AmapGateway.build_nav_uri(name, lat_f, lng_f),
+    )
+
+
+def _to_degradation_codes(raw_codes: list[str]) -> list[DegradationCode]:
+    valid = {c.value for c in DegradationCode}
+    out: list[DegradationCode] = []
+    for code in raw_codes:
+        if code in valid:
+            enum_code = DegradationCode(code)
+            if enum_code not in out:
+                out.append(enum_code)
+    return out
+
+
+# =========================================================================
+# Read-Only LangGraph Tools (ZERO writes, ZERO fabricated venues)
+# =========================================================================
+
+
+async def tool_fetch_weather(
+    qweather: QWeatherGateway,
+    city: str,
+    lat: float | None = None,
+    lng: float | None = None,
+) -> tuple[dict[str, Any], list[DegradationCode]]:
+    """Read-only weather snapshot + alert lookup via QWeather cache/fuse gateway."""
+    resolved_lat, resolved_lng = lat, lng
+    if resolved_lat is None or resolved_lng is None:
+        fallback = resolve_city_center(city)
+        if fallback is None:
+            return {"city": city, "available": False, "summary": "缺少坐标，无法精确查询天气"}, [
+                DegradationCode.WEATHER_UNAVAILABLE_SKIPPED
+            ]
+        resolved_lat, resolved_lng = fallback
+
+    snapshot, meta, deg_raw = await qweather.build_weather_snapshot(
+        city=city,
+        lat=resolved_lat,
+        lng=resolved_lng,
+    )
+    alerts, _alert_meta, alert_deg = await qweather.get_alerts(
+        lat=resolved_lat,
+        lng=resolved_lng,
+        city=city,
+    )
+    degradations = _to_degradation_codes([*deg_raw, *alert_deg])
+    if snapshot is None:
+        return {
+            "city": city,
+            "available": False,
+            "alerts": alerts[:3],
+            "summary": "天气服务暂时不可用或已达安全上限",
+            "is_stale": bool(meta.get("is_stale")),
+        }, degradations
+
+    alert_text = f"，预警：{alerts[0]['title']}" if alerts else ""
+    summary = f"{snapshot['text']} {snapshot['temp_c']}°C{alert_text}；{snapshot['advice']}"
+    return {
+        "city": city,
+        "available": True,
+        "snapshot": snapshot,
+        "alerts": alerts[:3],
+        "is_stale": bool(meta.get("is_stale")),
+        "summary": summary,
+    }, degradations
+
+
+async def tool_compare_commute(
+    amap: AmapGateway,
+    city: str,
+    origin: tuple[float, float],
+    destination: tuple[float, float],
+) -> tuple[dict[str, Any], list[DegradationCode]]:
+    """Read-only commute comparison (NEVER calls /v3/distance with type=2)."""
+    degradations: list[DegradationCode] = []
+    options: list[dict[str, Any]] = []
+
+    try:
+        drive_rows = await amap.measure_distance([origin], destination, distance_type=1)
+        if drive_rows:
+            row = drive_rows[0]
+            options.append(
+                {
+                    "mode": "DRIVING",
+                    "duration_minutes": max(1, round(row["duration_seconds"] / 60)),
+                    "distance_meters": row["distance_meters"],
+                }
+            )
+    except GatewayError as exc:
+        logger.info("Commute drive measure unavailable code=%s", exc.code)
+        degradations.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN)
+
+    transit = await amap.plan_transit(origin, destination, city)
+    if transit is not None:
+        options.append(
+            {
+                "mode": "TRANSIT",
+                "duration_minutes": max(1, round(transit["duration_seconds"] / 60)),
+                "distance_meters": transit["distance_meters"],
+                "summary": transit.get("summary"),
+                "cost_yuan": transit.get("estimate_cost_yuan"),
+            }
+        )
+    else:
+        degradations.append(DegradationCode.AMAP_TRANSIT_UNAVAILABLE)
+
+    bike = await amap.plan_bicycling(origin, destination)
+    if bike is not None:
+        options.append(
+            {
+                "mode": "BICYCLING",
+                "duration_minutes": max(1, round(bike["duration_seconds"] / 60)),
+                "distance_meters": bike["distance_meters"],
+            }
+        )
+    else:
+        degradations.append(DegradationCode.AMAP_BICYCLING_UNAVAILABLE)
+
+    if options:
+        summary_parts = [f"{opt['mode']} 约 {opt['duration_minutes']} 分钟" for opt in options]
+        summary = " / ".join(summary_parts)
+    else:
+        summary = "暂无可用的路线耗时数据"
+
+    return {
+        "city": city,
+        "options": options,
+        "summary": summary,
+    }, degradations
+
+
+async def tool_search_real_pois(
+    amap: AmapGateway,
+    city: str,
+    keyword: str,
+    lat: float | None = None,
+    lng: float | None = None,
+    limit: int = 5,
+) -> tuple[list[PoiDetail], list[DegradationCode]]:
+    """Search ONLY real verified Amap POIs with dev=0 nav URIs; never fabricates venues."""
+    clamped_limit = max(1, min(int(limit), 5))
+    degradations: list[DegradationCode] = []
+    pois: list[PoiDetail] = []
+
+    try:
+        if lat is not None and lng is not None:
+            types = _infer_around_types(keyword)
+            raw_list = await amap.search_around(
+                city=city,
+                gcj02_lat=lat,
+                gcj02_lng=lng,
+                types=types,
+                radius=2000,
+                page_size=max(clamped_limit * 2, 10),
+            )
+            for raw in raw_list:
+                detail = build_poi_detail_from_amap(raw)
+                if detail is not None:
+                    pois.append(detail)
+                if len(pois) >= clamped_limit:
+                    break
+
+        if not pois:
+            clean_kw = keyword.strip()[:32] or "聚餐"
+            raw_candidates, _meta, deg_raw = await amap.search_landmarks(
+                city=city,
+                keyword=clean_kw,
+                limit=clamped_limit,
+            )
+            degradations.extend(_to_degradation_codes(deg_raw))
+            for cand in raw_candidates:
+                detail = build_poi_detail_from_amap(cand)
+                if detail is not None:
+                    pois.append(detail)
+                if len(pois) >= clamped_limit:
+                    break
+    except GatewayError as exc:
+        logger.info("Real POI search degraded code=%s", exc.code)
+        code = (
+            DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN
+            if exc.code == "AMAP_QUOTA_EXCEEDED"
+            else DegradationCode.AMAP_NEARBY_UNAVAILABLE
+        )
+        if code not in degradations:
+            degradations.append(code)
+
+    return pois[:clamped_limit], degradations
+
+
+async def read_session_readonly(
+    db: Database,
+    session_id: str,
+) -> dict[str, Any] | None:
+    """Read-only compact summary of an existing gathering session for AI context."""
+    async with db.connection() as conn:
+        async with conn.execute(
+            """
+            SELECT session_id, title, city, target_time, time_slot, mode, status
+              FROM party_sessions
+             WHERE session_id = ?
+             LIMIT 1;
+            """,
+            (session_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None
+    participants = await load_participant_rows(db, session_id)
+    active = [p for p in participants if bool(p.get("is_active", 1))]
+    return {
+        "session_id": str(row["session_id"]),
+        "title": str(row["title"]),
+        "city": str(row["city"]),
+        "target_time": str(row["target_time"]),
+        "time_slot": str(row["time_slot"]),
+        "mode": str(row["mode"]),
+        "status": str(row["status"]),
+        "active_count": len(active),
+    }
+
+
+# =========================================================================
+# Multimodal Vision Analyzers (Strictly in-memory, zero DB writes)
+# =========================================================================
+
+
+def _sanitize_mode_suggestion(raw: Any) -> SessionMode | None:
+    if isinstance(raw, SessionMode):
+        return raw
+    candidate = str(raw or "").strip().upper()
+    if candidate in _VALID_SESSION_MODES:
+        return SessionMode(candidate)
+    return None
+
+
+async def analyze_chat_screenshot(
+    deepseek: DeepSeekGateway,
+    image_bytes: bytes | bytearray,
+    mime_type: str,
+    city: str | None = None,
+) -> ParseChatImageResponse:
+    """Parse a WeChat group-chat screenshot into participant drafts without creating a session."""
+    if not deepseek.is_configured:
+        return ParseChatImageResponse(
+            drafts=[],
+            title_suggestion=None,
+            mode_suggestion=None,
+            target_time_hint=None,
+            degradations=[DegradationCode.LLM_VISION_UNAVAILABLE],
+        )
+
+    city_hint = f"目标城市：{city.strip()}" if city and city.strip() else "目标城市：未指定"
+    parsed = await deepseek.chat_vision_json(
+        system_prompt=_CHAT_IMAGE_SYSTEM_PROMPT,
+        user_prompt=f"{city_hint}\n请提取群聊截图中的聚会参与者草案、标题与时间提示。",
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        timeout=25.0,
+        temperature=0.1,
+    )
+    if not isinstance(parsed, dict):
+        return ParseChatImageResponse(
+            drafts=[],
+            title_suggestion=None,
+            mode_suggestion=None,
+            target_time_hint=None,
+            degradations=[DegradationCode.LLM_VISION_UNAVAILABLE],
+        )
+
+    drafts = _sanitize_llm_drafts(parsed.get("drafts"))
+    raw_title = parsed.get("title_suggestion")
+    title_suggestion = str(raw_title).strip()[:40] if isinstance(raw_title, str) and raw_title.strip() else None
+    mode_suggestion = _sanitize_mode_suggestion(parsed.get("mode_suggestion"))
+    raw_time_hint = parsed.get("target_time_hint")
+    target_time_hint = (
+        str(raw_time_hint).strip()[:64]
+        if isinstance(raw_time_hint, str) and raw_time_hint.strip()
+        else None
+    )
+    return ParseChatImageResponse(
+        drafts=drafts,
+        title_suggestion=title_suggestion,
+        mode_suggestion=mode_suggestion,
+        target_time_hint=target_time_hint,
+        degradations=[],
+    )
+
+
+def _build_waiter_card(
+    guest_count: int,
+    hard_avoid_tags: list[HardAvoidTag],
+    dishes: list[MenuDishItem],
+    extra_adjust_notes: list[str] | None = None,
+) -> WaiterCardSummary:
+    clamped_guests = max(1, min(int(guest_count), 8))
+    labels = [HARD_AVOID_LABELS[tag] for tag in hard_avoid_tags if tag in HARD_AVOID_LABELS]
+    avoid_names = [d.dish_name for d in dishes if d.bucket == MenuBucket.AVOID]
+    notes: list[str] = []
+    for note in extra_adjust_notes or []:
+        cleaned = str(note).strip()
+        if cleaned and cleaned not in notes:
+            notes.append(cleaned)
+    for d in dishes:
+        if d.bucket == MenuBucket.ADJUST:
+            candidate = (d.waiter_instruction or f"{d.dish_name}：{d.reason}").strip()
+            if candidate and candidate not in notes:
+                notes.append(candidate)
+    return WaiterCardSummary(
+        guest_count=clamped_guests,
+        headline=f"{clamped_guests} 位客人忌口提醒",
+        hard_avoid_labels=labels,
+        adjust_notes=notes[:12],
+        avoid_dish_names=avoid_names[:20],
+    )
+
+
+async def analyze_menu_image(
+    deepseek: DeepSeekGateway,
+    image_bytes: bytes | bytearray,
+    mime_type: str,
+    *,
+    mode: MenuAnalyzeMode,
+    session_id: str | None,
+    hard_avoid_tags: list[HardAvoidTag],
+    guest_count: int,
+) -> MenuAnalyzeResponse:
+    """Analyze a menu photo into AVOID/ADJUST/SAFE buckets + full-screen WaiterCardSummary."""
+    clamped_guests = max(1, min(int(guest_count), 8))
+    dedup_tags: list[HardAvoidTag] = []
+    for tag in hard_avoid_tags:
+        if tag not in dedup_tags:
+            dedup_tags.append(tag)
+
+    if not deepseek.is_configured:
+        waiter_card = _build_waiter_card(clamped_guests, dedup_tags, [])
+        return MenuAnalyzeResponse(
+            mode=mode,
+            session_id=session_id if mode == MenuAnalyzeMode.SESSION else None,
+            guest_count=clamped_guests,
+            applied_hard_avoid_tags=dedup_tags,
+            dishes=[],
+            waiter_card=waiter_card,
+            degradations=[DegradationCode.LLM_VISION_UNAVAILABLE],
+        )
+
+    tag_desc = (
+        "、".join(f"{t.value}（{HARD_AVOID_LABELS[t]}）" for t in dedup_tags)
+        if dedup_tags
+        else "无明确硬忌口"
+    )
+    user_prompt = (
+        f"模式：{mode.value}\n"
+        f"用餐人数：{clamped_guests} 人\n"
+        f"硬忌口清单：{tag_desc}\n"
+        "请识别图中可见菜品，按 AVOID/ADJUST/SAFE 分类，外语菜补中文直译，模糊或缺价严格填 null。"
+    )
+    parsed = await deepseek.chat_vision_json(
+        system_prompt=_MENU_ANALYZE_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        timeout=25.0,
+        temperature=0.1,
+    )
+    if not isinstance(parsed, dict):
+        waiter_card = _build_waiter_card(clamped_guests, dedup_tags, [])
+        return MenuAnalyzeResponse(
+            mode=mode,
+            session_id=session_id if mode == MenuAnalyzeMode.SESSION else None,
+            guest_count=clamped_guests,
+            applied_hard_avoid_tags=dedup_tags,
+            dishes=[],
+            waiter_card=waiter_card,
+            degradations=[DegradationCode.LLM_VISION_UNAVAILABLE],
+        )
+
+    raw_dishes = parsed.get("dishes") if isinstance(parsed.get("dishes"), list) else []
+    dishes: list[MenuDishItem] = []
+    for item in raw_dishes:
+        if not isinstance(item, dict):
+            continue
+        dish_name = str(item.get("dish_name") or "").strip()[:80]
+        if not dish_name:
+            continue
+        raw_trans = item.get("translated_name")
+        translated_name = (
+            str(raw_trans).strip()[:80]
+            if isinstance(raw_trans, str) and raw_trans.strip()
+            else None
+        )
+        raw_bucket = str(item.get("bucket") or "ADJUST").strip().upper()
+        bucket = MenuBucket(raw_bucket) if raw_bucket in _VALID_MENU_BUCKETS else MenuBucket.ADJUST
+        reason = str(item.get("reason") or "请结合实际口味确认").strip()[:160]
+        price_yuan = _parse_nullable_price(item.get("price_yuan"))
+        raw_instr = item.get("waiter_instruction")
+        waiter_instruction = (
+            str(raw_instr).strip()[:120]
+            if isinstance(raw_instr, str) and raw_instr.strip()
+            else None
+        )
+        dishes.append(
+            MenuDishItem(
+                dish_name=dish_name,
+                translated_name=translated_name,
+                bucket=bucket,
+                reason=reason,
+                price_yuan=price_yuan,
+                price_display=format_price_display(price_yuan),
+                waiter_instruction=waiter_instruction,
+            )
+        )
+
+    raw_notes = parsed.get("adjust_notes") if isinstance(parsed.get("adjust_notes"), list) else []
+    extra_notes = [str(n).strip()[:120] for n in raw_notes if isinstance(n, str) and n.strip()]
+    waiter_card = _build_waiter_card(clamped_guests, dedup_tags, dishes, extra_adjust_notes=extra_notes)
+    return MenuAnalyzeResponse(
+        mode=mode,
+        session_id=session_id if mode == MenuAnalyzeMode.SESSION else None,
+        guest_count=clamped_guests,
+        applied_hard_avoid_tags=dedup_tags,
+        dishes=dishes,
+        waiter_card=waiter_card,
+        degradations=[],
+    )
+
+
+def build_session_draft_card(
+    *,
+    city: str,
+    title: str,
+    participants: list[ParticipantDraft],
+    mode: SessionMode | None = None,
+    time_slot: TimeSlot | None = None,
+    target_session_id: str | None = None,
+) -> AiSessionDraftCard:
+    """Build a Human-in-the-Loop structured session draft card (never writes DB)."""
+    action_type = "UPDATE_SESSION" if target_session_id else "CREATE_SESSION"
+    clean_title = (title.strip() or "周末小聚")[:40]
+    clean_city = (city.strip() or "杭州市")[:32]
+    trimmed = participants[:8]
+    if trimmed:
+        summary = f"识别到 {len(trimmed)} 位成员草案，请核对后点击确认{'更新' if target_session_id else '创建'}聚会局"
+    else:
+        summary = f"已生成「{clean_title}」草案，请补充成员信息后点击确认{'更新' if target_session_id else '创建'}聚会局"
+
+    return AiSessionDraftCard(
+        draft_id=f"draft_{uuid4().hex[:12]}",
+        action_type=action_type,
+        target_session_id=target_session_id,
+        title=clean_title,
+        city=clean_city,
+        target_time=None,
+        time_slot=time_slot,
+        mode=mode or SessionMode.COMBO,
+        participants=trimmed,
+        requires_user_confirmation=True,
+        summary=summary,
+    )
+
+
+def extract_drafts_from_text_fallback(raw_text: str) -> list[ParticipantDraft]:
+    """Deterministic regex fallback for extracting participant drafts from chat text."""
+    return _fallback_parse_wechat_text(raw_text)

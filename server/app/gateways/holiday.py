@@ -7,6 +7,26 @@ from typing import Any
 
 _WEEKDAY_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
+_HOLIDAY_ZH_MAP: dict[str, str] = {
+    "New Year's Day": "元旦",
+    "Spring Festival": "春节",
+    "Tomb-sweeping Day": "清明节",
+    "Labour Day": "劳动节",
+    "Dragon Boat Festival": "端午节",
+    "Mid-autumn Festival": "中秋节",
+    "National Day": "国庆节",
+    "Anti-Fascist 70th Day": "抗战胜利纪念日",
+}
+
+
+def _localize_holiday_name(raw_name: Any) -> str | None:
+    if not raw_name:
+        return None
+    name = str(raw_name).strip()
+    if not name:
+        return None
+    return _HOLIDAY_ZH_MAP.get(name, name)
+
 
 def _build_badge(
     target_date: date,
@@ -24,7 +44,8 @@ def _build_badge(
 
     tomorrow = target_date + timedelta(days=1)
     try:
-        tom_workday, tom_name = chinese_calendar.get_holiday_detail(tomorrow)
+        tom_workday, tom_raw_name = chinese_calendar.get_holiday_detail(tomorrow)
+        tom_name = _localize_holiday_name(tom_raw_name)
         tom_is_holiday = chinese_calendar.is_holiday(tomorrow)
         tom_is_in_lieu = bool(
             hasattr(chinese_calendar, "is_in_lieu") and chinese_calendar.is_in_lieu(tomorrow)
@@ -55,7 +76,7 @@ def get_holiday_status(
             hasattr(chinese_calendar, "is_in_lieu") and chinese_calendar.is_in_lieu(day)
         )
         _, raw_name = chinese_calendar.get_holiday_detail(day)
-        holiday_name = str(raw_name).strip() if raw_name else None
+        holiday_name = _localize_holiday_name(raw_name)
         # For normal weekends where get_holiday_detail returns None, keep holiday_name=None.
         badge_text = _build_badge(
             target_date=day,
