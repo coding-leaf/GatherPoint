@@ -959,19 +959,28 @@ private fun FootprintMapCard(
 
     DisposableEffect(lifecycleOwner, mapView) {
         mapView.onCreate(null)
+        var destroyed = false
+        val destroyOnce = {
+            if (!destroyed) {
+                destroyed = true
+                mapView.onDestroy()
+            }
+        }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> mapView.onResume()
                 Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
+                Lifecycle.Event.ON_DESTROY -> destroyOnce()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onPause()
-            mapView.onDestroy()
+            if (!destroyed) {
+                mapView.onPause()
+            }
+            destroyOnce()
             goldMarkerBitmap.recycle()
             grayMarkerBitmap.recycle()
         }

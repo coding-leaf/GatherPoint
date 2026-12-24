@@ -69,7 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import com.gatherpoint.mvp.core.database.ConfirmedPlanSnapshotEntity
 import com.gatherpoint.mvp.core.database.LocalSessionEntity
@@ -850,7 +850,7 @@ private suspend fun generateAndSavePoster(
     val loadedPhoto: Bitmap? = data.diningPhotoUrl?.takeIf { it.isNotBlank() }?.let { url ->
         withTimeoutOrNull(3000L) {
             runCatching {
-                val loader = ImageLoader(context)
+                val loader = context.imageLoader
                 val req = ImageRequest.Builder(context)
                     .data(url)
                     .allowHardware(false)

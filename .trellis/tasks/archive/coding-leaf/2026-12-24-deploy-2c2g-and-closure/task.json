@@ -1,0 +1,11 @@
+{
+  "slug": "deploy-2c2g-and-closure",
+  "dirName": "2026-12-24-deploy-2c2g-and-closure",
+  "title": "Slice 3 — 2C2G 生产部署模板、收口修缮与全栈验收（deploy-2c2g-and-closure）",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-24T04:57:30.526Z",
+  "baseCommit": "7595c66a70777ea89beab1cfc094d14c65c9d8a2",
+  "startedAt": "2026-12-24T04:57:55.402Z",
+  "archivedAt": "2026-12-24T05:02:18.731Z"
+}

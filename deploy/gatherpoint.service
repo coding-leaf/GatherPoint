@@ -1,0 +1,33 @@
+[Unit]
+Description=GatherPoint (聚点) FastAPI Backend Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Create dedicated non-root user first (or adjust to your deploy user):
+#   sudo useradd --system --home /opt/gatherpoint --shell /usr/sbin/nologin gatherpoint
+User=gatherpoint
+Group=gatherpoint
+WorkingDirectory=/opt/gatherpoint/server
+EnvironmentFile=/opt/gatherpoint/server/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+# Single worker (--workers 1) is mandatory on 2C2G to match SQLite WAL,
+# in-process singleflight locks, and bounded memory footprint.
+ExecStart=/opt/gatherpoint/server/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+# Resource and process hardening for 2C2G host
+MemoryMax=1200M
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/gatherpoint/server/data
+
+[Install]
+WantedBy=multi-user.target

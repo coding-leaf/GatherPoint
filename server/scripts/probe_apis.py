@@ -264,7 +264,6 @@ async def probe_qweather(client: httpx.AsyncClient, qw_host: str, qw_key: str) -
         ("qweather /v7/minutely/5m", "/v7/minutely/5m", {"location": loc}),
         ("qweather /v7/indices/1d", "/v7/indices/1d", {"location": loc, "type": "1,3,7,9"}),
         ("qweather /weatheralert/v1/current", f"/weatheralert/v1/current/{WEST_LAKE_LAT:.2f}/{WEST_LAKE_LNG:.2f}", None),
-        ("qweather /v7/warning/now", "/v7/warning/now", {"location": loc}),
     ]
     for label, path, params in checks:
         t0 = time.monotonic()
@@ -290,8 +289,6 @@ async def probe_qweather(client: httpx.AsyncClient, qw_host: str, qw_key: str) -
                     extra = f"bars={len(body['minutely'])}"
                 elif "alerts" in body and isinstance(body["alerts"], list):
                     extra = f"alerts={len(body['alerts'])}"
-                elif "warning" in body and isinstance(body["warning"], list):
-                    extra = f"warnings={len(body['warning'])}"
                 _print_result("PASS", label, resp.status_code, lat_ms, extra)
             else:
                 code = body.get("code") or (body.get("error") or {}).get("title") or "err"
