@@ -7,3 +7,4 @@
 | 2026-12-22 | v2-life-agent-design | v2.0 双轨同城生活与聚会 Agent 架构及契约定稿 | [plan.md](2026-12-22-v2-life-agent-design/plan.md) |
 | 2026-12-24 | v2-architecture-and-contract | v2.2.0 需求、架构与接口契约同步升级（v2-architecture-and-contract） | [plan.md](2026-12-24-v2-architecture-and-contract/plan.md) |
 | 2026-12-24 | server-foundation-and-probe | Slice 1A — 服务端底座、双 SQLite、3 账号网关与真实 API 体检（server-foundation-and-probe） | [plan.md](2026-12-24-server-foundation-and-probe/plan.md) |
+| 2026-12-24 | server-party-and-public-h5-api | Slice 1B — 聚会核心、公平选圈算法与免投票两态 H5 接口（server-party-and-public-h5-api） | [plan.md](2026-12-24-server-party-and-public-h5-api/plan.md) |

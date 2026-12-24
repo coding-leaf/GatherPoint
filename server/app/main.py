@@ -23,6 +23,7 @@ from app.gateways import GatewayError
 from app.gateways.amap import AmapGateway
 from app.gateways.deepseek import DeepSeekGateway
 from app.gateways.qweather import QWeatherGateway
+from app.routers import participants, planning, public, sessions
 from app.schemas.foundation import (
     CacheMeta,
     ErrorCode,
@@ -34,6 +35,7 @@ from app.schemas.foundation import (
     HealthResponse,
     QuotaStatusItem,
 )
+from app.services.planner import PlanningService
 
 logger = logging.getLogger("gatherpoint.api")
 
@@ -236,10 +238,19 @@ def create_app(
         app_instance.state.amap_gateway = AmapGateway(resolved_settings, db, client=client)
         app_instance.state.qweather_gateway = QWeatherGateway(resolved_settings, db, client=client)
         app_instance.state.deepseek_gateway = DeepSeekGateway(resolved_settings, db, client=client)
+        planning_service = PlanningService(
+            resolved_settings,
+            db,
+            app_instance.state.amap_gateway,
+            app_instance.state.qweather_gateway,
+            app_instance.state.deepseek_gateway,
+        )
+        app_instance.state.planning_service = planning_service
 
         try:
             yield
         finally:
+            await planning_service.shutdown()
             if owns_client:
                 await client.aclose()
             await checkpoint_store.close()
@@ -392,6 +403,11 @@ def create_app(
             cache=cache_meta,
             candidates=candidates,
         )
+
+    app_instance.include_router(sessions.router)
+    app_instance.include_router(participants.router)
+    app_instance.include_router(public.router)
+    app_instance.include_router(planning.router)
 
     return app_instance
 
