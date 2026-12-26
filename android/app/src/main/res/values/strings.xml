@@ -5,4 +5,12 @@
     <string name="tab_party">聚点</string>
     <string name="tab_assistant">AI 助手</string>
     <string name="tab_footprint">足迹</string>
+    <string name="shortcut_travel_short">今日出行</string>
+    <string name="shortcut_travel_long">查看今日天气与出行比价</string>
+    <string name="shortcut_menu_short">到店拍菜单</string>
+    <string name="shortcut_menu_long">拍菜单避雷与服务员忌口卡</string>
+    <string name="shortcut_party_short">查看聚会</string>
+    <string name="shortcut_party_long">进入当前活跃聚会局</string>
+    <string name="widget_gatherpoint_label">聚点 · 赴约与出行卡</string>
+    <string name="widget_gatherpoint_desc">有聚会时展示建议出发时刻与导航，平时展示今日天气与带伞建议</string>
 </resources>

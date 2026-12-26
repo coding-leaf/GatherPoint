@@ -133,6 +133,8 @@ import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.core.widget.refreshGatherPointWidgets
+import com.gatherpoint.mvp.core.work.computeStaggeredDeparturePlan
 import com.gatherpoint.mvp.core.work.resolveEscortCheckinNickname
 import com.gatherpoint.mvp.core.work.scheduleEscortReminder
 import com.gatherpoint.mvp.di.AppContainer
@@ -205,20 +207,24 @@ internal fun PartyEscortStage(
         buildEscortDisplayData(localSession, sessionDetail, confirmedSnapshot, plansBundle)
     }
 
-    val memberIdentityCandidates = remember(sessionDetail?.participants, confirmedSnapshot?.memberCommutesJson) {
-        val fromParticipants = sessionDetail?.participants.orEmpty()
-            .map { it.nickname.trim() }
-            .filter { it.isNotEmpty() }
-        val fromCommutes = runCatching {
+    val snapshotCommutes = remember(confirmedSnapshot?.memberCommutesJson) {
+        runCatching {
             val raw = confirmedSnapshot?.memberCommutesJson.orEmpty()
             if (raw.isBlank()) {
                 emptyList()
             } else {
                 GatherPointJson.decodeFromString<List<PublicMemberCommute>>(raw)
-                    .map { it.nickname.trim() }
-                    .filter { it.isNotEmpty() }
             }
         }.getOrDefault(emptyList())
+    }
+
+    val memberIdentityCandidates = remember(sessionDetail?.participants, snapshotCommutes) {
+        val fromParticipants = sessionDetail?.participants.orEmpty()
+            .map { it.nickname.trim() }
+            .filter { it.isNotEmpty() }
+        val fromCommutes = snapshotCommutes
+            .map { it.nickname.trim() }
+            .filter { it.isNotEmpty() }
         (fromParticipants + fromCommutes).distinct()
     }
 
@@ -230,6 +236,16 @@ internal fun PartyEscortStage(
         if (persisted != null && persisted != myNickname) {
             myNickname = persisted
         }
+    }
+
+    val staggeredPlan = remember(display.targetTime, snapshotCommutes, myNickname, display.title, display.diningName) {
+        computeStaggeredDeparturePlan(
+            targetTimeIso = display.targetTime,
+            commutes = snapshotCommutes,
+            myNickname = myNickname,
+            title = display.title,
+            diningName = display.diningName,
+        )
     }
     var selectedCheckin by remember { mutableStateOf(CheckinStatus.NOT_STARTED) }
     var seatNote by remember { mutableStateOf("") }
@@ -267,6 +283,7 @@ internal fun PartyEscortStage(
             subtitle = subtitle,
             navUri = display.diningNavUri,
             targetTimeIso = display.targetTime,
+            leadMinutes = staggeredPlan?.mySuggestedLeadMinutes ?: 35L,
         )
         if (schedule.fireImmediately) {
             val posted = NativeHelpers.showEscortReminderNotification(
@@ -512,6 +529,7 @@ internal fun PartyEscortStage(
                                                 myNickname = candidate,
                                                 updatedAt = OffsetDateTime.now().toString(),
                                             )
+                                            refreshGatherPointWidgets(context)
                                         }
                                     },
                                 )
@@ -557,6 +575,7 @@ internal fun PartyEscortStage(
                                         myNickname = name,
                                         updatedAt = OffsetDateTime.now().toString(),
                                     )
+                                    refreshGatherPointWidgets(context)
                                 }
                                 val res = container.api.upsertSessionCheckin(
                                     shareCode = display.shareCode,
@@ -612,6 +631,10 @@ internal fun PartyEscortStage(
                     }
                 }
             }
+        }
+
+        if (staggeredPlan != null && staggeredPlan.items.isNotEmpty()) {
+            StaggeredDepartureCard(plan = staggeredPlan)
         }
 
         // 3-column icon-top toolbar: never crowds on narrow screens
@@ -891,6 +914,7 @@ internal fun PartyEscortStage(
                                     )
                                 }
                                 container.autoArchiveCompletedSessions()
+                                refreshGatherPointWidgets(context)
                                 onSessionCompleted()
                                 Toast.makeText(context, "已归入足迹", Toast.LENGTH_SHORT).show()
                                 onNavigateToFootprint()

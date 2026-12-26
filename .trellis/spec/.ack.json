@@ -1,6 +1,6 @@
 {
   ".trellis/spec/android-client-ux.md": {
-    "specHash": "ca8ef59d124c13e6c737c6734b0e0be3",
+    "specHash": "ce0c7ac52815c94e3e2d40ea7ef7f6f6",
     "files": {
       "android/app/src/main/java/com/gatherpoint/mvp/core/location/LocationHelper.kt": "2b25dc3c2148a5deffc968425f486075",
       "android/app/src/main/java/com/gatherpoint/mvp/core/ui/GpComponents.kt": "ae9982812a4848f870c4282852aee29b",

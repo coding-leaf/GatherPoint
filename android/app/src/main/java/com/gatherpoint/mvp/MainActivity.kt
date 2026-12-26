@@ -74,8 +74,13 @@ import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.GatherPointTheme
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
+import com.gatherpoint.mvp.core.widget.refreshGatherPointWidgets
 import com.gatherpoint.mvp.core.work.EscortActionPayload
+import com.gatherpoint.mvp.core.work.ShortcutRoute
+import com.gatherpoint.mvp.core.work.ShortcutTargetTab
 import com.gatherpoint.mvp.core.work.parseEscortActionExtras
+import com.gatherpoint.mvp.core.work.parseShortcutTarget
+import com.gatherpoint.mvp.core.work.resolveActiveUpcomingParty
 import com.gatherpoint.mvp.core.work.resolveEscortCheckinNickname
 import com.gatherpoint.mvp.di.AppContainer
 import com.gatherpoint.mvp.feature.assistant.AssistantScreen
@@ -109,6 +114,7 @@ private enum class MainTab(
 
 class MainActivity : ComponentActivity() {
     private val pendingEscortAction = MutableStateFlow<EscortActionPayload?>(null)
+    private val pendingShortcutRoute = MutableStateFlow<ShortcutRoute?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -124,7 +130,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         if (savedInstanceState == null) {
-            handleEscortIntent(intent)
+            handleLaunchIntent(intent)
         }
 
         val container = (application as GatherPointApp).container
@@ -134,6 +140,8 @@ class MainActivity : ComponentActivity() {
                     container = container,
                     pendingEscortAction = pendingEscortAction,
                     onConsumeEscortAction = { pendingEscortAction.value = null },
+                    pendingShortcutRoute = pendingShortcutRoute,
+                    onConsumeShortcutRoute = { pendingShortcutRoute.value = null },
                 )
             }
         }
@@ -142,15 +150,25 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleEscortIntent(intent)
+        handleLaunchIntent(intent)
     }
 
-    private fun handleEscortIntent(intent: Intent?) {
-        val payload = parseEscortActionExtras(
+    private fun handleLaunchIntent(intent: Intent?) {
+        val escort = parseEscortActionExtras(
             action = intent?.getStringExtra("escort_action"),
             sessionId = intent?.getStringExtra("escort_session_id"),
-        ) ?: return
-        pendingEscortAction.value = payload
+        )
+        if (escort != null) {
+            pendingEscortAction.value = escort
+            return
+        }
+        val shortcut = parseShortcutTarget(
+            rawTarget = intent?.getStringExtra("gp_shortcut_target"),
+            sessionId = intent?.getStringExtra("gp_shortcut_session_id"),
+        )
+        if (shortcut != null) {
+            pendingShortcutRoute.value = shortcut
+        }
     }
 }
 
@@ -159,6 +177,8 @@ private fun GatherPointShell(
     container: AppContainer,
     pendingEscortAction: StateFlow<EscortActionPayload?>,
     onConsumeEscortAction: () -> Unit,
+    pendingShortcutRoute: StateFlow<ShortcutRoute?>,
+    onConsumeShortcutRoute: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -170,14 +190,49 @@ private fun GatherPointShell(
 
     // Cross-tab handoff state
     var pendingDestination by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var assistantInitialSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var pendingPartyJump by remember { mutableStateOf<Pair<String?, Int>?>(null) }
+    var partyJumpSeq by rememberSaveable { mutableIntStateOf(0) }
+    var assistantInitialSubTab by rememberSaveable { mutableStateOf<Int?>(null) }
+
+    fun openPartyTab(sessionId: String? = null) {
+        partyJumpSeq += 1
+        pendingPartyJump = sessionId to partyJumpSeq
+        selectedTab = MainTab.PARTY
+    }
 
     val lastCity by container.lastCity.collectAsState()
     val escortAction by pendingEscortAction.collectAsState()
+    val shortcutRoute by pendingShortcutRoute.collectAsState()
 
     LaunchedEffect(selectedTab) {
         if (selectedTab !in visitedTabs) {
             visitedTabs = visitedTabs + selectedTab
+        }
+    }
+
+    LaunchedEffect(shortcutRoute) {
+        val route = shortcutRoute ?: return@LaunchedEffect
+        onConsumeShortcutRoute()
+        when (route.target) {
+            ShortcutTargetTab.TRAVEL -> selectedTab = MainTab.TRAVEL
+            ShortcutTargetTab.PARTY -> {
+                val targetSessionId = route.sessionId ?: withContext(Dispatchers.IO) {
+                    val sessions = container.dao.getLocalSessions()
+                    val snapshots = container.dao.getAllConfirmedSnapshots()
+                    resolveActiveUpcomingParty(sessions, snapshots)?.session?.sessionId
+                }
+                if (targetSessionId != null) {
+                    container.setActiveSession(targetSessionId)
+                }
+                openPartyTab(targetSessionId)
+            }
+            ShortcutTargetTab.MENU_SCANNER -> {
+                route.sessionId?.let { sid ->
+                    container.setActiveSession(sid)
+                }
+                assistantInitialSubTab = 1
+                selectedTab = MainTab.ASSISTANT
+            }
         }
     }
 
@@ -199,8 +254,8 @@ private fun GatherPointShell(
                 return@launch
             }
 
-            selectedTab = MainTab.PARTY
             container.setActiveSession(target.sessionId)
+            openPartyTab(target.sessionId)
 
             try {
                 container.api.upsertSessionCheckin(
@@ -232,6 +287,7 @@ private fun GatherPointShell(
     // Initial silent check & archive after preferences are loaded
     LaunchedEffect(Unit) {
         container.autoArchiveCompletedSessions()
+        refreshGatherPointWidgets(context)
         container.checkBackendHealth()
     }
 
@@ -241,6 +297,7 @@ private fun GatherPointShell(
             if (event == Lifecycle.Event.ON_RESUME) {
                 scope.launch {
                     container.autoArchiveCompletedSessions()
+                    refreshGatherPointWidgets(context)
                     container.checkBackendHealth()
                 }
             }
@@ -358,6 +415,12 @@ private fun GatherPointShell(
                                     pendingDestination = city to destName
                                     selectedTab = MainTab.PARTY
                                 },
+                                onOpenActiveParty = { sessionId ->
+                                    scope.launch {
+                                        container.setActiveSession(sessionId)
+                                        openPartyTab(sessionId)
+                                    }
+                                },
                             )
                         }
                     }
@@ -372,6 +435,8 @@ private fun GatherPointShell(
                                 isTabActive = isPartyActive,
                                 pendingDestination = pendingDestination,
                                 onConsumePendingDestination = { pendingDestination = null },
+                                pendingOpenParty = pendingPartyJump,
+                                onConsumePendingOpenParty = { pendingPartyJump = null },
                                 onNavigateToMenuScanner = {
                                     assistantInitialSubTab = 1
                                     selectedTab = MainTab.ASSISTANT
@@ -390,11 +455,11 @@ private fun GatherPointShell(
                             AssistantScreen(
                                 container = container,
                                 initialSubTab = assistantInitialSubTab,
-                                onSubTabConsumed = { assistantInitialSubTab = 0 },
+                                onSubTabConsumed = { assistantInitialSubTab = null },
                                 onJumpToPartySession = { sessionId ->
                                     scope.launch {
                                         container.setActiveSession(sessionId)
-                                        selectedTab = MainTab.PARTY
+                                        openPartyTab(sessionId)
                                     }
                                 },
                             )

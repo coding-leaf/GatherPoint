@@ -257,6 +257,9 @@ interface GatherPointDao {
     suspend fun getConfirmedSnapshot(sessionId: String): ConfirmedPlanSnapshotEntity?
 
     @Query("SELECT * FROM confirmed_plan_snapshots ORDER BY savedAt DESC")
+    fun observeAllConfirmedSnapshots(): Flow<List<ConfirmedPlanSnapshotEntity>>
+
+    @Query("SELECT * FROM confirmed_plan_snapshots ORDER BY savedAt DESC")
     suspend fun getAllConfirmedSnapshots(): List<ConfirmedPlanSnapshotEntity>
 
     @Upsert
@@ -271,6 +274,9 @@ interface GatherPointDao {
 
     @Query("SELECT * FROM travel_briefing_cache WHERE cacheKey = :cacheKey LIMIT 1")
     suspend fun getLatestTravelBriefing(cacheKey: String): TravelBriefingCacheEntity?
+
+    @Query("SELECT * FROM travel_briefing_cache ORDER BY cachedAt DESC LIMIT 1")
+    suspend fun getMostRecentTravelBriefing(): TravelBriefingCacheEntity?
 
     @Upsert
     suspend fun upsertTravelBriefing(entity: TravelBriefingCacheEntity)

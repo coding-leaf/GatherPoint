@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_travel"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_dialog_map"
+        android:shortcutShortLabel="@string/shortcut_travel_short"
+        android:shortcutLongLabel="@string/shortcut_travel_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.gatherpoint.mvp"
+            android:targetClass="com.gatherpoint.mvp.MainActivity">
+            <extra android:name="gp_shortcut_target" android:value="travel" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_menu"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_camera"
+        android:shortcutShortLabel="@string/shortcut_menu_short"
+        android:shortcutLongLabel="@string/shortcut_menu_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.gatherpoint.mvp"
+            android:targetClass="com.gatherpoint.mvp.MainActivity">
+            <extra android:name="gp_shortcut_target" android:value="menu_scanner" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_party"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_myplaces"
+        android:shortcutShortLabel="@string/shortcut_party_short"
+        android:shortcutLongLabel="@string/shortcut_party_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.gatherpoint.mvp"
+            android:targetClass="com.gatherpoint.mvp.MainActivity">
+            <extra android:name="gp_shortcut_target" android:value="party" />
+        </intent>
+    </shortcut>
+</shortcuts>

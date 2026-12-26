@@ -160,6 +160,7 @@ import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.WarmStone
 import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.core.widget.refreshGatherPointWidgets
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -209,6 +210,8 @@ fun PartyScreen(
     isTabActive: Boolean = true,
     pendingDestination: Pair<String, String>?,
     onConsumePendingDestination: () -> Unit,
+    pendingOpenParty: Pair<String?, Int>? = null,
+    onConsumePendingOpenParty: () -> Unit = {},
     onNavigateToMenuScanner: () -> Unit,
     onNavigateToFootprint: () -> Unit,
 ) {
@@ -274,6 +277,30 @@ fun PartyScreen(
         }
     }
 
+    LaunchedEffect(pendingOpenParty) {
+        val jump = pendingOpenParty ?: return@LaunchedEffect
+        isCreatingNew = false
+        val targetId = jump.first ?: activeLocalSession?.sessionId
+        val targetSession = targetId?.let { id ->
+            localSessions.firstOrNull { it.sessionId == id }
+                ?: withContext(Dispatchers.IO) { container.dao.getLocalSession(id) }
+        }
+        if (targetSession != null && (
+                targetSession.status == SessionStatus.CONFIRMED.name ||
+                    targetSession.status == SessionStatus.COMPLETED.name
+                )
+        ) {
+            val snap = withContext(Dispatchers.IO) {
+                container.dao.getConfirmedSnapshot(targetSession.sessionId)
+            }
+            if (snap != null) {
+                confirmedSnapshot = snap
+                uiStage = PartyUiStage.ESCORT
+            }
+        }
+        onConsumePendingOpenParty()
+    }
+
     // Ensure Room snapshot is observed when active session changes
     LaunchedEffect(activeLocalSession?.sessionId) {
         val current = activeLocalSession
@@ -289,8 +316,16 @@ fun PartyScreen(
         if (activeSessionId != current.sessionId) {
             container.setActiveSession(current.sessionId)
         }
-        confirmedSnapshot = withContext(Dispatchers.IO) {
+        val localSnap = withContext(Dispatchers.IO) {
             container.dao.getConfirmedSnapshot(current.sessionId)
+        }
+        confirmedSnapshot = localSnap
+        if (localSnap != null && (
+                current.status == SessionStatus.CONFIRMED.name ||
+                    current.status == SessionStatus.COMPLETED.name
+                )
+        ) {
+            uiStage = PartyUiStage.ESCORT
         }
         statusError = null
         conflictPayload = null
@@ -547,6 +582,7 @@ fun PartyScreen(
                 )
                 confirmedSnapshot = snapshot
                 syncLocalSessionFromSummary(container, res.session, current.organizerToken)
+                refreshGatherPointWidgets(context)
                 sessionDetail = runCatching {
                     container.api.getSessionDetail(current.sessionId, current.organizerToken)
                 }.getOrNull() ?: sessionDetail?.copy(session = res.session)

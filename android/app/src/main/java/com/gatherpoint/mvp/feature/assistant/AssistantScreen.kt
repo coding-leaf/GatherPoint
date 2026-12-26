@@ -193,14 +193,14 @@ private data class ChatBubbleState(
 @Composable
 fun AssistantScreen(
     container: AppContainer,
-    initialSubTab: Int,
+    initialSubTab: Int?,
     onSubTabConsumed: () -> Unit,
     onJumpToPartySession: (sessionId: String) -> Unit,
 ) {
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(initialSubTab) {
-        if (initialSubTab in 0..1) {
+        if (initialSubTab != null && initialSubTab in 0..1) {
             selectedSubTab = initialSubTab
             onSubTabConsumed()
         }

@@ -158,6 +158,9 @@ import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
+import com.gatherpoint.mvp.core.widget.GatherPointWidgetState
+import com.gatherpoint.mvp.core.widget.buildWidgetSnapshotState
+import com.gatherpoint.mvp.core.widget.refreshGatherPointWidgets
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.WarnFg
@@ -207,12 +210,22 @@ private val NEARBY_CATEGORIES = listOf(
 fun TravelScreen(
     container: AppContainer,
     onInviteToParty: (city: String, destName: String) -> Unit,
+    onOpenActiveParty: (sessionId: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val city by container.lastCity.collectAsState()
     val prefsLoaded by container.prefsLoaded.collectAsState()
     val connectionRecoveryEpoch by container.connectionRecoveryEpoch.collectAsState()
+    val localSessions by container.dao.observeLocalSessions().collectAsState(initial = emptyList())
+    val confirmedSnapshots by container.dao.observeAllConfirmedSnapshots().collectAsState(initial = emptyList())
+    val activeEscortBanner = remember(localSessions, confirmedSnapshots) {
+        buildWidgetSnapshotState(
+            sessions = localSessions,
+            snapshots = confirmedSnapshots,
+            latestBriefing = null,
+        ) as? GatherPointWidgetState.PartyEscort
+    }
 
     // Briefing & local cache state
     var briefing by remember { mutableStateOf<TravelBriefingResponse?>(null) }
@@ -571,6 +584,9 @@ fun TravelScreen(
                     ),
                 )
             }
+            scope.launch(Dispatchers.IO) {
+                refreshGatherPointWidgets(context)
+            }
             briefing = response
             isUsingCachedBriefing = staleFlag
             cachedTimeText = formatHourMinute(cachedAt)
@@ -706,6 +722,17 @@ fun TravelScreen(
                 onCityClick = { showCityPicker = true },
                 onRefreshClick = { refreshTrigger += 1 },
             )
+        }
+
+        if (activeEscortBanner != null) {
+            item(key = "upcoming_party_banner") {
+                UpcomingPartyBanner(
+                    diningName = activeEscortBanner.diningName,
+                    targetClock = activeEscortBanner.targetClock,
+                    suggestedDepartClock = activeEscortBanner.suggestedDepartClock,
+                    onClick = { onOpenActiveParty(activeEscortBanner.sessionId) },
+                )
+            }
         }
 
         // 2. Outing Weather Decision Card (never flashes blank, never shows "空气待定")
