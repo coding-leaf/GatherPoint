@@ -21,3 +21,4 @@
 | 2026-12-26 | v230-foundation-hardening | v230-foundation-hardening | [plan.md](2026-12-26-v230-foundation-hardening/plan.md) |
 | 2026-12-26 | v230-departure-widget-shortcuts | v230-departure-widget-shortcuts | [plan.md](2026-12-26-v230-departure-widget-shortcuts/plan.md) |
 | 2026-12-26 | v230-holiday-packing-wheel | v230-holiday-packing-wheel | [plan.md](2026-12-26-v230-holiday-packing-wheel/plan.md) |
+| 2026-12-26 | v230-charts-recap-sandbox-photos | v230-charts-recap-sandbox-photos | [plan.md](2026-12-26-v230-charts-recap-sandbox-photos/plan.md) |

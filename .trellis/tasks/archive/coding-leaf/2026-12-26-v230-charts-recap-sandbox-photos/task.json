@@ -1,0 +1,16 @@
+{
+  "slug": "v230-charts-recap-sandbox-photos",
+  "dirName": "2026-12-26-v230-charts-recap-sandbox-photos",
+  "title": "v230-charts-recap-sandbox-photos",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-26T06:50:13.555Z",
+  "instanceId": "tsk_7a8724f8bea4a01f",
+  "baseCommit": "502ae4ffdf939a05c7e64a060aee3621e33e11b4",
+  "approvedGovernancePaths": [
+    ".trellis/spec/server-contracts.md"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-26T07:03:00.960Z",
+  "archivedAt": "2026-12-26T07:18:27.650Z"
+}

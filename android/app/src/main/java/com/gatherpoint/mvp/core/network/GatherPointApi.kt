@@ -247,6 +247,12 @@ interface GatherPointApi {
         @Part("guest_count") guestCount: RequestBody? = null,
         @Header("X-Organizer-Token") organizerToken: String? = null,
     ): MenuAnalyzeResponse
+
+    @POST("api/v1/ai/footprint/recap")
+    suspend fun generateFootprintRecap(
+        @Header("X-Device-Id") deviceId: String,
+        @Body request: FootprintRecapRequest,
+    ): FootprintRecapResponse
 }
 
 /** HTTP error thrown by [SseChatClient] when the SSE endpoint responds with non-2xx. */

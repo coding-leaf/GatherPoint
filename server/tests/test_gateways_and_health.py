@@ -121,7 +121,7 @@ def test_health_returns_ok_and_request_id(tmp_path: Path) -> None:
         resp = client.get("/health", headers={"X-Request-Id": "req-health-check-01"})
         assert resp.status_code == 200
         assert resp.headers["X-Request-Id"] == "req-health-check-01"
-        assert app.version == "2.2.0"
+        assert app.version == "2.3.0"
 
         data = resp.json()
         assert data["status"] == "ok"

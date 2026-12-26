@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: GatherPoint（聚点）REST API Contract
-  version: 2.2.0
+  version: 2.3.0
   summary: 面向 3–8 人熟人小团体的日常出行、全服务业聚会决策与多模态本地生活 AI 助手接口契约（OpenAPI 3.1.0 单一真源）
   description: |
     本契约是 Android 客户端（`com.gatherpoint.mvp`，4 Tab：`出行` · `聚点` · `AI 助手` · `足迹`）、同伴免装两态 H5（`web/`）与轻量服务端（`server/` FastAPI 双轨后端）之间的唯一机器可读接口规范。
@@ -902,6 +902,36 @@ paths:
           $ref: '#/components/responses/RateLimitedError'
         '503':
           $ref: '#/components/responses/QuotaExceededError'
+
+  /api/v1/ai/footprint/recap:
+    post:
+      tags: [Assistant]
+      operationId: generateFootprintRecap
+      summary: 足迹 AI 复盘文案生成（纯脱敏文本，确定性模板兜底）
+      description: |
+        仅接收聚会足迹结构化文本信息（不接收图片），按 `GROUP_CHAT | MOMENTS | REVIEW` 三种口吻生成自然复盘文案。
+        复用 `llm:chat` 限流桶；当 LLM 不可用或配额熔断时自动返回确定性模板文案（`used_fallback=true`，`degradations=['LLM_UNAVAILABLE_FALLBACK_RULES']`）。
+      security:
+        - DeviceIdHeaderAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FootprintRecapRequest'
+      responses:
+        '200':
+          description: 生成的聚会复盘文案
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FootprintRecapResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
 
 components:
   securitySchemes:
@@ -3700,6 +3730,68 @@ components:
             $ref: '#/components/schemas/MenuDishItem'
         waiter_card:
           $ref: '#/components/schemas/WaiterCardSummary'
+        degradations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DegradationCode'
+
+    RecapStyle:
+      type: string
+      enum: [GROUP_CHAT, MOMENTS, REVIEW]
+
+    FootprintRecapRequest:
+      type: object
+      required: [title, city, hub_name, dining_name]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 64
+        city:
+          type: string
+          minLength: 1
+          maxLength: 32
+        hub_name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        dining_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        after_name:
+          type: [string, 'null']
+          maxLength: 80
+        participant_names:
+          type: array
+          default: []
+          maxItems: 12
+          items:
+            type: string
+        actual_cost_per_person:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 10000
+        rating_level:
+          type: [string, 'null']
+          maxLength: 24
+        summary_note:
+          type: [string, 'null']
+          maxLength: 300
+        style:
+          $ref: '#/components/schemas/RecapStyle'
+          default: GROUP_CHAT
+
+    FootprintRecapResponse:
+      type: object
+      required: [style, recap_text, used_fallback, degradations]
+      properties:
+        style:
+          $ref: '#/components/schemas/RecapStyle'
+        recap_text:
+          type: string
+        used_fallback:
+          type: boolean
         degradations:
           type: array
           items:

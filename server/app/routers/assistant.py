@@ -1,11 +1,12 @@
 """Tab 3 Multimodal AI Assistant endpoints (zero-disk ephemeral images + LangGraph SSE).
 
-Aligned verbatim with docs/api-contract.yaml (OpenAPI 3.1.0, v2.2.0):
+Aligned verbatim with docs/api-contract.yaml (OpenAPI 3.1.0, v2.3.0):
 - POST   /api/v1/ai/parse-chat-image      (parseWeChatScreenshot)
 - POST   /api/v1/ai/chat/stream           (streamAssistantChat)
 - GET    /api/v1/ai/threads/{thread_id}   (getAssistantThread)
 - DELETE /api/v1/ai/threads/{thread_id}   (deleteAssistantThread)
 - POST   /api/v1/ai/menu/analyze          (analyzeMenuPhoto)
+- POST   /api/v1/ai/footprint/recap       (generateFootprintRecap)
 """
 
 from __future__ import annotations
@@ -23,15 +24,19 @@ from app.agent.ephemeral_media import DEFAULT_MAX_IMAGE_BYTES, parse_ephemeral_m
 from app.agent.graph import AssistantService
 from app.db.database import Database
 from app.gateways import GatewayError
-from app.schemas.foundation import ErrorCode, ErrorResponse
+from app.gateways.deepseek import DeepSeekGateway
+from app.schemas.foundation import DegradationCode, ErrorCode, ErrorResponse
 from app.schemas.party import HardAvoidTag
 from app.schemas.travel_ai import (
     AiStreamEvent,
     AssistantThreadDeleteResponse,
     AssistantThreadResponse,
+    FootprintRecapRequest,
+    FootprintRecapResponse,
     MenuAnalyzeMode,
     MenuAnalyzeResponse,
     ParseChatImageResponse,
+    RecapStyle,
 )
 from app.services.lifecycle import (
     hash_token,
@@ -674,3 +679,115 @@ async def analyze_menu_photo(request: Request) -> MenuAnalyzeResponse:
         finally:
             if multipart is not None:
                 multipart.clear()
+
+
+def _build_fallback_footprint_recap(req: FootprintRecapRequest) -> str:
+    clean_names = [n.strip() for n in req.participant_names if n and n.strip()]
+    people_phrase = (
+        f"和{'、'.join(clean_names[:4])}{'等' if len(clean_names) > 4 else ''}{len(clean_names)}位搭子"
+        if clean_names
+        else "和几位好友"
+    )
+    venue = req.dining_name.strip()
+    after_suffix = f"，饭后又顺路去了{req.after_name.strip()}" if req.after_name and req.after_name.strip() else ""
+    cost_part = (
+        f"，人均约 ¥{int(round(req.actual_cost_per_person))}"
+        if req.actual_cost_per_person is not None and req.actual_cost_per_person > 0
+        else ""
+    )
+    rating_map = {
+        "RECOMMEND": "一致觉得值得二刷",
+        "WORTH_REVISIT": "一致觉得值得二刷",
+        "NORMAL": "整体中规中矩",
+        "JUST_OK": "整体中规中矩",
+        "AVOID": "稍微有点踩雷下次换一家",
+    }
+    rating_part = rating_map.get((req.rating_level or "").strip().upper(), "吃得非常开心")
+    note_part = f"（{req.summary_note.strip()}）" if req.summary_note and req.summary_note.strip() else ""
+
+    if req.style == RecapStyle.MOMENTS:
+        return (
+            f"「{req.title.strip()}」在{req.city.strip()}{req.hub_name.strip()}圆满收官！"
+            f"打卡了{venue}{after_suffix}{cost_part}，{rating_part}。{note_part}"
+        ).strip()
+    if req.style == RecapStyle.REVIEW:
+        return (
+            f"【{req.hub_name.strip()}探店记录｜{venue}】"
+            f"本次{people_phrase}小聚{cost_part}，{rating_part}。"
+            f"{'饭后衔接' + req.after_name.strip() + '很顺路。' if req.after_name and req.after_name.strip() else ''}"
+            f"{note_part}"
+        ).strip()
+    return (
+        f"今天这场「{req.title.strip()}」圆满收官啦！感谢{people_phrase}准时赴约，"
+        f"在{req.hub_name.strip()}吃了{venue}{after_suffix}{cost_part}，{rating_part}！{note_part}"
+        "下次继续约起～"
+    )
+
+
+@router.post(
+    "/footprint/recap",
+    operation_id="generateFootprintRecap",
+    response_model=FootprintRecapResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
+    },
+)
+async def generate_footprint_recap(
+    request: Request,
+    body: FootprintRecapRequest,
+) -> FootprintRecapResponse:
+    """Generate a natural-language party footprint recap from text-only metadata (no photos)."""
+    _require_device_id(request)
+    deepseek: DeepSeekGateway = request.app.state.deepseek_gateway
+
+    style_desc = {
+        RecapStyle.GROUP_CHAT: "发在熟人微信群里的轻松感谢与打趣口吻，温暖自然，80-130字",
+        RecapStyle.MOMENTS: "发朋友圈的精简有画面感文案，不堆砌鸡汤和空洞形容词，60-110字",
+        RecapStyle.REVIEW: "实用真诚的探店短评口吻，点出商圈、人均与是否适合朋友小聚，80-130字",
+    }[body.style]
+
+    system_prompt = (
+        "你是「聚点」的本地生活小助手。请严格根据用户提供的真实聚会记录生成一段中文复盘文案，"
+        "不得编造未提供的菜品、价格、天气或商家信息，不得包含任何技术或工程词汇。"
+        "仅输出 JSON 对象：{\"recap_text\": \"...\"}。"
+    )
+    user_payload = {
+        "style_requirement": style_desc,
+        "title": body.title,
+        "city": body.city,
+        "hub_name": body.hub_name,
+        "dining_name": body.dining_name,
+        "after_name": body.after_name,
+        "participant_names": body.participant_names,
+        "actual_cost_per_person": body.actual_cost_per_person,
+        "rating_level": body.rating_level,
+        "summary_note": body.summary_note,
+    }
+
+    parsed = await deepseek.chat_json(
+        system_prompt=system_prompt,
+        user_prompt=json.dumps(user_payload, ensure_ascii=False),
+        timeout=10.0,
+        temperature=0.6,
+    )
+    ai_text = (
+        str(parsed.get("recap_text") or "").strip()
+        if isinstance(parsed, dict)
+        else ""
+    )
+    if ai_text:
+        return FootprintRecapResponse(
+            style=body.style,
+            recap_text=ai_text,
+            used_fallback=False,
+            degradations=[],
+        )
+
+    return FootprintRecapResponse(
+        style=body.style,
+        recap_text=_build_fallback_footprint_recap(body),
+        used_fallback=True,
+        degradations=[DegradationCode.LLM_UNAVAILABLE_FALLBACK_RULES],
+    )

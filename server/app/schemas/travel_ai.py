@@ -51,6 +51,7 @@ __all__ = [
     "NearbyCategory",
     "WeatherAlertSeverity",
     "AiStreamEventType",
+    "RecapStyle",
     # Tab 1 Travel models
     "HolidayInfo",
     "UpcomingWindowItem",
@@ -93,6 +94,8 @@ __all__ = [
     "MenuDishItem",
     "WaiterCardSummary",
     "MenuAnalyzeResponse",
+    "FootprintRecapRequest",
+    "FootprintRecapResponse",
 ]
 
 
@@ -152,6 +155,12 @@ class WeatherAlertSeverity(str, Enum):
     SEVERE = "SEVERE"
     EXTREME = "EXTREME"
     UNKNOWN = "UNKNOWN"
+
+
+class RecapStyle(str, Enum):
+    GROUP_CHAT = "GROUP_CHAT"
+    MOMENTS = "MOMENTS"
+    REVIEW = "REVIEW"
 
 
 class AiStreamEventType(str, Enum):
@@ -540,4 +549,24 @@ class MenuAnalyzeResponse(BaseModel):
     applied_hard_avoid_tags: list[HardAvoidTag]
     dishes: list[MenuDishItem]
     waiter_card: WaiterCardSummary
+    degradations: list[DegradationCode]
+
+
+class FootprintRecapRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=64)
+    city: str = Field(..., min_length=1, max_length=32)
+    hub_name: str = Field(..., min_length=1, max_length=64)
+    dining_name: str = Field(..., min_length=1, max_length=80)
+    after_name: str | None = Field(default=None, max_length=80)
+    participant_names: list[str] = Field(default_factory=list, max_length=12)
+    actual_cost_per_person: float | None = Field(default=None, ge=0.0, le=10000.0)
+    rating_level: str | None = Field(default=None, max_length=24)
+    summary_note: str | None = Field(default=None, max_length=300)
+    style: RecapStyle = RecapStyle.GROUP_CHAT
+
+
+class FootprintRecapResponse(BaseModel):
+    style: RecapStyle
+    recap_text: str
+    used_fallback: bool
     degradations: list[DegradationCode]

@@ -47,6 +47,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Bookmark
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.LocationOn
@@ -122,6 +124,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.MapView
 import com.amap.api.maps.model.BitmapDescriptorFactory
@@ -154,6 +157,7 @@ import com.gatherpoint.mvp.core.ui.GpInputField
 import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
 import com.gatherpoint.mvp.core.ui.GpSheetActionBar
 import com.gatherpoint.mvp.core.ui.GpSheetHeader
+import com.gatherpoint.mvp.core.ui.LocalFootprintPhotoStore
 import com.gatherpoint.mvp.core.ui.MapPickerDialog
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.NativeHelpers
@@ -263,6 +267,7 @@ fun FootprintScreen(
     var selectedVerdictFilter by rememberSaveable { mutableStateOf(VERDICT_WISHLIST) }
 
     var editingFootprint by remember { mutableStateOf<PartyFootprintEntity?>(null) }
+    var recapFootprint by remember { mutableStateOf<PartyFootprintEntity?>(null) }
     var showManualFootprintSheet by remember { mutableStateOf(false) }
     var showAddPreferenceDialog by remember { mutableStateOf(false) }
     var addPreferenceInitialVerdict by remember { mutableStateOf(VERDICT_WISHLIST) }
@@ -363,6 +368,7 @@ fun FootprintScreen(
                 },
                 onJumpToPartyLobby = onJumpToPartyLobby,
                 onEditFootprint = { editingFootprint = it },
+                onOpenRecap = { recapFootprint = it },
                 onRemovePreference = { poiId ->
                     scope.launch {
                         container.dao.deleteMerchantPreference(poiId)
@@ -405,11 +411,12 @@ fun FootprintScreen(
             onDismiss = { editingFootprint = null },
             onSave = { attended, actualCost, photoUris, ratingLevel, note, verdict ->
                 scope.launch {
+                    val sandboxPhotos = LocalFootprintPhotoStore.persistPhotosToSandbox(context, photoUris)
                     container.dao.updateFootprintDetails(
                         footprintId = footprint.footprintId,
                         attendedMembersJson = GatherPointJson.encodeToString(attended),
                         actualCostPerPerson = actualCost,
-                        photoUrisJson = GatherPointJson.encodeToString(photoUris),
+                        photoUrisJson = GatherPointJson.encodeToString(sandboxPhotos),
                         ratingLevel = ratingLevel,
                         summaryNote = note?.trim()?.takeIf { it.isNotEmpty() },
                     )
@@ -425,6 +432,9 @@ fun FootprintScreen(
                                     verdict = verdict,
                                     note = note?.trim()?.takeIf { it.isNotEmpty() },
                                     updatedAt = OffsetDateTime.now().toString(),
+                                    city = footprint.city.takeIf { it.isNotBlank() },
+                                    gcj02Lat = footprint.diningGcj02Lat.takeIf { it != 0.0 },
+                                    gcj02Lng = footprint.diningGcj02Lng.takeIf { it != 0.0 },
                                 ),
                             )
                         }
@@ -436,6 +446,26 @@ fun FootprintScreen(
         )
     }
 
+    recapFootprint?.let { footprint ->
+        FootprintRecapSheet(
+            container = container,
+            footprint = footprint,
+            onApplyToNote = { generatedText ->
+                scope.launch {
+                    container.dao.updateFootprintDetails(
+                        footprintId = footprint.footprintId,
+                        attendedMembersJson = footprint.attendedMembersJson,
+                        actualCostPerPerson = footprint.actualCostPerPerson,
+                        photoUrisJson = footprint.photoUrisJson,
+                        ratingLevel = footprint.ratingLevel,
+                        summaryNote = generatedText.take(300),
+                    )
+                }
+            },
+            onDismiss = { recapFootprint = null },
+        )
+    }
+
     if (showManualFootprintSheet) {
         ManualFootprintSheet(
             container = container,
@@ -443,16 +473,24 @@ fun FootprintScreen(
             onDismiss = { showManualFootprintSheet = false },
             onSave = { entity, optionalVerdict ->
                 scope.launch {
-                    container.dao.upsertFootprint(entity)
-                    if (optionalVerdict != null && entity.diningPoiId.isNotBlank()) {
+                    val rawPhotos = decodeStringList(entity.photoUrisJson)
+                    val sandboxPhotos = LocalFootprintPhotoStore.persistPhotosToSandbox(context, rawPhotos)
+                    val savedEntity = entity.copy(
+                        photoUrisJson = GatherPointJson.encodeToString(sandboxPhotos),
+                    )
+                    container.dao.upsertFootprint(savedEntity)
+                    if (optionalVerdict != null && savedEntity.diningPoiId.isNotBlank()) {
                         container.dao.upsertMerchantPreference(
                             MerchantPreferenceEntity(
-                                poiId = entity.diningPoiId,
-                                poiName = entity.diningPoiName,
+                                poiId = savedEntity.diningPoiId,
+                                poiName = savedEntity.diningPoiName,
                                 categoryGroup = "DINING",
                                 verdict = optionalVerdict,
-                                note = entity.summaryNote,
+                                note = savedEntity.summaryNote,
                                 updatedAt = OffsetDateTime.now().toString(),
+                                city = savedEntity.city.takeIf { it.isNotBlank() },
+                                gcj02Lat = savedEntity.diningGcj02Lat.takeIf { it != 0.0 },
+                                gcj02Lng = savedEntity.diningGcj02Lng.takeIf { it != 0.0 },
                             ),
                         )
                     }
@@ -586,6 +624,7 @@ private fun FootprintHistoryContent(
     onChangePreferenceVerdict: (MerchantPreferenceEntity, String) -> Unit,
     onJumpToPartyLobby: () -> Unit,
     onEditFootprint: (PartyFootprintEntity) -> Unit,
+    onOpenRecap: (PartyFootprintEntity) -> Unit,
     onRemovePreference: (String) -> Unit,
     onTriggerDeveloperDialog: () -> Unit,
 ) {
@@ -654,6 +693,12 @@ private fun FootprintHistoryContent(
                         label = "避雷",
                     )
                 }
+            }
+        }
+
+        if (footprints.isNotEmpty()) {
+            item(key = "city_badge_strip") {
+                CityBadgeStrip(footprints = footprints)
             }
         }
 
@@ -774,6 +819,7 @@ private fun FootprintHistoryContent(
                         footprint = footprint,
                         preference = preferenceByPoiId[footprint.diningPoiId],
                         onEdit = { onEditFootprint(footprint) },
+                        onOpenRecap = { onOpenRecap(footprint) },
                     )
                 }
             }
@@ -897,6 +943,7 @@ private fun FootprintJournalCard(
     footprint: PartyFootprintEntity,
     preference: MerchantPreferenceEntity?,
     onEdit: () -> Unit,
+    onOpenRecap: () -> Unit,
 ) {
     val summaryMap = remember(footprint.planSummaryJson) { decodeStringMap(footprint.planSummaryJson) }
     val participants = remember(footprint.participantsJson) { decodeStringList(footprint.participantsJson) }
@@ -1070,7 +1117,7 @@ private fun FootprintJournalCard(
             }
         }
 
-        // 5. Local-only photo collage (never uploaded)
+        // 5. Local sandbox photo collage (EXIF-normalized, compatible with legacy content:// URIs)
         if (photoUris.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
             Row(
@@ -1087,11 +1134,26 @@ private fun FootprintJournalCard(
                             .background(BrandTint),
                         contentAlignment = Alignment.Center,
                     ) {
-                        AsyncImage(
+                        SubcomposeAsyncImage(
                             model = Uri.parse(rawUri),
                             contentDescription = "本机聚会合照",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
+                            error = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(BgSubtle),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Image,
+                                        contentDescription = "合照暂不可读",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            },
                         )
                     }
                 }
@@ -1145,6 +1207,40 @@ private fun FootprintJournalCard(
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = BrandTint,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 36.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(role = Role.Button, onClick = onOpenRecap),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "AI 复盘文案",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = BrandPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
         }
     }
 }

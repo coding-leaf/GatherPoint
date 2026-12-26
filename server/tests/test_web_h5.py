@@ -94,14 +94,14 @@ def test_h5_routes_excluded_from_openapi(tmp_path: Path) -> None:
         p.startswith("/s/") or p.startswith("/join/") or p.startswith("/static")
         for p in paths
     )
-    assert len(paths) == 24
+    assert len(paths) == 25
     op_count = sum(
         1
         for path_item in paths.values()
         for method in path_item
         if method.lower() in _HTTP_METHODS
     )
-    assert op_count == 27
+    assert op_count == 28
 
 
 def test_h5_api_js_parses_both_s_and_join_share_codes() -> None:

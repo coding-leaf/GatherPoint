@@ -132,6 +132,7 @@ import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.CommuteFairnessChart
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
 import com.gatherpoint.mvp.core.ui.GpSheetActionBar
@@ -147,6 +148,7 @@ import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmOutlineVariant
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.WeightedScoreStackedBar
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.launch
@@ -1409,55 +1411,19 @@ private fun PlanDetailBottomSheet(
                 }
             }
 
-            // Score breakdown (fixed bonusScore denominator: 5)
+            // Weighted stacked score bar (exact 35/25/20/15/5 scale + explicit -15 unknown-cost penalty)
             PorcelainCard(backgroundColor = BgCanvas) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "推荐评分明细（总分 ${plan.matchScore}）",
-                        style = MaterialTheme.typography.titleMedium.tabularNums(),
-                        color = TextPrimary,
-                    )
-                    ScoreBarRow("公平度", plan.scoreBreakdown.fairnessScore, 35)
-                    ScoreBarRow("预算匹配", plan.scoreBreakdown.budgetScore, 25)
-                    ScoreBarRow("偏好契合", plan.scoreBreakdown.preferenceScore, 20)
-                    ScoreBarRow("口碑质量", plan.scoreBreakdown.qualityScore, 15)
-                    ScoreBarRow("加分项", plan.scoreBreakdown.bonusScore, 5)
-                }
+                WeightedScoreStackedBar(plan = plan)
             }
 
-            // Per-member commute & taxi breakdown
+            // Fused commute fairness chart (preserves origin, distance, taxi estimate + mean dashed line)
             PorcelainCard(backgroundColor = BgCanvas) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("大家过去各要多久", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    plan.memberCommutes.forEach { commute ->
-                        val taxiEst = estimateTaxiCostLabel(commute.travelMode, commute.distanceMeters)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${commute.nickname} · ${travelModeLabel(commute.travelMode)}",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = TextPrimary,
-                                )
-                                Text(
-                                    text = "${commute.originName}（${formatDistanceKm(commute.distanceMeters)}）$taxiEst",
-                                    style = MaterialTheme.typography.bodySmall.tabularNums(),
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Text(
-                                text = "${commute.durationMinutes} 分钟",
-                                style = MaterialTheme.typography.titleMedium.tabularNums(),
-                                color = BrandPrimary,
-                            )
-                        }
-                    }
-                }
+                CommuteFairnessChart(
+                    commutes = plan.memberCommutes,
+                    travelModeLabel = ::travelModeLabel,
+                    formatDistance = ::formatDistanceKm,
+                    formatTaxiCost = ::estimateTaxiCostLabel,
+                )
             }
 
             // Carpool hints
@@ -1629,38 +1595,6 @@ private fun PlanDetailBottomSheet(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun ScoreBarRow(label: String, score: Int, maxScore: Int) {
-    val ratio = (score.toFloat() / maxScore.coerceAtLeast(1)).coerceIn(0f, 1f)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
-            modifier = Modifier.width(68.dp),
-        )
-        LinearProgressIndicator(
-            progress = { ratio },
-            modifier = Modifier
-                .weight(1f)
-                .height(8.dp)
-                .clip(RoundedCornerShape(999.dp)),
-            color = BrandPrimary,
-            trackColor = BgSubtle,
-        )
-        Text(
-            text = "$score",
-            style = MaterialTheme.typography.labelLarge.tabularNums(),
-            color = TextPrimary,
-            modifier = Modifier.width(28.dp),
-        )
     }
 }
 

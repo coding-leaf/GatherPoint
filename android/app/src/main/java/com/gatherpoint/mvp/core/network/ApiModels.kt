@@ -1217,3 +1217,32 @@ data class MenuAnalyzeResponse(
     @SerialName("waiter_card") val waiterCard: WaiterCardSummary,
     @SerialName("degradations") val degradations: List<DegradationCode> = emptyList(),
 )
+
+@Serializable
+enum class RecapStyle {
+    @SerialName("GROUP_CHAT") GROUP_CHAT,
+    @SerialName("MOMENTS") MOMENTS,
+    @SerialName("REVIEW") REVIEW,
+}
+
+@Serializable
+data class FootprintRecapRequest(
+    @SerialName("title") val title: String,
+    @SerialName("city") val city: String,
+    @SerialName("hub_name") val hubName: String,
+    @SerialName("dining_name") val diningName: String,
+    @SerialName("after_name") val afterName: String? = null,
+    @SerialName("participant_names") val participantNames: List<String> = emptyList(),
+    @SerialName("actual_cost_per_person") val actualCostPerPerson: Double? = null,
+    @SerialName("rating_level") val ratingLevel: String? = null,
+    @SerialName("summary_note") val summaryNote: String? = null,
+    @SerialName("style") val style: RecapStyle = RecapStyle.GROUP_CHAT,
+)
+
+@Serializable
+data class FootprintRecapResponse(
+    @SerialName("style") val style: RecapStyle,
+    @SerialName("recap_text") val recapText: String,
+    @SerialName("used_fallback") val usedFallback: Boolean,
+    @SerialName("degradations") val degradations: List<DegradationCode> = emptyList(),
+)

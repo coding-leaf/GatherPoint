@@ -1020,3 +1020,80 @@ def test_travel_briefing_upcoming_14d_windows_and_hourly_summary_with_fuse(tmp_p
         assert body["hourly_summary"] is None
         assert "WEATHER_QUOTA_CIRCUIT_OPEN" in body["degradations"]
         assert len(recorded_fused) == 0
+
+
+def test_footprint_recap_auth_llm_and_deterministic_fallback(tmp_path: Path) -> None:
+    payload = {
+        "title": "周五小聚",
+        "city": "杭州市",
+        "hub_name": "湖滨商圈",
+        "dining_name": "潮汕牛肉锅",
+        "after_name": "桌游社",
+        "participant_names": ["阿明", "小王", "小李"],
+        "actual_cost_per_person": 118.0,
+        "rating_level": "RECOMMEND",
+        "summary_note": "吊龙很鲜，下次再来",
+        "style": "GROUP_CHAT",
+    }
+
+    # 1. LLM success path + 401 auth guard
+    def _llm_ok_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "llm.example.invalid":
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {"recap_text": "周五湖滨小聚圆满收官！牛肉锅配桌游太快乐了～"},
+                                    ensure_ascii=False,
+                                )
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    settings = _make_settings(tmp_path / "ok")
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=httpx.MockTransport(_llm_ok_handler)))
+    with TestClient(app) as client:
+        r_unauth = client.post("/api/v1/ai/footprint/recap", json=payload)
+        assert r_unauth.status_code == 401
+        assert r_unauth.json()["error"]["code"] == "DEVICE_ID_REQUIRED"
+
+        r_ok = client.post(
+            "/api/v1/ai/footprint/recap",
+            json=payload,
+            headers={"X-Device-Id": _DEVICE_A},
+        )
+        assert r_ok.status_code == 200
+        body = r_ok.json()
+        assert body["style"] == "GROUP_CHAT"
+        assert body["used_fallback"] is False
+        assert body["degradations"] == []
+        assert "湖滨小聚" in body["recap_text"]
+
+    # 2. Deterministic fallback across all 3 styles when LLM unconfigured
+    fallback_settings = _make_settings(tmp_path / "fallback", llm_api_key="")
+    fallback_app = create_app(fallback_settings)
+    with TestClient(fallback_app) as client:
+        for style, rating, expected_phrase in (
+            ("GROUP_CHAT", "RECOMMEND", "值得二刷"),
+            ("MOMENTS", "NORMAL", "中规中矩"),
+            ("REVIEW", "AVOID", "踩雷"),
+        ):
+            resp = client.post(
+                "/api/v1/ai/footprint/recap",
+                json={**payload, "style": style, "rating_level": rating},
+                headers={"X-Device-Id": _DEVICE_A},
+            )
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["style"] == style
+            assert body["used_fallback"] is True
+            assert body["degradations"] == ["LLM_UNAVAILABLE_FALLBACK_RULES"]
+            assert "潮汕牛肉锅" in body["recap_text"]
+            assert "118" in body["recap_text"]
+            assert expected_phrase in body["recap_text"]

@@ -278,7 +278,7 @@ def create_app(
 
     app_instance = FastAPI(
         title="GatherPoint（聚点）REST API Contract",
-        version="2.2.0",
+        version="2.3.0",
         lifespan=lifespan,
     )
     app_instance.state.settings = resolved_settings

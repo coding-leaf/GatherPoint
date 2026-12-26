@@ -32,3 +32,4 @@ watch:
 - **原生 MapView 切页隔离**：置于 `KeepAliveTabSlot` 内的原生高德 `MapView` 须透传 `isTabActive`，失活时执行 `onPause() + View.GONE` 且在 `ON_RESUME` 时门控恢复，防止 `GLSurfaceView` 切页残影。
 - **本地持久化与多局通知隔离**：Room 结构演进仅允许显式无损 `Migration`，服务端摘要回写本地会话时须保留本机专属列（如 `myNickname`）；赴约通知按 `sessionId` 派生独立通知 ID 与 `PendingIntent` requestCode，即时提醒不入队 `WorkManager` 防双弹。
 - **跨 Tab 与外部入口一次性路由防回弹**：从 App Shortcuts、桌面微件或跨 Tab 回调触发一次性跳转（如切到「拍菜单」或定位某聚会护航页）时，一次性状态须用独立哨兵（`null` 或递增 `seq`）而非合法业务态（如 `0`）表示已消费，且须显式复位目标保活页的临时态（如 `isCreatingNew = false`），防止 `LaunchedEffect` 重组回弹或同 `sessionId` 重入失效；桌面微件坚持纯事件驱动与绝对时刻展示（`updatePeriodMillis="0"`、禁相对倒计时与后台轮询）。
+- **本机足迹合照沙盒化与 EXIF 清洗**：从系统相册选入足迹的合照保存时须经 `LocalFootprintPhotoStore` 按 `ExifInterface` 纠偏方向、剥离原始 GPS EXIF 并压缩落入 `filesDir/footprint_photos/`，严禁长期仅依赖易失效的 `content://` 授权；同时对历史 `content://` 保留兼容读取与加载失败占位图。
