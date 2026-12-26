@@ -53,16 +53,20 @@ async def _assemble_session_detail(
     session_row: dict[str, Any],
     public_base_url: str,
 ) -> SessionDetailResponse:
+    from app.routers.photos import load_session_photos
+
     session_id = str(session_row["session_id"])
     participants = await load_participants(db, session_id)
     checkins = await load_checkins(db, session_id)
     latest_job = await load_latest_job_brief(db, session_id)
+    shared_photos = await load_session_photos(db, session_id)
     return SessionDetailResponse(
         session=build_session_summary(session_row, public_base_url),
         participants=participants,
         weather_snapshot=parse_weather_snapshot(session_row.get("weather_snapshot_json")),
         latest_job=latest_job,
         checkins=checkins,
+        shared_photos=shared_photos,
     )
 
 

@@ -6,13 +6,14 @@ watch:
   - server/app/services/lifecycle.py
   - server/app/main.py
   - server/app/routers/travel.py
+  - server/app/routers/photos.py
   - server/app/gateways/qweather.py
 ---
 
 # 服务端跨端契约与召回品质约定
 
 ## 路由与邀请链接一致性
-- **H5 双路径兼容契约**：改动邀请页路由或前端路径解析时，须同步维护 `main.py`（同时挂载 `/s/{share_code}` 与 `/join/{share_code}`，均 `include_in_schema=False`）、`lifecycle.py:build_join_url` 与 `web/js/api.js:getShareCodeFromPath`（同时匹配 `s|join`），防止改单侧导致 404 或空短码，并保持 OpenAPI 25 paths / 28 ops（v2.3.0）零漂移。
+- **H5 双路径兼容契约**：改动邀请页路由或前端路径解析时，须同步维护 `main.py`（同时挂载 `/s/{share_code}` 与 `/join/{share_code}`，均 `include_in_schema=False`）、`lifecycle.py:build_join_url` 与 `web/js/api.js:getShareCodeFromPath`（同时匹配 `s|join`），防止改单侧导致 404 或空短码，并保持 OpenAPI 28 paths / 31 ops（v2.3.0）零漂移。
 - **公网地址配置**：线上部署通过 `PUBLIC_BASE_URL` 注入真实可达的 HTTPS 域名或受信任 IP 地址；本地开发默认 `http://127.0.0.1:8000` 时由端侧 `resolveReachableUrl` 负责模拟器/局域网重写。
 
 ## 双端 Schema 与数值范围对齐（同步核对 Android `ApiModels.kt`）
@@ -27,3 +28,7 @@ watch:
 ## POI 召回品质与对话风格
 - **精准品类召回与缓存隔离**：AI 找店走 `amap.search_landmarks(..., types=...)` 时，须先归一化口语整句提问、透传 `types` 并隔离缓存键（`:t={types}`，不污染普通地标搜索缓存），再按允许的 `typecode` 大类前缀白名单过滤候选，杜绝混入汽车 4S 店等无关 POI；多起点公交测距统一走 `/v3/direction/transit/integrated`。
 - **自然用户口吻**：AI 助手与模板生成的面向用户回复统一采用自然、亲切的生活口吻（如「聚会提议」「吃完顺便玩」「发起聚会」），保持与端侧术语一致；`POST /api/v1/ai/footprint/recap` 仅接收纯文本足迹摘要（不传图），复用 `llm:chat` 限流并在 LLM 不可用时返回确定性模板降级（`LLM_UNAVAILABLE_FALLBACK_RULES`）。
+
+## 局内共享云相册（`session_photos` 第 13 张表）契约
+- **三层图片边界**：Tab 3 多模态 AI 上传继续严守 `ephemeral_media.py` 纯内存阅后即焚不落盘；个人足迹本地图走 `LocalFootprintPhotoStore` 纠偏去 GPS EXIF 沙盒；仅当团长主动触发同步时，才通过 `POST /api/v1/sessions/{session_id}/photos`（强制 `X-Organizer-Token`）持久化至受 `systemd ReadWritePaths` 授权的 `server/data/session_photos/` 目录。
+- **2C2G 熔断与安全吊销**：单张 ≤ 2 MB（魔数校验 JPEG/PNG/WebP）、单局 ≤ 6 张（`422`）、全局 200 MB 磁盘硬熔断（`503 STORAGE_QUOTA_EXCEEDED`），全部磁盘读写经 `asyncio.to_thread` 防阻塞单 Worker 事件循环（写盘异常或协程取消时在 `BaseException` 分支即时清理磁盘防孤儿文件）；响应只返回相对路径 `/api/v1/public/photos/{photo_token}`（256-bit 随机 Token，切 IP 永不死链），读取附带 `X-Content-Type-Options: nosniff`、`Content-Disposition: inline`、`Cache-Control: private, max-age=86400`，团长删除即删库删盘立即返回 `404`，所属聚会超 7 天有效期返回 `410 SESSION_EXPIRED`。

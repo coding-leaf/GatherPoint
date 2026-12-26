@@ -68,8 +68,12 @@ object LocalFootprintPhotoStore {
         if (trimmed.isEmpty()) return trimmed
 
         val sandboxDir = File(context.filesDir, SANDBOX_PHOTO_DIR)
-        // Skip re-encoding if already persisted in app sandbox or remote HTTPS URL
-        if (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)) {
+        // Skip re-encoding if already persisted in app sandbox, relative cloud album path, or remote HTTPS URL
+        if (
+            trimmed.startsWith("/api/v1/public/photos/") ||
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true)
+        ) {
             return trimmed
         }
         val parsed = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return trimmed

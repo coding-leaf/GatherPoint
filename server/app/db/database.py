@@ -214,6 +214,18 @@ CREATE TABLE IF NOT EXISTS api_quota_usage (
     updated_at              TEXT NOT NULL,
     PRIMARY KEY (provider, quota_bucket, period_type, period_key)
 );
+
+CREATE TABLE IF NOT EXISTS session_photos (
+    photo_id                TEXT PRIMARY KEY,
+    session_id              TEXT NOT NULL REFERENCES party_sessions(session_id) ON DELETE CASCADE,
+    photo_token             TEXT NOT NULL UNIQUE,
+    file_name               TEXT NOT NULL,
+    mime_type               TEXT NOT NULL,
+    size_bytes              INTEGER NOT NULL CHECK (size_bytes > 0),
+    caption                 TEXT,
+    created_at              TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_photos_session ON session_photos(session_id, created_at);
 """
 
 EXPECTED_BUSINESS_TABLES = frozenset(
@@ -224,6 +236,7 @@ EXPECTED_BUSINESS_TABLES = frozenset(
         "generation_jobs",
         "recommendation_plans",
         "session_checkins",
+        "session_photos",
         "hub_grid_cache",
         "geo_search_cache",
         "commute_cache",

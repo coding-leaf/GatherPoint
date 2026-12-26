@@ -69,6 +69,7 @@ enum class ErrorCode {
     @SerialName("AI_PROVIDER_UNAVAILABLE") AI_PROVIDER_UNAVAILABLE,
     @SerialName("EXTERNAL_UPSTREAM_ERROR") EXTERNAL_UPSTREAM_ERROR,
     @SerialName("RATE_LIMITED") RATE_LIMITED,
+    @SerialName("STORAGE_QUOTA_EXCEEDED") STORAGE_QUOTA_EXCEEDED,
     @SerialName("INTERNAL_ERROR") INTERNAL_ERROR,
 }
 
@@ -435,6 +436,22 @@ data class CheckinItem(
 )
 
 @Serializable
+data class SessionPhotoItem(
+    @SerialName("photo_id") val photoId: String,
+    @SerialName("url") val url: String,
+    @SerialName("mime_type") val mimeType: String,
+    @SerialName("size_bytes") val sizeBytes: Int,
+    @SerialName("caption") val caption: String? = null,
+    @SerialName("created_at") val createdAt: String,
+)
+
+@Serializable
+data class SessionPhotoDeleteResponse(
+    @SerialName("deleted_photo_id") val deletedPhotoId: String,
+    @SerialName("remaining_count") val remainingCount: Int,
+)
+
+@Serializable
 data class RecommendationPlan(
     @SerialName("plan_id") val planId: String,
     @SerialName("session_id") val sessionId: String,
@@ -553,6 +570,7 @@ data class SessionDetailResponse(
     @SerialName("weather_snapshot") val weatherSnapshot: WeatherSnapshot? = null,
     @SerialName("latest_job") val latestJob: GenerationJobBrief? = null,
     @SerialName("checkins") val checkins: List<CheckinItem> = emptyList(),
+    @SerialName("shared_photos") val sharedPhotos: List<SessionPhotoItem> = emptyList(),
 )
 
 @Serializable
@@ -665,6 +683,7 @@ data class PublicSessionResponse(
     @SerialName("has_draft_plans") val hasDraftPlans: Boolean = false,
     @SerialName("confirmed_plan") val confirmedPlan: PublicConfirmedPlan? = null,
     @SerialName("checkins") val checkins: List<CheckinItem> = emptyList(),
+    @SerialName("shared_photos") val sharedPhotos: List<SessionPhotoItem> = emptyList(),
 )
 
 @Serializable

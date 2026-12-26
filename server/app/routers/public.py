@@ -186,7 +186,14 @@ async def get_public_session(
         has_draft_plans=has_draft_plans,
         confirmed_plan=confirmed_plan,
         checkins=checkins,
+        shared_photos=await _load_public_session_photos(db, session_id),
     )
+
+
+async def _load_public_session_photos(db: Database, session_id: str) -> list[Any]:
+    from app.routers.photos import load_session_photos
+
+    return await load_session_photos(db, session_id)
 
 
 @router.post(

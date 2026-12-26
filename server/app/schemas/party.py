@@ -56,6 +56,8 @@ __all__ = [
     "ScoreBreakdown",
     "CarpoolHint",
     "CheckinItem",
+    "SessionPhotoItem",
+    "SessionPhotoDeleteResponse",
     "RecommendationPlan",
     "PublicConfirmedPlan",
     # Sessions & participants
@@ -357,6 +359,20 @@ class CheckinItem(BaseModel):
     updated_at: datetime
 
 
+class SessionPhotoItem(BaseModel):
+    photo_id: str
+    url: str
+    mime_type: str
+    size_bytes: int = Field(..., ge=1)
+    caption: str | None = Field(default=None, max_length=60)
+    created_at: datetime
+
+
+class SessionPhotoDeleteResponse(BaseModel):
+    deleted_photo_id: str
+    remaining_count: int = Field(..., ge=0, le=6)
+
+
 def _force_required(*field_names: str) -> ConfigDict:
     """Keep Python defaults convenient while marking fields required in OpenAPI 3.1.0."""
 
@@ -492,6 +508,7 @@ class SessionDetailResponse(BaseModel):
     weather_snapshot: WeatherSnapshot | None = None
     latest_job: GenerationJobBrief | None = None
     checkins: list[CheckinItem] = Field(..., max_length=8)
+    shared_photos: list[SessionPhotoItem] = Field(default_factory=list, max_length=6)
 
 
 class UpdateSessionRequest(BaseModel):
@@ -607,6 +624,7 @@ class PublicSessionResponse(BaseModel):
     has_draft_plans: bool = False
     confirmed_plan: PublicConfirmedPlan | None = None
     checkins: list[CheckinItem] = Field(..., max_length=8)
+    shared_photos: list[SessionPhotoItem] = Field(default_factory=list, max_length=6)
 
 
 class CheckinUpsertRequest(BaseModel):

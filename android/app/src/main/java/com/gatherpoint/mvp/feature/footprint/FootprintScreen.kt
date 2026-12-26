@@ -55,7 +55,9 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DirectionsWalk
@@ -131,6 +133,7 @@ import com.amap.api.maps.model.BitmapDescriptorFactory
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.LatLngBounds
 import com.amap.api.maps.model.MarkerOptions
+import com.gatherpoint.mvp.core.database.LocalSessionEntity
 import com.gatherpoint.mvp.core.database.MerchantPreferenceEntity
 import com.gatherpoint.mvp.core.database.PartyFootprintEntity
 import com.gatherpoint.mvp.core.database.SquadProfileEntity
@@ -258,13 +261,16 @@ fun FootprintScreen(
     val footprints by container.dao.observeFootprints().collectAsState(initial = emptyList())
     val squads by container.dao.observeSquads().collectAsState(initial = emptyList())
     val preferences by container.dao.observeMerchantPreferences().collectAsState(initial = emptyList())
+    val localSessions by container.dao.observeLocalSessions().collectAsState(initial = emptyList())
     val defaultCity by container.lastCity.collectAsState()
+    val serverBaseUrl by container.serverBaseUrl.collectAsState()
     val isOnline by rememberIsOnline(context)
 
     var selectedSegment by rememberSaveable { mutableIntStateOf(0) } // 0: 城市足迹, 1: 常聚搭子
     var viewMode by rememberSaveable { mutableIntStateOf(0) } // 0: 聚会手账, 1: 点亮地图
     var hasManuallySelectedVerdict by rememberSaveable { mutableStateOf(false) }
     var selectedVerdictFilter by rememberSaveable { mutableStateOf(VERDICT_WISHLIST) }
+    var syncingFootprintId by remember { mutableStateOf<String?>(null) }
 
     var editingFootprint by remember { mutableStateOf<PartyFootprintEntity?>(null) }
     var recapFootprint by remember { mutableStateOf<PartyFootprintEntity?>(null) }
@@ -282,6 +288,9 @@ fun FootprintScreen(
 
     val preferenceByPoiId = remember(preferences) {
         preferences.associateBy { it.poiId }
+    }
+    val localSessionById = remember(localSessions) {
+        localSessions.filter { it.organizerToken.isNotBlank() }.associateBy { it.sessionId }
     }
     val footprintCityByPoiId = remember(footprints) {
         footprints
@@ -330,6 +339,9 @@ fun FootprintScreen(
                 footprints = footprints,
                 preferences = preferences,
                 preferenceByPoiId = preferenceByPoiId,
+                localSessionById = localSessionById,
+                serverBaseUrl = serverBaseUrl,
+                syncingFootprintId = syncingFootprintId,
                 merchantSummary = merchantSummary,
                 defaultCity = resolvedDefaultCity,
                 isOnline = isOnline,
@@ -369,6 +381,24 @@ fun FootprintScreen(
                 onJumpToPartyLobby = onJumpToPartyLobby,
                 onEditFootprint = { editingFootprint = it },
                 onOpenRecap = { recapFootprint = it },
+                onSyncSharedAlbum = { footprint, localSession ->
+                    if (syncingFootprintId == null) {
+                        syncingFootprintId = footprint.footprintId
+                        scope.launch {
+                            try {
+                                val result = syncFootprintPhotosToSharedAlbum(
+                                    context = context,
+                                    container = container,
+                                    footprint = footprint,
+                                    localSession = localSession,
+                                )
+                                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                            } finally {
+                                syncingFootprintId = null
+                            }
+                        }
+                    }
+                },
                 onRemovePreference = { poiId ->
                     scope.launch {
                         container.dao.deleteMerchantPreference(poiId)
@@ -408,6 +438,7 @@ fun FootprintScreen(
         EditFootprintSheet(
             footprint = footprint,
             existingPreference = preferenceByPoiId[footprint.diningPoiId],
+            serverBaseUrl = serverBaseUrl,
             onDismiss = { editingFootprint = null },
             onSave = { attended, actualCost, photoUris, ratingLevel, note, verdict ->
                 scope.launch {
@@ -611,6 +642,9 @@ private fun FootprintHistoryContent(
     footprints: List<PartyFootprintEntity>,
     preferences: List<MerchantPreferenceEntity>,
     preferenceByPoiId: Map<String, MerchantPreferenceEntity>,
+    localSessionById: Map<String, LocalSessionEntity>,
+    serverBaseUrl: String,
+    syncingFootprintId: String?,
     merchantSummary: MerchantListSummary,
     defaultCity: String,
     isOnline: Boolean,
@@ -625,6 +659,7 @@ private fun FootprintHistoryContent(
     onJumpToPartyLobby: () -> Unit,
     onEditFootprint: (PartyFootprintEntity) -> Unit,
     onOpenRecap: (PartyFootprintEntity) -> Unit,
+    onSyncSharedAlbum: (PartyFootprintEntity, LocalSessionEntity) -> Unit,
     onRemovePreference: (String) -> Unit,
     onTriggerDeveloperDialog: () -> Unit,
 ) {
@@ -815,11 +850,20 @@ private fun FootprintHistoryContent(
                     items = footprints,
                     key = { it.footprintId },
                 ) { footprint ->
+                    val linkedSession = footprint.sessionId?.let { localSessionById[it] }
                     FootprintJournalCard(
                         footprint = footprint,
                         preference = preferenceByPoiId[footprint.diningPoiId],
+                        serverBaseUrl = serverBaseUrl,
+                        canSyncSharedAlbum = linkedSession != null,
+                        isSyncingSharedAlbum = syncingFootprintId == footprint.footprintId,
                         onEdit = { onEditFootprint(footprint) },
                         onOpenRecap = { onOpenRecap(footprint) },
+                        onSyncSharedAlbum = {
+                            if (linkedSession != null) {
+                                onSyncSharedAlbum(footprint, linkedSession)
+                            }
+                        },
                     )
                 }
             }
@@ -942,9 +986,14 @@ private fun ModeChip(
 private fun FootprintJournalCard(
     footprint: PartyFootprintEntity,
     preference: MerchantPreferenceEntity?,
+    serverBaseUrl: String,
+    canSyncSharedAlbum: Boolean,
+    isSyncingSharedAlbum: Boolean,
     onEdit: () -> Unit,
     onOpenRecap: () -> Unit,
+    onSyncSharedAlbum: () -> Unit,
 ) {
+    val context = LocalContext.current
     val summaryMap = remember(footprint.planSummaryJson) { decodeStringMap(footprint.planSummaryJson) }
     val participants = remember(footprint.participantsJson) { decodeStringList(footprint.participantsJson) }
     val attended = remember(footprint.attendedMembersJson) { decodeStringList(footprint.attendedMembersJson) }
@@ -1127,6 +1176,16 @@ private fun FootprintJournalCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 photoUris.forEach { rawUri ->
+                    val resolvedPhoto = remember(rawUri, serverBaseUrl) {
+                        resolveFootprintPhotoUrl(rawUri, serverBaseUrl)
+                    }
+                    val coilModel: Any = remember(resolvedPhoto) {
+                        if (resolvedPhoto.startsWith("http://", true) || resolvedPhoto.startsWith("https://", true)) {
+                            resolvedPhoto
+                        } else {
+                            Uri.parse(resolvedPhoto)
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .size(72.dp)
@@ -1135,7 +1194,7 @@ private fun FootprintJournalCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         SubcomposeAsyncImage(
-                            model = Uri.parse(rawUri),
+                            model = coilModel,
                             contentDescription = "本机聚会合照",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
@@ -1209,11 +1268,70 @@ private fun FootprintJournalCard(
             )
         }
 
+        val allPhotosSynced = photoUris.isNotEmpty() && photoUris.all { isSharedCloudPhotoUri(it) }
         Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (canSyncSharedAlbum && photoUris.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (allPhotosSynced) SafeBg else BgSubtle,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 36.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(
+                            enabled = !isSyncingSharedAlbum,
+                            role = Role.Button,
+                            onClick = {
+                                if (allPhotosSynced) {
+                                    Toast.makeText(
+                                        context,
+                                        "合照已同步，同伴打开聚会链接即可查看",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    onSyncSharedAlbum()
+                                }
+                            },
+                        ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (isSyncingSharedAlbum) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 1.8.dp,
+                                color = BrandPrimary,
+                            )
+                            Text(
+                                text = "同步中…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (allPhotosSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
+                                contentDescription = null,
+                                tint = if (allPhotosSynced) SafeFg else TextPrimary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = if (allPhotosSynced) "已同步云相册" else "同步共享相册",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (allPhotosSynced) SafeFg else TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = BrandTint,
@@ -1862,6 +1980,7 @@ private fun SquadCard(
 private fun EditFootprintSheet(
     footprint: PartyFootprintEntity,
     existingPreference: MerchantPreferenceEntity?,
+    serverBaseUrl: String,
     onDismiss: () -> Unit,
     onSave: (
         attended: List<String>,
@@ -1938,7 +2057,7 @@ private fun EditFootprintSheet(
 
             // Local photos section
             Text(
-                text = "合照（仅保存在本机，不会上传）",
+                text = "合照（默认仅存本机，可手动同步至本局共享相册）",
                 style = MaterialTheme.typography.labelLarge,
                 color = TextPrimary,
             )
@@ -1980,6 +2099,16 @@ private fun EditFootprintSheet(
                 }
 
                 photoUris.forEach { rawUri ->
+                    val resolvedEditPhoto = remember(rawUri, serverBaseUrl) {
+                        resolveFootprintPhotoUrl(rawUri, serverBaseUrl)
+                    }
+                    val editModel: Any = remember(resolvedEditPhoto) {
+                        if (resolvedEditPhoto.startsWith("http://", true) || resolvedEditPhoto.startsWith("https://", true)) {
+                            resolvedEditPhoto
+                        } else {
+                            Uri.parse(resolvedEditPhoto)
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .size(72.dp)
@@ -1987,7 +2116,7 @@ private fun EditFootprintSheet(
                             .background(BgSubtle),
                     ) {
                         AsyncImage(
-                            model = Uri.parse(rawUri),
+                            model = editModel,
                             contentDescription = "本机合照",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

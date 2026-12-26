@@ -33,7 +33,10 @@ _REQUIRED_OBJECT_SCHEMAS = (
     "Gcj02Point",
     "CacheMeta",
     "RecommendationPlan",
+    "SessionDetailResponse",
     "PublicSessionResponse",
+    "SessionPhotoItem",
+    "SessionPhotoDeleteResponse",
     "HolidayInfo",
     "WeatherAlertItem",
     "TravelCurrentWeather",
@@ -72,6 +75,7 @@ _MULTIPART_PATHS = (
     "/api/v1/ai/parse-chat-image",
     "/api/v1/ai/chat/stream",
     "/api/v1/ai/menu/analyze",
+    "/api/v1/sessions/{session_id}/photos",
 )
 
 
@@ -169,20 +173,20 @@ def test_openapi_total_zero_drift_gate_1(tmp_path: Path) -> None:
     # 2. Zero forbidden OpenAPI 3.0 `nullable` keys anywhere
     _assert_no_nullable_keys(app_doc)
 
-    # 3. Exact 25 path templates & zero `/votes` paths
+    # 3. Exact 28 path templates & zero `/votes` paths
     yaml_paths = set(yaml_doc["paths"].keys())
     app_paths = set(app_doc["paths"].keys())
-    assert len(yaml_paths) == 25, f"Expected 25 paths in YAML contract, got {len(yaml_paths)}"
+    assert len(yaml_paths) == 28, f"Expected 28 paths in YAML contract, got {len(yaml_paths)}"
     assert app_paths == yaml_paths, (
         f"Path mismatch! missing={sorted(yaml_paths - app_paths)} extra={sorted(app_paths - yaml_paths)}"
     )
     for path in app_paths:
         assert "/votes" not in path, f"Forbidden legacy /votes path exposed: {path}"
 
-    # 4. Exact 28 operations & 28/28 operationId match
+    # 4. Exact 31 operations & 31/31 operationId match
     yaml_ops = _extract_operations(yaml_doc)
     app_ops = _extract_operations(app_doc)
-    assert len(yaml_ops) == 28, f"Expected 28 ops in YAML contract, got {len(yaml_ops)}"
+    assert len(yaml_ops) == 31, f"Expected 31 ops in YAML contract, got {len(yaml_ops)}"
     assert set(app_ops.keys()) == set(yaml_ops.keys()), (
         f"Operation mismatch! missing={sorted(set(yaml_ops) - set(app_ops))} extra={sorted(set(app_ops) - set(yaml_ops))}"
     )

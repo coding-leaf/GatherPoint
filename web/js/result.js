@@ -174,6 +174,126 @@
     ]);
   }
 
+  function safeSharedPhotoPath(raw) {
+    if (typeof raw !== 'string') {
+      return '';
+    }
+    var trimmed = raw.trim();
+    if (/^\/api\/v1\/public\/photos\/[A-Za-z0-9_-]{32,64}$/.test(trimmed)) {
+      return trimmed;
+    }
+    return '';
+  }
+
+  function openPhotoLightbox(photoUrl, caption) {
+    var existing = global.document.getElementById('gp-photo-lightbox');
+    if (existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
+    }
+
+    function closeLightbox() {
+      var node = global.document.getElementById('gp-photo-lightbox');
+      if (node && node.parentNode) {
+        node.parentNode.removeChild(node);
+      }
+    }
+
+    var dialog = el('div', {
+      id: 'gp-photo-lightbox',
+      className: 'photo-lightbox',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': '查看聚会合照',
+      onClick: function (ev) {
+        if (ev.target === dialog) {
+          closeLightbox();
+        }
+      }
+    }, [
+      el('div', { className: 'photo-lightbox-inner' }, [
+        el('img', {
+          src: photoUrl,
+          alt: caption || '聚会合照',
+          className: 'photo-lightbox-img'
+        }),
+        caption
+          ? el('div', { className: 'photo-lightbox-caption', text: caption })
+          : null,
+        el('div', { className: 'photo-lightbox-actions' }, [
+          el('a', {
+            href: photoUrl,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            className: 'btn btn-secondary btn-flex-main',
+            text: '查看原图'
+          }),
+          el('button', {
+            type: 'button',
+            className: 'btn btn-primary btn-flex-sub',
+            text: '关闭',
+            onClick: closeLightbox
+          })
+        ])
+      ])
+    ]);
+
+    global.document.body.appendChild(dialog);
+  }
+
+  function buildSharedAlbumCard(photos) {
+    var safeItems = [];
+    if (Array.isArray(photos)) {
+      photos.forEach(function (item) {
+        if (!item) {
+          return;
+        }
+        var safeUrl = safeSharedPhotoPath(item.url);
+        if (safeUrl) {
+          safeItems.push({
+            url: safeUrl,
+            caption: typeof item.caption === 'string' ? item.caption.trim() : ''
+          });
+        }
+      });
+    }
+    if (safeItems.length === 0) {
+      return null;
+    }
+
+    var grid = el('div', { className: 'shared-album-grid' });
+    safeItems.forEach(function (photo, idx) {
+      var altText = photo.caption || ('聚会合照 ' + (idx + 1));
+      var thumbBtn = el('button', {
+        type: 'button',
+        className: 'shared-album-item',
+        'aria-label': '查看大图：' + altText,
+        onClick: function () {
+          openPhotoLightbox(photo.url, photo.caption);
+        }
+      }, [
+        el('img', {
+          src: photo.url,
+          alt: altText,
+          loading: 'lazy',
+          className: 'shared-album-img'
+        }),
+        photo.caption
+          ? el('span', { className: 'shared-album-caption', text: photo.caption })
+          : null
+      ]);
+      grid.appendChild(thumbBtn);
+    });
+
+    return el('section', { className: 'card card-enter' }, [
+      el('div', { className: 'header-top', style: 'align-items:center;margin-bottom:10px' }, [
+        el('h2', { className: 'card-title', style: 'margin-bottom:0' }, ['本场聚会合照']),
+        el('span', { className: 'pill pill-brand tnum', text: safeItems.length + ' 张' })
+      ]),
+      el('div', { className: 'submitted-strip', style: 'margin-top:0;margin-bottom:10px', text: '点开可查看大图或长按保存' }),
+      grid
+    ]);
+  }
+
   function safeExternalUri(raw) {
     if (typeof raw !== 'string') {
       return '';
@@ -535,6 +655,12 @@
       }
 
       root.appendChild(commuteCard);
+    }
+
+    // Shared party photo album (visible in both CONFIRMED and COMPLETED)
+    var sharedAlbumCard = buildSharedAlbumCard(session.shared_photos);
+    if (sharedAlbumCard) {
+      root.appendChild(sharedAlbumCard);
     }
 
     // Check-in section: interactive ONLY in CONFIRMED, read-only recap (or omitted) in COMPLETED

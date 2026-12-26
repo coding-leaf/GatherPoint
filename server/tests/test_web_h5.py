@@ -94,14 +94,14 @@ def test_h5_routes_excluded_from_openapi(tmp_path: Path) -> None:
         p.startswith("/s/") or p.startswith("/join/") or p.startswith("/static")
         for p in paths
     )
-    assert len(paths) == 25
+    assert len(paths) == 28
     op_count = sum(
         1
         for path_item in paths.values()
         for method in path_item
         if method.lower() in _HTTP_METHODS
     )
-    assert op_count == 28
+    assert op_count == 31
 
 
 def test_h5_api_js_parses_both_s_and_join_share_codes() -> None:
@@ -162,3 +162,14 @@ def test_two_state_contract_markers() -> None:
     assert "ON_THE_WAY" in result_js
     assert "ARRIVING_SOON" in result_js
     assert "ARRIVED" in result_js
+
+
+def test_h5_result_js_renders_shared_photos_safely() -> None:
+    result_js = (_WEB_DIR / "js" / "result.js").read_text(encoding="utf-8")
+    assert "session.shared_photos" in result_js
+    assert r"\/api\/v1\/public\/photos\/" in result_js
+    assert "本场聚会合照" in result_js
+    # Ensure shared album card appears before the COMPLETED early return so both states render it
+    album_pos = result_js.index("buildSharedAlbumCard(session.shared_photos)")
+    completed_pos = result_js.index("if (isCompleted)")
+    assert album_pos < completed_pos, "Shared album must render in both CONFIRMED and COMPLETED states"

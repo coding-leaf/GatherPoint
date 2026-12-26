@@ -4,11 +4,13 @@ import androidx.exifinterface.media.ExifInterface
 import com.gatherpoint.mvp.core.database.PartyFootprintEntity
 import com.gatherpoint.mvp.core.network.CategoryGroup
 import com.gatherpoint.mvp.core.network.FootprintRecapRequest
+import com.gatherpoint.mvp.core.network.GatherPointJson
 import com.gatherpoint.mvp.core.network.MemberCommute
 import com.gatherpoint.mvp.core.network.PoiDetail
 import com.gatherpoint.mvp.core.network.RecapStyle
 import com.gatherpoint.mvp.core.network.RecommendationPlan
 import com.gatherpoint.mvp.core.network.ScoreBreakdown
+import com.gatherpoint.mvp.core.network.SessionPhotoItem
 import com.gatherpoint.mvp.core.network.TravelMode
 import com.gatherpoint.mvp.core.ui.buildCommuteFairnessStats
 import com.gatherpoint.mvp.core.ui.buildScoreBreakdownSummary
@@ -16,7 +18,12 @@ import com.gatherpoint.mvp.core.ui.computeTargetPhotoScale
 import com.gatherpoint.mvp.core.ui.exifOrientationToDegrees
 import com.gatherpoint.mvp.feature.footprint.buildFootprintExplorationSummary
 import com.gatherpoint.mvp.feature.footprint.buildLocalFootprintRecap
+import com.gatherpoint.mvp.feature.footprint.isSharedCloudPhotoUri
+import com.gatherpoint.mvp.feature.footprint.mergeSyncedPhotoUris
+import com.gatherpoint.mvp.feature.footprint.resolveFootprintPhotoUrl
+import com.gatherpoint.mvp.feature.footprint.selectLocalPhotosForSync
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -125,6 +132,63 @@ class DecisionChartsAndRecapTest {
         assertEquals(1440 to 1080, computeTargetPhotoScale(4000, 3000, 1440))
         assertEquals(800 to 600, computeTargetPhotoScale(800, 600, 1440))
         assertEquals(0 to 0, computeTargetPhotoScale(0, 100, 1440))
+    }
+
+    @Test
+    fun sharedCloudPhotoUrlResolutionCapAndDtoDecodeWorkAcrossIpChanges() {
+        val rawJson = """
+            {
+              "photo_id": "ph_1234567890abcdef1234",
+              "url": "/api/v1/public/photos/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-",
+              "mime_type": "image/jpeg",
+              "size_bytes": 182400,
+              "caption": "天街火锅干杯",
+              "created_at": "2026-12-26T12:00:00+08:00"
+            }
+        """.trimIndent()
+        val decoded = GatherPointJson.decodeFromString<SessionPhotoItem>(rawJson)
+        assertEquals("ph_1234567890abcdef1234", decoded.photoId)
+        assertTrue(isSharedCloudPhotoUri(decoded.url))
+        assertFalse(isSharedCloudPhotoUri("file:///data/user/0/app/files/footprint_photos/a.jpg"))
+
+        // Switching server IP/domain dynamically resolves the same relative path without dead links
+        assertEquals(
+            "https://47.99.10.20/api/v1/public/photos/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-",
+            resolveFootprintPhotoUrl(decoded.url, "https://47.99.10.20/"),
+        )
+        assertEquals(
+            "http://10.0.2.2:8000/api/v1/public/photos/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-",
+            resolveFootprintPhotoUrl(decoded.url, "http://10.0.2.2:8000"),
+        )
+        assertEquals(
+            "file:///sandbox/a.jpg",
+            resolveFootprintPhotoUrl("file:///sandbox/a.jpg", "https://47.99.10.20/"),
+        )
+
+        // Cap enforcement: already synced cloud URI excluded, max 6 total including remoteExistingCount=4 -> only 2 slots left
+        val current = listOf(
+            decoded.url,
+            "file:///sandbox/1.jpg",
+            "file:///sandbox/2.jpg",
+            "file:///sandbox/3.jpg",
+            "file:///sandbox/1.jpg", // duplicate local URI
+        )
+        val pending = selectLocalPhotosForSync(currentUris = current, remoteExistingCount = 4)
+        assertEquals(listOf("file:///sandbox/1.jpg", "file:///sandbox/2.jpg"), pending)
+
+        val merged = mergeSyncedPhotoUris(
+            currentUris = current,
+            uploadedMap = mapOf("file:///sandbox/1.jpg" to "/api/v1/public/photos/NewToken11111111111111111111111111111111"),
+        )
+        assertEquals(
+            listOf(
+                decoded.url,
+                "/api/v1/public/photos/NewToken11111111111111111111111111111111",
+                "file:///sandbox/2.jpg",
+                "file:///sandbox/3.jpg",
+            ),
+            merged,
+        )
     }
 
     private fun samplePlan(

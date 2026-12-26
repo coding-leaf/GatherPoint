@@ -46,6 +46,8 @@ tags:
     description: Tab 1 日常出行简报（含 2026 调休/预警/2h 5m 降水）、同城出行比价与双锚点周边便民
   - name: Assistant
     description: Tab 3 多模态生活对话 SSE（7 天记忆回读与清空）、无会话绑定的群聊截图建局解析与拍菜单参谋
+  - name: SessionPhotos
+    description: 基于 session_id / share_code 的局内共享云相册（团长上传与吊销、256-bit 高熵 Token 相对路径读取）
 
 paths:
   /health:
@@ -933,6 +935,97 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimitedError'
 
+  /api/v1/sessions/{session_id}/photos:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+    post:
+      tags: [SessionPhotos]
+      operationId: uploadSessionPhoto
+      summary: 组织者上传单张聚会共享合照（单张 ≤ 2 MB，每局 ≤ 6 张）
+      description: |
+        强制校验 `X-Organizer-Token`，使用流式魔数校验（仅允许 JPEG/PNG/WebP）与 2C2G 全局 200 MB 磁盘硬熔断；
+        落盘至受 systemd `ReadWritePaths` 授权的 `server/data/session_photos/` 目录，并返回 256-bit 随机 Token 相对路径 `/api/v1/public/photos/{photo_token}`。
+      security:
+        - OrganizerTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SessionPhotoUploadForm'
+      responses:
+        '201':
+          description: 上传成功，返回共享合照元数据与相对读取路径
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionPhotoItem'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLargeError'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaTypeError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/QuotaExceededError'
+
+  /api/v1/sessions/{session_id}/photos/{photo_id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionIdPath'
+      - $ref: '#/components/parameters/PhotoIdPath'
+    delete:
+      tags: [SessionPhotos]
+      operationId: deleteSessionPhoto
+      summary: 组织者删除聚会共享合照（同步清理磁盘并立即 404 吊销原链接）
+      security:
+        - OrganizerTokenAuth: []
+      responses:
+        '200':
+          description: 删除成功，返回剩余张数
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionPhotoDeleteResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/public/photos/{photo_token}:
+    parameters:
+      - $ref: '#/components/parameters/PhotoTokenPath'
+    get:
+      tags: [SessionPhotos]
+      operationId: getSharedSessionPhoto
+      summary: 通过 256-bit 不可猜测 Token 读取聚会共享合照原图
+      description: |
+        无需额外认证头（原生兼容 Android Coil 与免装 H5 `<img>`），返回真实图片 MIME、`X-Content-Type-Options: nosniff` 与 `Cache-Control: private, max-age=86400`；
+        照片被团长删除后立即返回 `404`，所属聚会超 7 天有效期返回 `410 SESSION_EXPIRED`。
+      responses:
+        '200':
+          description: 共享合照二进制图片
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '410':
+          $ref: '#/components/responses/ExpiredError'
+
 components:
   securitySchemes:
     OrganizerTokenAuth:
@@ -1005,6 +1098,23 @@ components:
         type: string
         minLength: 8
         maxLength: 64
+    PhotoIdPath:
+      name: photo_id
+      in: path
+      required: true
+      description: 局内共享合照 ID
+      schema:
+        type: string
+        minLength: 6
+        maxLength: 64
+    PhotoTokenPath:
+      name: photo_token
+      in: path
+      required: true
+      description: 256-bit URL-safe 随机照片读取凭证
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{32,64}$'
     IdempotencyKeyHeader:
       name: Idempotency-Key
       in: header
@@ -1312,6 +1422,7 @@ components:
         - AI_PROVIDER_UNAVAILABLE
         - EXTERNAL_UPSTREAM_ERROR
         - RATE_LIMITED
+        - STORAGE_QUOTA_EXCEEDED
         - INTERNAL_ERROR
 
     AiStreamEventType:
@@ -2112,6 +2223,13 @@ components:
           maxItems: 8
           items:
             $ref: '#/components/schemas/CheckinItem'
+        shared_photos:
+          type: array
+          default: []
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/SessionPhotoItem'
+          description: 本局共享云相册合照列表（按上传时间升序，最多 6 张）
 
     UpdateSessionRequest:
       type: object
@@ -2416,6 +2534,13 @@ components:
           items:
             $ref: '#/components/schemas/CheckinItem'
           description: CONFIRMED 时展示并可写；COMPLETED 时仅供只读参考（前端隐藏签到与报桌号操作）
+        shared_photos:
+          type: array
+          default: []
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/SessionPhotoItem'
+          description: 本局共享云相册合照列表（态 2 定案/回顾页免装共赏，采用相对路径 `/api/v1/public/photos/{photo_token}`）
 
     CheckinUpsertRequest:
       type: object
@@ -3796,3 +3921,48 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DegradationCode'
+
+    SessionPhotoUploadForm:
+      type: object
+      required: [image]
+      properties:
+        image:
+          type: string
+          format: binary
+          description: 压缩并去 EXIF 后的合照图片（<= 2 MB，JPEG/PNG/WebP）
+        caption:
+          type: string
+          maxLength: 60
+          description: 可选照片简短说明
+
+    SessionPhotoItem:
+      type: object
+      required: [photo_id, url, mime_type, size_bytes, created_at]
+      properties:
+        photo_id:
+          type: string
+        url:
+          type: string
+          description: 相对路径 `/api/v1/public/photos/{photo_token}`（换服务器 IP 永不死链）
+        mime_type:
+          type: string
+        size_bytes:
+          type: integer
+          minimum: 1
+        caption:
+          type: [string, 'null']
+          maxLength: 60
+        created_at:
+          type: string
+          format: date-time
+
+    SessionPhotoDeleteResponse:
+      type: object
+      required: [deleted_photo_id, remaining_count]
+      properties:
+        deleted_photo_id:
+          type: string
+        remaining_count:
+          type: integer
+          minimum: 0
+          maximum: 6

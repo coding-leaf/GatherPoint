@@ -28,7 +28,7 @@ from app.gateways import GatewayError
 from app.gateways.amap import AmapGateway
 from app.gateways.deepseek import DeepSeekGateway
 from app.gateways.qweather import QWeatherGateway
-from app.routers import assistant, participants, planning, public, sessions, travel
+from app.routers import assistant, participants, photos, planning, public, sessions, travel
 from app.schemas.foundation import (
     CacheMeta,
     ErrorCode,
@@ -426,6 +426,7 @@ def create_app(
 
     app_instance.include_router(sessions.router)
     app_instance.include_router(participants.router)
+    app_instance.include_router(photos.router)
     app_instance.include_router(public.router)
     app_instance.include_router(planning.router)
     app_instance.include_router(travel.router)

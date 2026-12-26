@@ -149,6 +149,26 @@ interface GatherPointApi {
     ): ParseChatResponse
 
     // -----------------------------------------------------------------
+    // Tab 4 & H5 State 2: Session Shared Cloud Photo Album
+    // -----------------------------------------------------------------
+
+    @Multipart
+    @POST("api/v1/sessions/{sessionId}/photos")
+    suspend fun uploadSessionPhoto(
+        @Path("sessionId") sessionId: String,
+        @Header("X-Organizer-Token") organizerToken: String,
+        @Part image: MultipartBody.Part,
+        @Part("caption") caption: RequestBody? = null,
+    ): SessionPhotoItem
+
+    @DELETE("api/v1/sessions/{sessionId}/photos/{photoId}")
+    suspend fun deleteSessionPhoto(
+        @Path("sessionId") sessionId: String,
+        @Path("photoId") photoId: String,
+        @Header("X-Organizer-Token") organizerToken: String,
+    ): SessionPhotoDeleteResponse
+
+    // -----------------------------------------------------------------
     // Tab 2: Planning, Job Polling, Swap & After-Party
     // -----------------------------------------------------------------
 

@@ -43,10 +43,14 @@ class Settings(BaseSettings):
     llm_chat_daily_limit: int = 500
     llm_vision_daily_limit: int = 100
 
-    # Public URL & dual SQLite paths
+    # Public URL & dual SQLite paths + session shared album storage
     public_base_url: str = "http://127.0.0.1:8000"
     db_path: str = "data/gatherpoint.db"
     checkpoint_db_path: str = "data/langgraph_checkpoints.db"
+    session_photo_dir: str = "data/session_photos"
+    session_photo_max_bytes: int = 2 * 1024 * 1024
+    session_photo_max_per_session: int = 6
+    session_photo_total_quota_bytes: int = 200 * 1024 * 1024
 
     # Cache / retention TTLs
     poi_cache_days: int = 7
@@ -75,6 +79,11 @@ class Settings(BaseSettings):
     def resolved_checkpoint_db_path(self) -> Path:
         """Absolute path to the isolated AI checkpoint SQLite database."""
         return self._resolve_server_path(self.checkpoint_db_path)
+
+    @property
+    def resolved_session_photo_dir(self) -> Path:
+        """Absolute path to persisted session shared-album photos (under server/data)."""
+        return self._resolve_server_path(self.session_photo_dir)
 
     def default_quota_limits(self) -> dict[tuple[str, str], tuple[int, int]]:
         """Map `(provider, quota_bucket)` to `(daily_limit, monthly_limit)`."""

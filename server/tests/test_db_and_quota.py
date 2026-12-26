@@ -1,4 +1,4 @@
-"""Unit tests for Settings, 12-table Database, atomic quota fuse, caches, geohash, SingleFlight, and CheckpointStore."""
+"""Unit tests for Settings, 13-table Database, atomic quota fuse, caches, geohash, SingleFlight, and CheckpointStore."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def test_settings_resolves_relative_paths_under_server() -> None:
 
 
 @pytest.mark.asyncio
-async def test_database_creates_all_12_tables_wal_and_fk(tmp_path: Path) -> None:
+async def test_database_creates_all_13_tables_wal_and_fk(tmp_path: Path) -> None:
     db = Database(tmp_path / "gatherpoint.db")
     await db.init_db()
     try:
@@ -52,7 +52,7 @@ async def test_database_creates_all_12_tables_wal_and_fk(tmp_path: Path) -> None
                 tables = {str(r[0]) for r in await cur.fetchall()}
 
         assert tables == EXPECTED_BUSINESS_TABLES
-        assert len(tables) == 12
+        assert len(tables) == 13
     finally:
         await db.close()
 

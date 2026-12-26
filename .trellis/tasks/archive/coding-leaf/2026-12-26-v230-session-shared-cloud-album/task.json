@@ -1,0 +1,16 @@
+{
+  "slug": "v230-session-shared-cloud-album",
+  "dirName": "2026-12-26-v230-session-shared-cloud-album",
+  "title": "v230-session-shared-cloud-album",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-26T07:19:09.435Z",
+  "instanceId": "tsk_4c20b8e4e0ee3f8f",
+  "baseCommit": "4ec15c38f64244fa814e6a8fc2c89c03d6dfa4e2",
+  "approvedGovernancePaths": [
+    ".trellis/spec/server-contracts.md"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-26T07:23:08.348Z",
+  "archivedAt": "2026-12-26T07:53:32.652Z"
+}
