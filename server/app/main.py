@@ -439,6 +439,7 @@ def create_app(
         )
 
     @app_instance.get("/s/{share_code}", include_in_schema=False)
+    @app_instance.get("/join/{share_code}", include_in_schema=False)
     async def serve_public_h5(share_code: str) -> FileResponse:
         del share_code  # Resolved client-side via GET /api/v1/public/sessions/{share_code}
         index_path = WEB_DIR / "index.html"

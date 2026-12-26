@@ -7,14 +7,14 @@ import { parseFlags } from "./core/flags.js";
 import { getGitRepoRoot, isGitRepo, resolveGitCommit } from "./core/git.js";
 import { initProject } from "./core/init.js";
 import { findRepoRoot, REPO_CLI_CMD, repoCliCommand } from "./core/paths.js";
-import { resolveCliSession } from "./core/session.js";
-import { ackSpecs, checkSpecs, matchSpecs } from "./core/spec.js";
+import { resolveBridgedAgentSessionId, resolveBridgedAgySessionId, resolveCliSession, } from "./core/session.js";
+import { ackSpecs, checkSpecs, findArchiveSpecTipAreas, matchSpecs } from "./core/spec.js";
 import { archiveTask, createTask, listActiveTasks, resolveActiveTask, startTask, useTask, } from "./core/task.js";
 import { clearLocalUser, resolveUser, setLocalUser } from "./core/user.js";
 import { recordCliReviewedTestDiff, runAgyHook } from "./hooks/agy.js";
 import { runCodexHook } from "./hooks/codex.js";
 export { parseFlags };
-const HELP_TEXT = `TrellisX (tlx) 0.2.0-beta.6 — Self-contained AI coding harness (clone & run via \`${REPO_CLI_CMD}\` or global \`tlx\`)
+const HELP_TEXT = `TrellisX (tlx) 0.2.0-beta.8 — Self-contained AI coding harness (clone & run via \`${REPO_CLI_CMD}\` or global \`tlx\`)
 
 Usage:
   tlx init [--hooks] [--bin-only] [--minimal] [--force] [--codex-hooks]
@@ -29,9 +29,9 @@ Usage:
       Show, override (.trellis/.runtime/user), or clear the local developer user identity.
       Auto-resolves: --user / TLX_USER -> .trellis/.runtime/user -> git config -> OS user -> default.
 
-  tlx task <create|use|start|current|list|archive> [--user <name>] [--all] [--large]
+  tlx task <create|use|start|current|list|archive> [--user <name>] [--all]
       Per-user task & plan.md workflow (.trellis/tasks/<user>/<date>-<slug>/ + per-user archive index).
-      start --large  Bypass slice scope soft gate after explicit user approval for a large slice.
+      start  Plan size warnings are advisory. Split by independently verifiable outcomes.
 
   tlx spec [match|check|ack|--help]
       Optional path-bound Spec routing & content-hash staleness checks (run \`tlx spec --help\`)
@@ -54,13 +54,14 @@ Usage:
       Check stale Specs via watch: (fallback covers:) content hash / git fallback + unmapped areas.
       With --strict (CI), exits non-zero if any watched Spec is stale, unacked, or modified without re-ack.
   tlx spec ack <spec-path> [spec-path...]
-      Record normalized watch: (fallback covers:) hashes in .trellis/spec/.ack.json (works before commit)
+      Record normalized watch: (fallback covers:) hashes in .trellis/spec/.ack.json (works before commit;
+      bridged AI sessions cannot ack a stale Spec without editing its body — do not pad filler text on pure refactors, let the user ack in a standalone terminal)
 
 Frontmatter format (.trellis/spec/<domain>.md):
   ---
-  covers:                 # routing globs for \`tlx spec match\` (omit for global cross-cutting Spec)
+  covers:                 # wide routing globs for \`tlx spec match\` (include consumers/impls that must read this Spec; omit for global cross-cutting Spec)
     - src/api/**/*.{ts,tsx}
-  watch:                  # optional staleness globs (default: covers; use \`watch: []\` for route-only decisions/ADR without ack)
+  watch:                  # narrow staleness globs for contract/schema sources only (omit -> defaults to covers; keep pure consumers/impls out of watch; use \`watch: []\` for route-only decisions/ADR)
     - src/api/types.ts
   ignore:                 # optional exclusions
     - "**/*.test.ts"
@@ -280,9 +281,12 @@ function main() {
         if (sub === "start") {
             const started = startTask(repoRoot, positional[0], {
                 sessionId,
+                bridgedSessionId: resolveBridgedAgySessionId() ?? undefined,
                 owner: explicitUser,
                 large: Boolean(flags.large),
             });
+            if (started.scopeWarning)
+                console.warn(started.scopeWarning);
             console.log(`Started task: ${started.relDir} (status: ${started.record.status})`);
             console.log(`Next: implement per ${started.relDir}/plan.md (tlx-build) -> read-only tlx-verify (run \`${cliHint} diff-tests\` / \`${cliHint} spec check\`) -> commit & \`${cliHint} task archive ${started.record.slug}\`.`);
             return;
@@ -336,6 +340,14 @@ function main() {
             const archived = archiveTask(repoRoot, positional[0], sessionId, explicitUser);
             console.log(`Archived: ${archived.archivedRelDir}`);
             console.log(`Index updated: ${archived.indexRelPath}`);
+            for (const warning of archived.warnings) {
+                console.log(`Audit: ${warning}`);
+            }
+            const tipAreas = findArchiveSpecTipAreas(repoRoot, archived.record.baseCommit);
+            if (tipAreas.length > 0) {
+                const preview = tipAreas.slice(0, 4).join(", ") + (tipAreas.length > 4 ? ", ..." : "");
+                console.log(`Tip: Changed areas without a covering Spec: ${preview}. If this slice settled cross-module contracts or non-obvious gotchas, draft a thin .trellis/spec/<domain>.md via tlx-distill after user confirmation.`);
+            }
             return;
         }
         throw new Error(`Unknown task subcommand "${sub || ""}". Expected: create | use | start | current | list | archive`);
@@ -395,7 +407,7 @@ function main() {
                             console.log(`    note: ${entry.note}`);
                         console.log(`    changed: ${entry.changedFiles.join(", ")}`);
                     }
-                    console.log(`Action: update affected Spec(s) minimally only when external contracts or non-obvious gotchas changed (do not mirror source code); for pure refactors/comments/tests, run \`${cliHint} spec ack <spec-path> [spec-path...]\`.`);
+                    console.log("Action: update affected Spec(s) minimally only when external contracts or non-obvious gotchas changed (do not mirror source code); for pure refactors/comments/tests, confirm with the user and let the developer acknowledge in a standalone terminal.");
                 }
                 if (res.unacked.length > 0) {
                     console.log(`Spec Check: ${res.unacked.length}/${res.checkedCount} watched spec(s) missing or outdated in .trellis/spec/.ack.json:`);
@@ -422,7 +434,10 @@ function main() {
         if (sub === "ack") {
             if (positional.length === 0)
                 throw new Error(`Usage: ${cliHint} spec ack <spec-path> [spec-path...]`);
-            const ackedList = ackSpecs(repoRoot, positional);
+            const bridgedAgentSession = resolveBridgedAgentSessionId();
+            const ackedList = ackSpecs(repoRoot, positional, {
+                requireSpecChanged: Boolean(bridgedAgentSession),
+            });
             for (const acked of ackedList) {
                 console.log(`Acked ${acked.specRelPath} (specHash=${acked.specHash.slice(0, 8)}, files=${acked.fileCount}) -> .trellis/spec/.ack.json`);
             }

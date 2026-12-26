@@ -15,10 +15,12 @@ import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.view.MotionEvent
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,7 +61,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -118,6 +121,8 @@ import com.gatherpoint.mvp.core.ui.BgSurface
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.GpChoiceChip
+import com.gatherpoint.mvp.core.ui.GpInputField
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
@@ -128,6 +133,7 @@ import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.core.work.resolveEscortCheckinNickname
 import com.gatherpoint.mvp.core.work.scheduleEscortReminder
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.CancellationException
@@ -180,6 +186,7 @@ private data class EscortDisplayData(
 @Composable
 internal fun PartyEscortStage(
     container: AppContainer,
+    isTabActive: Boolean = true,
     localSession: LocalSessionEntity,
     sessionDetail: SessionDetailResponse?,
     confirmedSnapshot: ConfirmedPlanSnapshotEntity?,
@@ -198,7 +205,32 @@ internal fun PartyEscortStage(
         buildEscortDisplayData(localSession, sessionDetail, confirmedSnapshot, plansBundle)
     }
 
-    var myNickname by remember { mutableStateOf("团长") }
+    val memberIdentityCandidates = remember(sessionDetail?.participants, confirmedSnapshot?.memberCommutesJson) {
+        val fromParticipants = sessionDetail?.participants.orEmpty()
+            .map { it.nickname.trim() }
+            .filter { it.isNotEmpty() }
+        val fromCommutes = runCatching {
+            val raw = confirmedSnapshot?.memberCommutesJson.orEmpty()
+            if (raw.isBlank()) {
+                emptyList()
+            } else {
+                GatherPointJson.decodeFromString<List<PublicMemberCommute>>(raw)
+                    .map { it.nickname.trim() }
+                    .filter { it.isNotEmpty() }
+            }
+        }.getOrDefault(emptyList())
+        (fromParticipants + fromCommutes).distinct()
+    }
+
+    var myNickname by rememberSaveable(localSession.sessionId) {
+        mutableStateOf(resolveEscortCheckinNickname(localSession.myNickname))
+    }
+    LaunchedEffect(localSession.sessionId, localSession.myNickname) {
+        val persisted = localSession.myNickname?.trim()?.takeIf { it.isNotEmpty() }
+        if (persisted != null && persisted != myNickname) {
+            myNickname = persisted
+        }
+    }
     var selectedCheckin by remember { mutableStateOf(CheckinStatus.NOT_STARTED) }
     var seatNote by remember { mutableStateOf("") }
     var isSavingCheckin by remember { mutableStateOf(false) }
@@ -252,8 +284,12 @@ internal fun PartyEscortStage(
                 Toast.makeText(context, "通知发送失败，请检查系统通知权限", Toast.LENGTH_SHORT).show()
             }
         } else {
-            reminderStatusText = "已预约：${schedule.scheduledLabel}"
-            Toast.makeText(context, "已预约出发提醒（${schedule.scheduledLabel}）", Toast.LENGTH_SHORT).show()
+            reminderStatusText = "已预约参考提醒：${schedule.scheduledLabel}（准点建议同步加入日历）"
+            Toast.makeText(
+                context,
+                "已预约参考出发提醒（${schedule.scheduledLabel}），准点建议加入日历",
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -326,24 +362,31 @@ internal fun PartyEscortStage(
                     color = TextSecondary,
                 )
 
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    WarmPill(text = display.diningCostDisplay.ifBlank { "人均待定" }, tone = WarmPillTone.Subtle)
-                    if (display.sameMallComplex) {
-                        WarmPill("同楼零淋雨", tone = WarmPillTone.Safe, leadingIcon = Icons.Rounded.Umbrella)
-                    }
-                    display.matchScore?.let {
-                        WarmPill(text = "${it}分方案", tone = WarmPillTone.Brand)
+                val hasCost = display.diningCostDisplay.isNotBlank() && !display.diningCostDisplay.contains("待定")
+                if (hasCost || display.sameMallComplex || display.matchScore != null) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (hasCost) {
+                            WarmPill(text = display.diningCostDisplay, tone = WarmPillTone.Subtle)
+                        }
+                        if (display.sameMallComplex) {
+                            WarmPill("同栋不用淋雨", tone = WarmPillTone.Safe, leadingIcon = Icons.Rounded.Umbrella)
+                        }
+                        display.matchScore?.let {
+                            WarmPill(text = "${it}分方案", tone = WarmPillTone.Brand)
+                        }
                     }
                 }
 
-                Text(
-                    text = display.diningOpenTimeDisplay.ifBlank { "营业时间建议致电确认" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted,
-                )
+                if (display.diningOpenTimeDisplay.isNotBlank() && !display.diningOpenTimeDisplay.contains("致电确认")) {
+                    Text(
+                        text = display.diningOpenTimeDisplay,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                    )
+                }
 
                 if (!display.afterName.isNullOrBlank()) {
                     Surface(
@@ -353,7 +396,7 @@ internal fun PartyEscortStage(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "续摊安排：${display.afterName}",
+                                text = "饭后去处：${display.afterName}",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                             )
@@ -377,6 +420,7 @@ internal fun PartyEscortStage(
                 }
 
                 EscortVenuePreviewMap(
+                    isTabActive = isTabActive,
                     diningName = display.diningName,
                     diningLat = if (display.hasDiningCoords) display.diningLat else null,
                     diningLng = if (display.hasDiningCoords) display.diningLng else null,
@@ -443,28 +487,59 @@ internal fun PartyEscortStage(
                     }
                 }
 
+                if (memberIdentityCandidates.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "点选本机对应的成员身份（用于通知栏快捷签到）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            memberIdentityCandidates.forEach { candidate ->
+                                GpChoiceChip(
+                                    text = candidate,
+                                    selected = myNickname.trim() == candidate,
+                                    onClick = {
+                                        myNickname = candidate
+                                        scope.launch(Dispatchers.IO) {
+                                            container.dao.updateLocalSessionMyNickname(
+                                                sessionId = display.sessionId,
+                                                myNickname = candidate,
+                                                updatedAt = OffsetDateTime.now().toString(),
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
+                    GpInputField(
                         value = myNickname,
                         onValueChange = { myNickname = it.take(16) },
-                        label = { Text("昵称") },
+                        label = "昵称",
+                        placeholder = "团长",
                         singleLine = true,
-                        modifier = Modifier.weight(0.9f),
-                        colors = warmTextFieldColors(),
-                        shape = RoundedCornerShape(12.dp),
+                        showClearButton = false,
+                        modifier = Modifier.weight(0.85f),
                     )
-                    OutlinedTextField(
+                    GpInputField(
                         value = seatNote,
                         onValueChange = { seatNote = it.take(40) },
-                        label = { Text("桌号备注（≤40字）") },
-                        placeholder = { Text("如：4楼A18靠窗") },
+                        label = "桌号备注（选填）",
+                        placeholder = "如：4楼A18靠窗",
                         singleLine = true,
-                        modifier = Modifier.weight(1.6f),
-                        colors = warmTextFieldColors(),
-                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1.65f),
                     )
                 }
 
@@ -472,10 +547,17 @@ internal fun PartyEscortStage(
                     text = if (isSavingCheckin) "更新中…" else "更新我的状态",
                     enabled = !isSavingCheckin,
                     onClick = {
-                        val name = myNickname.trim().ifBlank { "团长" }
+                        val name = resolveEscortCheckinNickname(myNickname)
                         scope.launch {
                             isSavingCheckin = true
                             try {
+                                withContext(Dispatchers.IO) {
+                                    container.dao.updateLocalSessionMyNickname(
+                                        sessionId = display.sessionId,
+                                        myNickname = name,
+                                        updatedAt = OffsetDateTime.now().toString(),
+                                    )
+                                }
                                 val res = container.api.upsertSessionCheckin(
                                     shareCode = display.shareCode,
                                     idempotencyKey = UUID.randomUUID().toString(),
@@ -532,15 +614,15 @@ internal fun PartyEscortStage(
             }
         }
 
-        // 3-button toolbar: Poster | Calendar (+ reminder) | Group Share
+        // 3-column icon-top toolbar: never crowds on narrow screens
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SecondaryActionButton(
-                text = if (isRenderingPoster) "生成中…" else "聚会海报",
+            EscortQuickActionTile(
+                label = if (isRenderingPoster) "生成中…" else "聚会海报",
+                icon = Icons.Rounded.Image,
                 enabled = !isRenderingPoster,
-                leadingIcon = Icons.Rounded.Image,
                 onClick = {
                     scope.launch {
                         isRenderingPoster = true
@@ -568,9 +650,9 @@ internal fun PartyEscortStage(
                 },
                 modifier = Modifier.weight(1f),
             )
-            SecondaryActionButton(
-                text = "加入日历",
-                leadingIcon = Icons.Rounded.CalendarMonth,
+            EscortQuickActionTile(
+                label = "加入日历",
+                icon = Icons.Rounded.CalendarMonth,
                 onClick = {
                     val millis = parseEpochMillisOrNow(display.targetTime)
                     NativeHelpers.openAddToCalendarIntent(
@@ -582,9 +664,9 @@ internal fun PartyEscortStage(
                 },
                 modifier = Modifier.weight(1f),
             )
-            SecondaryActionButton(
-                text = "推送群聊",
-                leadingIcon = Icons.Rounded.Send,
+            EscortQuickActionTile(
+                label = "发到群聊",
+                icon = Icons.Rounded.Send,
                 onClick = { showPushDialog = true },
                 modifier = Modifier.weight(1f),
             )
@@ -661,8 +743,8 @@ internal fun PartyEscortStage(
                     Column(modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = GatherPointThemeTokens.extendedColors.safeFg)
                         Spacer(Modifier.height(6.dp))
-                        Text("临时加场续摊", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                        Text("500米室内好去处", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                        Text("饭后加场去处", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text("500米内室内去处", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                     }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextMuted)
                 }
@@ -700,9 +782,10 @@ internal fun PartyEscortStage(
         AlertDialog(
             onDismissRequest = { showPushDialog = false },
             containerColor = BgSurface,
-            title = { Text("推送定案到群聊", style = MaterialTheme.typography.titleLarge) },
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("发方案到群聊", style = MaterialTheme.typography.titleLarge, color = TextPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Surface(color = BgSubtle, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = summaryText,
@@ -711,15 +794,12 @@ internal fun PartyEscortStage(
                             modifier = Modifier.padding(12.dp),
                         )
                     }
-                    OutlinedTextField(
+                    GpInputField(
                         value = botUrl,
                         onValueChange = { botUrl = it },
-                        label = { Text("群机器人链接（选填）") },
-                        placeholder = { Text("https://...") },
+                        label = "群机器人链接（选填）",
+                        placeholder = "https://...",
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = warmTextFieldColors(),
-                        shape = RoundedCornerShape(12.dp),
                     )
                     if (botUrl.trim().startsWith("http")) {
                         SecondaryActionButton(
@@ -750,7 +830,7 @@ internal fun PartyEscortStage(
                 PrimaryActionButton(
                     text = "分享文字",
                     onClick = {
-                        NativeHelpers.sharePlainText(context, summaryText, "分享定案到微信群")
+                        NativeHelpers.sharePlainText(context, summaryText, "分享方案到微信群")
                         showPushDialog = false
                     },
                 )
@@ -872,7 +952,7 @@ private fun AfterPartyBottomSheet(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            errorMsg = readablePartyError(e, "暂时拉取不到附近的续摊候选")
+            errorMsg = readablePartyError(e, "暂时拉取不到附近的饭后去处")
         } finally {
             isLoading = false
         }
@@ -882,6 +962,8 @@ private fun AfterPartyBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        modifier = Modifier.statusBarsPadding(),
     ) {
         Column(
             modifier = Modifier
@@ -892,19 +974,19 @@ private fun AfterPartyBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (anchorName.isNotBlank()) "「$anchorName」500米内续摊" else "附近 500 米临时加场",
+                text = if (anchorName.isNotBlank()) "「$anchorName」500米内去处" else "附近 500 米饭后去处",
                 style = MaterialTheme.typography.titleLarge,
                 color = TextPrimary,
             )
             if (weatherIsRainy) {
-                WarmPill("已优先展示室内/同楼避雨去处", tone = WarmPillTone.Safe, leadingIcon = Icons.Rounded.Umbrella)
+                WarmPill("已优先展示室内避雨去处", tone = WarmPillTone.Safe, leadingIcon = Icons.Rounded.Umbrella)
             }
             when {
                 isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = BrandPrimary)
                 }
                 !errorMsg.isNullOrBlank() -> WarmPill(errorMsg!!, tone = WarmPillTone.Warn)
-                candidates.isEmpty() -> Text("附近暂时没有合适的续摊备选", color = TextSecondary)
+                candidates.isEmpty() -> Text("附近暂时没有合适的备选去处", color = TextSecondary)
                 else -> {
                     candidates.forEach { cand ->
                         PorcelainCard(backgroundColor = BgCanvas) {
@@ -918,20 +1000,26 @@ private fun AfterPartyBottomSheet(
                                     Text(cand.poi.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (cand.sameMallComplex) {
-                                            WarmPill("同楼零淋雨", tone = WarmPillTone.Safe)
+                                            WarmPill("同栋不用淋雨", tone = WarmPillTone.Safe)
                                         }
                                         WarmPill(
                                             text = "步行约${(cand.walkSeconds / 60).coerceAtLeast(1)}分钟",
                                             tone = WarmPillTone.Subtle,
                                         )
                                     }
-                                    Text(
-                                        text = "${cand.poi.costDisplay.ifBlank { "人均待定" }} · ${cand.poi.opentimeDisplay.ifBlank { "营业时间建议致电确认" }}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    val candMeta = listOf(
+                                        cand.poi.costDisplay.takeIf { it.isNotBlank() && !it.contains("待定") },
+                                        cand.poi.opentimeDisplay.takeIf { it.isNotBlank() && !it.contains("待定") && !it.contains("致电确认") },
+                                    ).filterNotNull().joinToString(" · ")
+                                    if (candMeta.isNotBlank()) {
+                                        Text(
+                                            text = candMeta,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                                 SecondaryActionButton(
                                     text = "导航",
@@ -1018,7 +1106,7 @@ private suspend fun generateAndSavePoster(
             color = 0xFFFFF1E8.toInt()
             textSize = 34f
         }
-        canvas.drawText("聚点 · 定案海报", 60f, 110f, whiteSub)
+        canvas.drawText("聚点 · 聚会海报", 60f, 110f, whiteSub)
         canvas.drawText(data.title.take(16), 60f, 340f, whiteBold)
         canvas.drawText(
             "${data.city} · ${NativeHelpers.formatIsoTimeShort(data.targetTime)}",
@@ -1049,12 +1137,18 @@ private suspend fun generateAndSavePoster(
         canvas.drawText("正餐地点", 88f, y + 66f, brandText)
         canvas.drawText(data.diningName.take(18), 88f, y + 132f, primaryText)
         canvas.drawText(data.diningAddress.ifBlank { data.hubName }.take(26), 88f, y + 190f, bodyText)
-        canvas.drawText("${data.diningCostDisplay}  ｜  ${data.diningOpenTimeDisplay}", 88f, y + 250f, bodyText)
+        val posterMeta = listOf(
+            data.diningCostDisplay.takeIf { it.isNotBlank() && !it.contains("待定") },
+            data.diningOpenTimeDisplay.takeIf { it.isNotBlank() && !it.contains("致电确认") },
+        ).filterNotNull().joinToString("  ｜  ")
+        if (posterMeta.isNotBlank()) {
+            canvas.drawText(posterMeta, 88f, y + 250f, bodyText)
+        }
         if (seatNote.isNotBlank()) {
             canvas.drawText("桌号备注：${seatNote.trim().take(24)}", 88f, y + 310f, brandText)
         } else {
             canvas.drawText(
-                if (data.sameMallComplex) "同楼零淋雨 · 到店拍菜单更省心" else "记得按时出发 · 祝聚餐愉快",
+                if (data.sameMallComplex) "同栋不用淋雨 · 到店拍菜单更省心" else "记得按时出发 · 祝聚餐愉快",
                 88f,
                 y + 310f,
                 bodyText,
@@ -1065,8 +1159,11 @@ private suspend fun generateAndSavePoster(
         if (!data.afterName.isNullOrBlank()) {
             val afterBottom = y + 140f
             canvas.drawRoundRect(RectF(48f, y, width - 48f, afterBottom), 32f, 32f, cardPaint)
-            canvas.drawText("续摊：${data.afterName.take(18)}", 88f, y + 66f, primaryText.apply { textSize = 38f })
-            canvas.drawText(data.afterCostDisplay ?: "人均待定", 88f, y + 114f, bodyText)
+            canvas.drawText("饭后：${data.afterName.take(18)}", 88f, y + 66f, primaryText.apply { textSize = 38f })
+            val afterCost = data.afterCostDisplay?.takeIf { it.isNotBlank() && !it.contains("待定") }
+            if (afterCost != null) {
+                canvas.drawText(afterCost, 88f, y + 114f, bodyText)
+            }
             primaryText.textSize = 46f
             y = afterBottom + 36f
         }
@@ -1122,11 +1219,15 @@ private suspend fun postGroupBotMessage(
 }
 
 private fun buildConfirmedShareText(data: EscortDisplayData, seatNote: String): String = buildString {
-    appendLine("【聚点定案】${data.title}")
+    appendLine("【聚点方案】${data.title}")
     appendLine("时间：${NativeHelpers.formatIsoTimeShort(data.targetTime)}")
-    appendLine("正餐：${data.diningName}（${data.diningCostDisplay}）")
+    val costSuffix = data.diningCostDisplay
+        .takeIf { it.isNotBlank() && !it.contains("待定") }
+        ?.let { "（$it）" }
+        .orEmpty()
+    appendLine("正餐：${data.diningName}$costSuffix")
     if (data.diningAddress.isNotBlank()) appendLine("地址：${data.diningAddress}")
-    if (!data.afterName.isNullOrBlank()) appendLine("续摊：${data.afterName}")
+    if (!data.afterName.isNullOrBlank()) appendLine("饭后：${data.afterName}")
     if (seatNote.isNotBlank()) appendLine("桌号：${seatNote.trim()}")
     if (!data.weatherSummary.isNullOrBlank()) appendLine("天气：${data.weatherSummary}")
     append("高德地图搜店名或点导航即可直达！")
@@ -1161,8 +1262,8 @@ private fun buildEscortDisplayData(
                 ?: detail?.weatherSnapshot?.isRainyOrExtreme ?: false,
             diningName = livePlan.diningPoi.name,
             diningAddress = livePlan.diningPoi.address,
-            diningCostDisplay = livePlan.diningPoi.costDisplay.ifBlank { "人均待定" },
-            diningOpenTimeDisplay = livePlan.diningPoi.opentimeDisplay.ifBlank { "营业时间建议致电确认" },
+            diningCostDisplay = livePlan.diningPoi.costDisplay.takeIf { it.isNotBlank() && !it.contains("待定") }.orEmpty(),
+            diningOpenTimeDisplay = livePlan.diningPoi.opentimeDisplay.takeIf { it.isNotBlank() && !it.contains("致电确认") }.orEmpty(),
             diningLat = if (diningValid) livePlan.diningPoi.gcj02Lat else 0.0,
             diningLng = if (diningValid) livePlan.diningPoi.gcj02Lng else 0.0,
             hasDiningCoords = diningValid,
@@ -1216,8 +1317,8 @@ private fun buildEscortDisplayData(
         weatherIsRainy = snapshot?.weatherIsRainy ?: detail?.weatherSnapshot?.isRainyOrExtreme ?: false,
         diningName = snapDining?.name ?: snapshot?.hubName ?: localSession.title,
         diningAddress = snapDining?.address.orEmpty(),
-        diningCostDisplay = snapDining?.costDisplay?.ifBlank { "人均待定" } ?: "人均待定",
-        diningOpenTimeDisplay = snapDining?.opentimeDisplay?.ifBlank { "营业时间建议致电确认" } ?: "营业时间建议致电确认",
+        diningCostDisplay = snapDining?.costDisplay?.takeIf { it.isNotBlank() && !it.contains("待定") }.orEmpty(),
+        diningOpenTimeDisplay = snapDining?.opentimeDisplay?.takeIf { it.isNotBlank() && !it.contains("致电确认") }.orEmpty(),
         diningLat = fallbackLat ?: 0.0,
         diningLng = fallbackLng ?: 0.0,
         hasDiningCoords = fallbackLat != null && fallbackLng != null,
@@ -1229,7 +1330,7 @@ private fun buildEscortDisplayData(
         afterLat = if (afterValid) snapAfter?.gcj02Lat else null,
         afterLng = if (afterValid) snapAfter?.gcj02Lng else null,
         sameMallComplex = snapshot?.sameMallComplex ?: false,
-        totalCostDisplay = snapshot?.totalCostEstimate?.let { "人均约¥${it.toInt()}" } ?: "人均待定",
+        totalCostDisplay = snapshot?.totalCostEstimate?.let { "人均约¥${it.toInt()}" }.orEmpty(),
         matchScore = snapshot?.matchScore?.toInt(),
         memberLines = snapCommutes.map {
             "${it.nickname} · ${travelModeLabel(it.travelMode)}约${it.durationMinutes}分钟"
@@ -1264,6 +1365,7 @@ private class EscortPreviewMapContainer(
 
 @Composable
 private fun EscortVenuePreviewMap(
+    isTabActive: Boolean = true,
     diningName: String,
     diningLat: Double?,
     diningLng: Double?,
@@ -1313,6 +1415,17 @@ private fun EscortVenuePreviewMap(
         }
     }
     var aMapRef by remember { mutableStateOf<AMap?>(null) }
+    val latestTabActive by rememberUpdatedState(isTabActive)
+
+    LaunchedEffect(isTabActive, mapView) {
+        if (isTabActive) {
+            mapView.visibility = View.VISIBLE
+            mapView.onResume()
+        } else {
+            mapView.onPause()
+            mapView.visibility = View.GONE
+        }
+    }
 
     DisposableEffect(lifecycleOwner, mapView) {
         var destroyed = false
@@ -1324,14 +1437,16 @@ private fun EscortVenuePreviewMap(
         }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_RESUME -> if (latestTabActive) {
+                    mapView.visibility = View.VISIBLE
+                    mapView.onResume()
+                }
                 Lifecycle.Event.ON_PAUSE -> mapView.onPause()
                 Lifecycle.Event.ON_DESTROY -> destroyOnce()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        mapView.onResume()
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             if (!destroyed) {
@@ -1379,8 +1494,8 @@ private fun EscortVenuePreviewMap(
             aMap.addMarker(
                 MarkerOptions()
                     .position(afterPos)
-                    .title(afterName.orEmpty().ifBlank { "续摊" })
-                    .icon(BitmapDescriptorFactory.fromBitmap(createEscortPinBitmap("续摊", 0xFF0F766E.toInt())))
+                    .title(afterName.orEmpty().ifBlank { "饭后" })
+                    .icon(BitmapDescriptorFactory.fromBitmap(createEscortPinBitmap("饭后", 0xFF0F766E.toInt())))
                     .anchor(0.5f, 1.0f)
                     .zIndex(8f),
             )
@@ -1506,9 +1621,48 @@ private fun formatCountdownLabel(targetTimeIso: String): String {
     return when {
         mins < -60 -> "聚会进行中"
         mins < 0 -> "已到约定时间"
-        mins < 60 -> "距开局 ${mins} 分钟"
-        mins < 24 * 60 -> "距开局 ${mins / 60} 小时 ${mins % 60} 分"
-        else -> "距开局 ${mins / (24 * 60)} 天"
+        mins < 60 -> "距聚会 ${mins} 分钟"
+        mins < 24 * 60 -> "距聚会 ${mins / 60} 小时 ${mins % 60} 分"
+        else -> "距聚会 ${mins / (24 * 60)} 天"
+    }
+}
+
+@Composable
+private fun EscortQuickActionTile(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Surface(
+        modifier = modifier
+            .defaultMinSize(minHeight = 64.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = BgSurface,
+        shadowElevation = 1.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) BrandPrimary else TextMuted,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (enabled) TextPrimary else TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 private const val ESCORT_LOG_TAG = "GatherPointEscort"
 private const val DEFAULT_LEAD_MINUTES = 35L
 private const val ACTION_ON_THE_WAY = "ON_THE_WAY"
+private const val DEFAULT_ESCORT_NICKNAME = "团长"
 
 private val reminderTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -134,7 +135,29 @@ class EscortReminderWorker(
 }
 
 /**
- * Enqueues a unique WorkManager reminder job for [sessionId] using `ExistingWorkPolicy.REPLACE`.
+ * Returns `true` only when a future WorkManager job should be enqueued.
+ * Immediate reminders must NOT be enqueued as `delay=0` work because callers post them
+ * synchronously, avoiding duplicate notifications.
+ */
+fun shouldEnqueueEscortWork(schedule: EscortReminderSchedule): Boolean {
+    return !schedule.fireImmediately && schedule.delayMillis > 0L
+}
+
+/**
+ * Resolves the local user's check-in nickname for a session, falling back to `"团长"` only when
+ * no member identity has been bound yet.
+ */
+fun resolveEscortCheckinNickname(
+    savedNickname: String?,
+    fallback: String = DEFAULT_ESCORT_NICKNAME,
+): String {
+    return savedNickname?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
+}
+
+/**
+ * Enqueues a unique WorkManager reminder job for [sessionId] using `ExistingWorkPolicy.REPLACE`
+ * when the reminder is in the future; cancels any stale queued work and skips enqueue when
+ * [EscortReminderSchedule.fireImmediately] is `true` so callers can post once without double-firing.
  */
 fun scheduleEscortReminder(
     context: Context,
@@ -144,11 +167,25 @@ fun scheduleEscortReminder(
     navUri: String?,
     targetTimeIso: String,
     nowMillis: Long = System.currentTimeMillis(),
+    leadMinutes: Long = DEFAULT_LEAD_MINUTES,
 ): EscortReminderSchedule {
     val schedule = computeEscortReminderDelay(
         targetTimeIso = targetTimeIso,
         nowMillis = nowMillis,
+        leadMinutes = leadMinutes,
     )
+    val workName = "escort_reminder_$sessionId"
+    val workManager = WorkManager.getInstance(context)
+
+    if (!shouldEnqueueEscortWork(schedule)) {
+        workManager.cancelUniqueWork(workName)
+        Log.i(
+            ESCORT_LOG_TAG,
+            "scheduled_reminder session=$sessionId delayMs=0 immediate=true enqueued=false",
+        )
+        return schedule
+    }
+
     val inputData = Data.Builder()
         .putString(EscortReminderWorker.KEY_SESSION_ID, sessionId)
         .putString(EscortReminderWorker.KEY_TITLE, title)
@@ -161,14 +198,14 @@ fun scheduleEscortReminder(
         .setInputData(inputData)
         .build()
 
-    WorkManager.getInstance(context).enqueueUniqueWork(
-        "escort_reminder_$sessionId",
+    workManager.enqueueUniqueWork(
+        workName,
         ExistingWorkPolicy.REPLACE,
         request,
     )
     Log.i(
         ESCORT_LOG_TAG,
-        "scheduled_reminder session=$sessionId delayMs=${schedule.delayMillis} immediate=${schedule.fireImmediately}",
+        "scheduled_reminder session=$sessionId delayMs=${schedule.delayMillis} immediate=false enqueued=true",
     )
     return schedule
 }

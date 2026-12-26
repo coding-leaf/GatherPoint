@@ -60,12 +60,12 @@ class PartyTemplatesAndPolishTest {
         assertTrue(copy.contains("杭州市"))
         assertTrue(copy.contains("12月25日 周五 18:30"))
         assertTrue(copy.contains("2 人"))
-        assertTrue(copy.contains("10 秒免装填表"))
+        assertTrue(copy.contains("10 秒填好就行"))
         assertTrue(copy.contains(url))
 
         val lower = copy.lowercase()
-        listOf("api", "http://", "h5", "session", "token", "uuid", "json", "webhook").forEach { jargon ->
-            assertFalse("Copy must not contain engineering jargon '$jargon'", lower.contains(jargon))
+        listOf("api", "http://", "h5", "session", "token", "uuid", "json", "webhook", "免装填表", "室内续摊").forEach { jargon ->
+            assertFalse("Copy must not contain engineering or PRD jargon '$jargon'", lower.contains(jargon))
         }
 
         val emptyCopy = buildWeChatInviteCopy(

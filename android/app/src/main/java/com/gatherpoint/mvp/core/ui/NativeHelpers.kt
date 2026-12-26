@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Instant
@@ -39,9 +40,61 @@ object NativeHelpers {
     private const val ESCORT_CHANNEL_ID = "gatherpoint_escort_reminder"
     private const val ESCORT_CHANNEL_NAME = "赴约出发提醒"
     private const val ESCORT_NOTIFICATION_ID = 2201
+    private const val ESCORT_NOTIFICATION_BASE_ID = 2202
+    private const val ESCORT_NOTIFICATION_SPAN = 10_000
     private const val DEFAULT_CALENDAR_DURATION_MS = 2L * 60L * 60L * 1000L
 
+    /**
+     * Derives a deterministic, per-session notification ID so concurrent sessions do not overwrite
+     * one another in the Android notification shade.
+     */
+    fun escortNotificationId(sessionId: String?): Int {
+        val normalized = sessionId?.trim().orEmpty()
+        if (normalized.isEmpty()) return ESCORT_NOTIFICATION_ID
+        val bucket = (normalized.hashCode() and 0x7FFFFFFF) % ESCORT_NOTIFICATION_SPAN
+        return ESCORT_NOTIFICATION_BASE_ID + bucket
+    }
+
+    /**
+     * Derives distinct PendingIntent request codes per notification ID and action slot.
+     */
+    fun escortPendingIntentRequestCode(notificationId: Int, slot: Int): Int {
+        return notificationId * 10 + (slot and 0x7)
+    }
+
     private val shortTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+    /**
+     * Rewrites loopback (`127.0.0.1`, `localhost`, `0.0.0.0`) or relative (`/join/...`) URLs
+     * to match [serverBaseUrl] when [serverBaseUrl] points to a non-loopback host
+     * (e.g. emulator bridge `10.0.2.2`, LAN IP, or HTTPS domain).
+     */
+    fun resolveReachableUrl(rawUrl: String, serverBaseUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return trimmed
+        val base = serverBaseUrl.trim().trimEnd('/').toHttpUrlOrNull() ?: return trimmed
+
+        // Support server-returned relative paths such as "/join/ABC123"
+        if (trimmed.startsWith("/")) {
+            return "${base.toString().trimEnd('/')}$trimmed"
+        }
+
+        val parsed = trimmed.toHttpUrlOrNull() ?: return trimmed
+        val rawHost = parsed.host.lowercase()
+        val baseHost = base.host.lowercase()
+        val isRawLoopback = rawHost == "127.0.0.1" || rawHost == "localhost" || rawHost == "0.0.0.0"
+        val isBaseLoopback = baseHost == "127.0.0.1" || baseHost == "localhost" || baseHost == "0.0.0.0"
+        if (!isRawLoopback || isBaseLoopback) {
+            return trimmed
+        }
+
+        return parsed.newBuilder()
+            .scheme(base.scheme)
+            .host(base.host)
+            .port(base.port)
+            .build()
+            .toString()
+    }
 
     /**
      * Opens Amap navigation using the provided [navUri] (forcing `dev=0` for GCJ-02 coordinates
@@ -200,6 +253,9 @@ object NativeHelpers {
         subtitle: String,
         navUri: String?,
         sessionId: String? = null,
+        lat: Double? = null,
+        lng: Double? = null,
+        placeName: String? = null,
     ): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -213,6 +269,8 @@ object NativeHelpers {
 
         ensureEscortChannel(context)
 
+        val notificationId = escortNotificationId(sessionId)
+
         val launchIntent = context.packageManager
             .getLaunchIntentForPackage(context.packageName)
             ?.apply {
@@ -222,7 +280,7 @@ object NativeHelpers {
         val contentPendingIntent = launchIntent?.let {
             PendingIntent.getActivity(
                 context,
-                2200,
+                escortPendingIntentRequestCode(notificationId, 0),
                 it,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -235,23 +293,31 @@ object NativeHelpers {
         }
         val onTheWayPendingIntent = PendingIntent.getActivity(
             context,
-            2202,
+            escortPendingIntentRequestCode(notificationId, 1),
             onTheWayIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val targetNavUrl = navUri?.trim()?.takeIf { it.isNotEmpty() }
             ?.let(::normalizeAmapDevZero)
-            ?: "https://uri.amap.com/marker?coordinate=gaode&callnative=1"
-        val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetNavUrl)).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            ?: if (lat != null && lng != null && lat.isFinite() && lng.isFinite() && (lat != 0.0 || lng.toDouble() != 0.0)) {
+                val safeName = placeName?.trim().orEmpty().ifBlank { "目的地" }
+                val encoded = URLEncoder.encode(safeName, StandardCharsets.UTF_8.name())
+                "https://uri.amap.com/marker?position=${lng},${lat}&name=${encoded}&coordinate=gaode&callnative=1"
+            } else {
+                null
+            }
+        val navPendingIntent = targetNavUrl?.let { url ->
+            val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            PendingIntent.getActivity(
+                context,
+                escortPendingIntentRequestCode(notificationId, 2),
+                navIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         }
-        val navPendingIntent = PendingIntent.getActivity(
-            context,
-            2203,
-            navIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
 
         val notification = NotificationCompat.Builder(context, ESCORT_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_map)
@@ -265,9 +331,11 @@ object NativeHelpers {
                 if (contentPendingIntent != null) {
                     setContentIntent(contentPendingIntent)
                 }
+                addAction(0, "已在路上", onTheWayPendingIntent)
+                if (navPendingIntent != null) {
+                    addAction(0, "一键导航", navPendingIntent)
+                }
             }
-            .addAction(0, "已在路上", onTheWayPendingIntent)
-            .addAction(0, "一键导航", navPendingIntent)
             .build()
 
         return runCatching {
@@ -275,7 +343,7 @@ object NativeHelpers {
             if (!manager.areNotificationsEnabled()) {
                 return@runCatching false
             }
-            manager.notify(ESCORT_NOTIFICATION_ID, notification)
+            manager.notify(notificationId, notification)
             true
         }.getOrDefault(false)
     }

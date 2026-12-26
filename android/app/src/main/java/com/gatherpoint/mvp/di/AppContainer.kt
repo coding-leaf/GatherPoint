@@ -1,6 +1,7 @@
 package com.gatherpoint.mvp.di
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -14,26 +15,32 @@ import com.gatherpoint.mvp.core.database.LocalSessionEntity
 import com.gatherpoint.mvp.core.database.PartyFootprintEntity
 import com.gatherpoint.mvp.core.network.GatherPointApi
 import com.gatherpoint.mvp.core.network.GatherPointJson
+import com.gatherpoint.mvp.core.network.HealthResponse
 import com.gatherpoint.mvp.core.network.PublicMemberCommute
 import com.gatherpoint.mvp.core.network.PublicPoiCard
 import com.gatherpoint.mvp.core.network.SseChatClient
+import com.gatherpoint.mvp.core.ui.NativeHelpers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.time.Duration
@@ -68,6 +75,26 @@ class AppContainer(private val appContext: Context) {
 
     private val _lastCity = MutableStateFlow(DEFAULT_CITY)
     val lastCity: StateFlow<String> = _lastCity.asStateFlow()
+
+    private val _prefsLoaded = MutableStateFlow(false)
+    val prefsLoaded: StateFlow<Boolean> = _prefsLoaded.asStateFlow()
+
+    private val _connectionRecoveryEpoch = MutableStateFlow(0)
+    val connectionRecoveryEpoch: StateFlow<Int> = _connectionRecoveryEpoch.asStateFlow()
+
+    private val _isBackendReachable = MutableStateFlow<Boolean?>(null)
+    val isBackendReachable: StateFlow<Boolean?> = _isBackendReachable.asStateFlow()
+
+    private val _lastHealth = MutableStateFlow<HealthResponse?>(null)
+    val lastHealth: StateFlow<HealthResponse?> = _lastHealth.asStateFlow()
+
+    private val _isCheckingHealth = MutableStateFlow(false)
+    val isCheckingHealth: StateFlow<Boolean> = _isCheckingHealth.asStateFlow()
+
+    private val _lastHealthError = MutableStateFlow<String?>(null)
+    val lastHealthError: StateFlow<String?> = _lastHealthError.asStateFlow()
+
+    private val healthCheckMutex = Mutex()
 
     val db: GatherPointDatabase = GatherPointDatabase.getInstance(appContext)
     val dao: GatherPointDao = db.gatherPointDao()
@@ -108,18 +135,121 @@ class AppContainer(private val appContext: Context) {
 
     init {
         scope.launch {
-            dataStore.data.collect { prefs ->
-                prefs[KEY_DEVICE_ID]?.takeIf { it.isNotBlank() }?.let { _deviceId.value = it }
-                _activeSessionId.value = prefs[KEY_ACTIVE_SESSION_ID]?.takeIf { it.isNotBlank() }
-                prefs[KEY_SERVER_BASE_URL]?.takeIf { it.isNotBlank() }?.let {
-                    _serverBaseUrl.value = normalizeBaseUrl(it)
+            dataStore.data
+                .catch {
+                    _prefsLoaded.value = true
                 }
-                prefs[KEY_LAST_CITY]?.takeIf { it.isNotBlank() }?.let { _lastCity.value = it }
-            }
+                .collect { prefs ->
+                    prefs[KEY_DEVICE_ID]?.takeIf { it.isNotBlank() }?.let { _deviceId.value = it }
+                    _activeSessionId.value = prefs[KEY_ACTIVE_SESSION_ID]?.takeIf { it.isNotBlank() }
+                    prefs[KEY_SERVER_BASE_URL]?.takeIf { it.isNotBlank() }?.let {
+                        _serverBaseUrl.value = normalizeBaseUrl(it)
+                    }
+                    prefs[KEY_LAST_CITY]?.takeIf { it.isNotBlank() }?.let { _lastCity.value = it }
+                    _prefsLoaded.value = true
+                }
         }
         scope.launch {
             getOrEnsureDeviceId()
         }
+    }
+
+    /**
+     * Silently checks backend reachability after DataStore preferences finish loading.
+     * If a persisted loopback address (e.g. `127.0.0.1:8000`) is unreachable inside an emulator
+     * without `adb reverse`, probes `10.0.2.2` (or default local URL) and self-heals automatically.
+     * Bumps [connectionRecoveryEpoch] when connectivity recovers or when [force] succeeds.
+     */
+    suspend fun checkBackendHealth(force: Boolean = false): Boolean {
+        if (!_prefsLoaded.value) {
+            withTimeoutOrNull(3000L) {
+                _prefsLoaded.first { it }
+            }
+        }
+        return healthCheckMutex.withLock {
+            val wasReachable = _isBackendReachable.value
+            val currentUrl = _serverBaseUrl.value
+            _isCheckingHealth.value = true
+            try {
+                val health = api.getHealth()
+                _lastHealth.value = health
+                _lastHealthError.value = null
+                _isBackendReachable.value = true
+                if (wasReachable == false || force) {
+                    _connectionRecoveryEpoch.value += 1
+                }
+                true
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                val healed = tryLoopbackFallback(currentUrl)
+                if (healed != null) {
+                    val (healedUrl, healedHealth) = healed
+                    Log.i("GatherPointNet", "auto_fallback_server from=$currentUrl to=$healedUrl")
+                    dataStore.edit { it[KEY_SERVER_BASE_URL] = healedUrl }
+                    _serverBaseUrl.value = healedUrl
+                    _lastHealth.value = healedHealth
+                    _lastHealthError.value = null
+                    _isBackendReachable.value = true
+                    _connectionRecoveryEpoch.value += 1
+                    true
+                } else {
+                    _isBackendReachable.value = false
+                    _lastHealthError.value = err.localizedMessage?.take(60)?.ifBlank { null }
+                        ?: "连接超时，请检查网络或地址"
+                    false
+                }
+            } finally {
+                _isCheckingHealth.value = false
+            }
+        }
+    }
+
+    private suspend fun tryLoopbackFallback(currentUrl: String): Pair<String, HealthResponse>? {
+        val candidates = buildLoopbackFallbackUrls(currentUrl)
+        if (candidates.isEmpty()) return null
+        return withContext(Dispatchers.IO) {
+            val probeClient = okHttpClient.newBuilder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(4, TimeUnit.SECONDS)
+                .build()
+            for (candidate in candidates) {
+                val request = Request.Builder()
+                    .url("$candidate/health")
+                    .get()
+                    .build()
+                val health = runCatching {
+                    probeClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) return@use null
+                        val body = response.body?.string()?.takeIf { it.isNotBlank() } ?: return@use null
+                        GatherPointJson.decodeFromString<HealthResponse>(body)
+                    }
+                }.getOrNull()
+                if (health != null) {
+                    return@withContext candidate to health
+                }
+            }
+            null
+        }
+    }
+
+    private fun buildLoopbackFallbackUrls(currentUrl: String): List<String> {
+        val parsed = currentUrl.toHttpUrlOrNull() ?: return emptyList()
+        val host = parsed.host.lowercase()
+        val isLoopbackOrEmulator = host == "127.0.0.1" || host == "localhost" || host == "10.0.2.2"
+        if (!isLoopbackOrEmulator) return emptyList()
+
+        val defaultUrl = normalizeBaseUrl(BuildConfig.DEFAULT_SERVER_BASE_URL)
+        return buildList {
+            if (host == "127.0.0.1" || host == "localhost") {
+                add(parsed.newBuilder().host("10.0.2.2").build().toString().trimEnd('/'))
+            } else if (host == "10.0.2.2") {
+                add(parsed.newBuilder().host("127.0.0.1").build().toString().trimEnd('/'))
+            }
+            if (defaultUrl != currentUrl) {
+                add(defaultUrl)
+            }
+        }.distinct().filter { it != currentUrl }
     }
 
     /** Returns persisted UUIDv4 `device_id`, generating and persisting one on first launch. */
@@ -160,8 +290,22 @@ class AppContainer(private val appContext: Context) {
 
     suspend fun setServerBaseUrl(url: String) {
         val normalized = normalizeBaseUrl(url)
+        val changed = _serverBaseUrl.value != normalized
         dataStore.edit { it[KEY_SERVER_BASE_URL] = normalized }
         _serverBaseUrl.value = normalized
+        _lastHealthError.value = null
+        if (changed) {
+            _isBackendReachable.value = null
+            _connectionRecoveryEpoch.value += 1
+        }
+    }
+
+    /**
+     * Rewrites backend-returned loopback (`127.0.0.1` / `localhost`) or relative URLs
+     * to the currently reachable [serverBaseUrl] so browsers/QR codes/shared links work.
+     */
+    fun resolveReachableUrl(rawUrl: String): String {
+        return NativeHelpers.resolveReachableUrl(rawUrl, _serverBaseUrl.value)
     }
 
     suspend fun setLastCity(city: String) {

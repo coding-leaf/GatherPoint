@@ -24,7 +24,98 @@ TTL_SECONDS: dict[str, int] = {
     "INDICES_1D": 21600,  # 6h
 }
 
+CITY_CENTER_TTL_SECONDS = 30 * 86400  # 30d
+
+CITY_CENTERS_FAST_TABLE: dict[str, tuple[float, float]] = {
+    "杭州": (30.2741, 120.1551),
+    "北京": (39.9042, 116.4074),
+    "上海": (31.2304, 121.4737),
+    "广州": (23.1291, 113.2644),
+    "深圳": (22.5431, 114.0579),
+    "成都": (30.5728, 104.0668),
+    "南京": (32.0603, 118.7969),
+    "武汉": (30.5928, 114.3055),
+    "西安": (34.3416, 108.9398),
+    "重庆": (29.5630, 106.5516),
+    "苏州": (31.2989, 120.5853),
+    "长沙": (28.2282, 112.9388),
+    "天津": (39.3434, 117.3616),
+    "厦门": (24.4798, 118.0894),
+}
+
+_CITY_LOOKUP_STRIP_SUFFIXES = (
+    "藏族自治州",
+    "白族自治州",
+    "彝族自治州",
+    "傣族自治州",
+    "哈尼族彝族自治州",
+    "布依族苗族自治州",
+    "苗族侗族自治州",
+    "土家族苗族自治州",
+    "朝鲜族自治州",
+    "回族自治州",
+    "蒙古族自治州",
+    "哈萨克自治州",
+    "自治州",
+    "地区",
+    "特别行政区",
+    "自治县",
+    "市",
+    "县",
+    "区",
+    "州",
+    "盟",
+)
+
 _INT_RE = re.compile(r"\d+")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def _normalize_city_lookup_key(city: str) -> str:
+    return _WHITESPACE_RE.sub("", city.strip()).lower()
+
+
+def _strip_city_admin_suffix(city: str) -> str:
+    cleaned = _WHITESPACE_RE.sub("", city.strip())
+    for suffix in _CITY_LOOKUP_STRIP_SUFFIXES:
+        if cleaned.endswith(suffix) and len(cleaned) - len(suffix) >= 2:
+            return cleaned[: -len(suffix)]
+    return cleaned
+
+
+def _extract_cached_center(value: Any) -> tuple[float, float] | None:
+    if isinstance(value, list) and value and isinstance(value[0], dict):
+        lat = _safe_float(value[0].get("lat"))
+        lng = _safe_float(value[0].get("lng"))
+        if lat is not None and lng is not None and -90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0:
+            return (lat, lng)
+    return None
+
+
+def _parse_qweather_geo_location(payload: dict[str, Any] | None) -> tuple[float, float, str] | None:
+    if not isinstance(payload, dict) or str(payload.get("code")) != "200":
+        return None
+    locations = payload.get("location")
+    if not isinstance(locations, list):
+        return None
+    for entry in locations:
+        if not isinstance(entry, dict):
+            continue
+        lat = _safe_float(entry.get("lat"))
+        lng = _safe_float(entry.get("lon"))
+        if lat is None or lng is None:
+            continue
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
+            continue
+        name = str(entry.get("name") or "").strip()
+        return (lat, lng, name)
+    return None
+
+
+def resolve_fast_city_center(city: str) -> tuple[float, float] | None:
+    """Synchronous lookup against the 14-city fast memory table."""
+    cleaned = _WHITESPACE_RE.sub("", city.strip()).removesuffix("市")
+    return CITY_CENTERS_FAST_TABLE.get(cleaned)
 
 
 def _now_iso() -> str:
@@ -278,6 +369,100 @@ class QWeatherGateway:
 
         return await self._singleflight.do(f"qw:{cache_key}", _fetch)
 
+    async def lookup_city_center(
+        self,
+        city: str,
+    ) -> tuple[tuple[float, float] | None, list[str]]:
+        """Resolve any Chinese city/county/district/prefecture to (lat, lng).
+
+        Resolution order:
+        1. 14-city in-memory fast table (0 external calls)
+        2. SQLite ``geo_search_cache`` under ``city_center:{normalized}`` (30-day TTL)
+        3. QWeather ``/geo/v2/city/lookup?location=<city>&range=cn`` sharing ``qweather:weather``
+           quota bucket (zero Amap search quota spent), with stale cache fallback on error/fuse.
+        """
+        clean_city = _WHITESPACE_RE.sub("", city.strip())
+        if not clean_city:
+            return None, ["WEATHER_UNAVAILABLE_SKIPPED"]
+
+        fast_hit = resolve_fast_city_center(clean_city)
+        if fast_hit is not None:
+            return fast_hit, []
+
+        cache_key = f"city_center:{_normalize_city_lookup_key(clean_city)}"
+        cached = await self.db.get_geo_cache(cache_key, allow_stale=False)
+        if cached.hit:
+            coords = _extract_cached_center(cached.value)
+            if coords is not None:
+                return coords, []
+
+        if not self.is_configured:
+            stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
+            if stale.hit:
+                coords = _extract_cached_center(stale.value)
+                if coords is not None:
+                    return coords, ["WEATHER_UNAVAILABLE_SKIPPED", "STALE_CACHE_FALLBACK"]
+            return None, ["WEATHER_UNAVAILABLE_SKIPPED"]
+
+        async def _fetch() -> tuple[tuple[float, float] | None, list[str]]:
+            recheck = await self.db.get_geo_cache(cache_key, allow_stale=False)
+            if recheck.hit:
+                coords = _extract_cached_center(recheck.value)
+                if coords is not None:
+                    return coords, []
+
+            allowed = await self._reserve_weather_quota()
+            if not allowed:
+                stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
+                if stale.hit:
+                    coords = _extract_cached_center(stale.value)
+                    if coords is not None:
+                        return coords, ["WEATHER_QUOTA_CIRCUIT_OPEN", "STALE_CACHE_FALLBACK"]
+                return None, ["WEATHER_QUOTA_CIRCUIT_OPEN"]
+
+            status, payload = await self._request_json(
+                "/geo/v2/city/lookup",
+                {"location": clean_city, "range": "cn"},
+            )
+            parsed = _parse_qweather_geo_location(payload) if status == 200 else None
+
+            # Retry once with administrative suffix stripped (e.g. "迪庆州" -> "迪庆") when QWeather returns 404.
+            if parsed is None and status == 200 and isinstance(payload, dict) and str(payload.get("code")) == "404":
+                short_city = _strip_city_admin_suffix(clean_city)
+                if short_city != clean_city:
+                    retry_allowed = await self._reserve_weather_quota()
+                    if retry_allowed:
+                        r_status, r_payload = await self._request_json(
+                            "/geo/v2/city/lookup",
+                            {"location": short_city, "range": "cn"},
+                        )
+                        parsed = _parse_qweather_geo_location(r_payload) if r_status == 200 else None
+                    else:
+                        stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
+                        if stale.hit:
+                            coords = _extract_cached_center(stale.value)
+                            if coords is not None:
+                                return coords, ["WEATHER_QUOTA_CIRCUIT_OPEN", "STALE_CACHE_FALLBACK"]
+                        return None, ["WEATHER_QUOTA_CIRCUIT_OPEN"]
+
+            if parsed is None:
+                stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
+                if stale.hit:
+                    coords = _extract_cached_center(stale.value)
+                    if coords is not None:
+                        return coords, ["WEATHER_UNAVAILABLE_SKIPPED", "STALE_CACHE_FALLBACK"]
+                return None, ["WEATHER_UNAVAILABLE_SKIPPED"]
+
+            lat, lng, resolved_name = parsed
+            await self.db.set_geo_cache(
+                cache_key,
+                [{"lat": lat, "lng": lng, "name": resolved_name or clean_city}],
+                ttl_seconds=CITY_CENTER_TTL_SECONDS,
+            )
+            return (lat, lng), []
+
+        return await self._singleflight.do(f"qw_city:{cache_key}", _fetch)
+
     async def get_now(
         self,
         lat: float,
@@ -523,7 +708,7 @@ class QWeatherGateway:
         advice = (
             f"当前{text}，已优先锁定室内综合体并限制两站步行 ≤ 500 米"
             if rainy
-            else f"当前{text}，适合常规室内外三联业态组合"
+            else f"当前{text}，适合室内外聚餐游玩"
         )
         snapshot = {
             "city": city,

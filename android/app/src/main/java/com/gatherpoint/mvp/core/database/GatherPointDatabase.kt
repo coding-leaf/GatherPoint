@@ -13,6 +13,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "squad_profiles")
@@ -32,6 +34,10 @@ data class MerchantPreferenceEntity(
     val verdict: String,
     val note: String? = null,
     val updatedAt: String,
+    val city: String? = null,
+    val address: String? = null,
+    val gcj02Lat: Double? = null,
+    val gcj02Lng: Double? = null,
 )
 
 @Entity(
@@ -77,6 +83,7 @@ data class LocalSessionEntity(
     val lastOpenedAt: String,
     val createdAt: String,
     val updatedAt: String,
+    val myNickname: String? = null,
 )
 
 @Entity(tableName = "confirmed_plan_snapshots")
@@ -225,6 +232,20 @@ interface GatherPointDao {
         updatedAt: String,
     )
 
+    @Query(
+        """
+        UPDATE local_sessions
+        SET myNickname = :myNickname,
+            updatedAt = :updatedAt
+        WHERE sessionId = :sessionId
+        """,
+    )
+    suspend fun updateLocalSessionMyNickname(
+        sessionId: String,
+        myNickname: String?,
+        updatedAt: String,
+    )
+
     @Query("DELETE FROM local_sessions WHERE sessionId = :sessionId")
     suspend fun deleteLocalSession(sessionId: String)
 
@@ -270,7 +291,7 @@ interface GatherPointDao {
         ConfirmedPlanSnapshotEntity::class,
         TravelBriefingCacheEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class GatherPointDatabase : RoomDatabase() {
@@ -278,6 +299,22 @@ abstract class GatherPointDatabase : RoomDatabase() {
 
     companion object {
         private const val DATABASE_NAME = "gatherpoint_local.db"
+
+        val MIGRATION_1_2_STATEMENTS: List<String> = listOf(
+            "ALTER TABLE merchant_preferences ADD COLUMN city TEXT",
+            "ALTER TABLE merchant_preferences ADD COLUMN address TEXT",
+            "ALTER TABLE merchant_preferences ADD COLUMN gcj02Lat REAL",
+            "ALTER TABLE merchant_preferences ADD COLUMN gcj02Lng REAL",
+            "ALTER TABLE local_sessions ADD COLUMN myNickname TEXT",
+        )
+
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_2_STATEMENTS.forEach { sql ->
+                    db.execSQL(sql)
+                }
+            }
+        }
 
         @Volatile
         private var instance: GatherPointDatabase? = null
@@ -288,7 +325,10 @@ abstract class GatherPointDatabase : RoomDatabase() {
                     context.applicationContext,
                     GatherPointDatabase::class.java,
                     DATABASE_NAME,
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

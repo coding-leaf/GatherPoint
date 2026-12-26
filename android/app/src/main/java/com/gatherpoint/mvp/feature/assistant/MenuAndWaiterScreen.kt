@@ -33,8 +33,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -57,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,6 +78,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,8 +99,11 @@ import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.CustomAvoidNotesStore
 import com.gatherpoint.mvp.core.ui.DangerBg
 import com.gatherpoint.mvp.core.ui.DangerFg
+import com.gatherpoint.mvp.core.ui.GpChoiceChip
+import com.gatherpoint.mvp.core.ui.GpInputField
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
@@ -131,11 +139,17 @@ import java.io.IOException
 fun MenuScannerTab(container: AppContainer) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val customAvoidStore = remember(context) { CustomAvoidNotesStore(context) }
+    val customAvoidNotes by customAvoidStore.notesFlow.collectAsState()
+    val connectionRecoveryEpoch by container.connectionRecoveryEpoch.collectAsState()
 
     val activeSessionId by container.activeSessionId.collectAsState()
     var activeSession by remember { mutableStateOf<LocalSessionEntity?>(null) }
     var sessionGuestCount by remember { mutableStateOf<Int?>(null) }
     var sessionAvoidTags by remember { mutableStateOf<List<HardAvoidTag>>(emptyList()) }
+    var isLoadingSession by remember { mutableStateOf(false) }
+    var sessionLoadError by remember { mutableStateOf<String?>(null) }
+    var sessionRetryKey by remember { mutableIntStateOf(0) }
 
     var hasManuallySelectedMode by rememberSaveable { mutableStateOf(false) }
     var modeName by rememberSaveable {
@@ -143,6 +157,8 @@ fun MenuScannerTab(container: AppContainer) {
     }
     val selectedMode = if (modeName == MenuAnalyzeMode.SOLO.name) MenuAnalyzeMode.SOLO else MenuAnalyzeMode.SESSION
     var soloAvoidTags by remember { mutableStateOf<Set<HardAvoidTag>>(emptySet()) }
+    var customNoteInput by remember { mutableStateOf("") }
+    var showCustomNoteInput by remember { mutableStateOf(false) }
 
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
@@ -162,34 +178,56 @@ fun MenuScannerTab(container: AppContainer) {
         }
     }
 
-    // Load active session entity from local DB and fetch live guest/avoid summary best-effort
-    LaunchedEffect(activeSessionId) {
+    // Load active session entity from local DB and fetch live guest/avoid summary explicitly
+    LaunchedEffect(activeSessionId, sessionRetryKey, connectionRecoveryEpoch) {
         val sid = activeSessionId
         if (sid.isNullOrBlank()) {
             activeSession = null
             sessionGuestCount = null
             sessionAvoidTags = emptyList()
+            sessionLoadError = null
+            isLoadingSession = false
             return@LaunchedEffect
         }
         val local = withContext(Dispatchers.IO) {
             container.dao.getLocalSession(sid)
         }
         activeSession = local
-        if (local != null) {
-            runCatching {
-                container.api.getSessionDetail(local.sessionId, local.organizerToken)
-            }.onSuccess { detail ->
-                val activeMembers = detail.participants.filter { it.isActive }
-                sessionGuestCount = activeMembers.size.coerceAtLeast(1)
-                sessionAvoidTags = activeMembers.flatMap { it.hardAvoidTags }.distinct()
+        if (local == null) {
+            sessionGuestCount = null
+            sessionAvoidTags = emptyList()
+            sessionLoadError = null
+            isLoadingSession = false
+            return@LaunchedEffect
+        }
+        isLoadingSession = true
+        sessionLoadError = null
+        runCatching {
+            container.api.getSessionDetail(local.sessionId, local.organizerToken)
+        }.onSuccess { detail ->
+            val activeMembers = detail.participants.filter { it.isActive }
+            sessionGuestCount = activeMembers.size.coerceAtLeast(1)
+            sessionAvoidTags = activeMembers.flatMap { it.hardAvoidTags }.distinct()
+            sessionLoadError = null
+        }.onFailure { err ->
+            sessionGuestCount = null
+            sessionAvoidTags = emptyList()
+            sessionLoadError = when (err) {
+                is IOException -> "未能拉取当前聚会的忌口信息（网络不稳），请重试后再依赖识别结果"
+                else -> "未能拉取当前聚会的忌口信息，请重试后再依赖识别结果"
             }
         }
+        isLoadingSession = false
     }
 
     fun runMenuAnalysis(jpegBytes: ByteArray) {
         val sessionSnapshot = activeSession
         if (selectedMode == MenuAnalyzeMode.SESSION && sessionSnapshot == null) {
-            Toast.makeText(context, "当前没有进行中的聚会，请先建局或切到单人点菜", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "当前没有进行中的聚会，请先发起聚会或切到单人点菜", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (selectedMode == MenuAnalyzeMode.SESSION && sessionLoadError != null) {
+            Toast.makeText(context, "请先重试拉取聚会忌口，或切到单人点菜", Toast.LENGTH_SHORT).show()
             return
         }
         scope.launch {
@@ -325,25 +363,37 @@ fun MenuScannerTab(container: AppContainer) {
         }
     }
 
-    // Build fallback waiter card from selected avoid tags so card works even before photo scan
+    // Build fallback waiter card from selected avoid tags + custom avoid notes so card works even before photo scan
     val effectiveWaiterCard: WaiterCardSummary? = remember(
         analysisResult,
         selectedMode,
         sessionGuestCount,
         sessionAvoidTags,
         soloAvoidTags,
+        customAvoidNotes,
     ) {
-        analysisResult?.waiterCard ?: run {
+        val base = analysisResult?.waiterCard
+        if (base != null) {
+            base.copy(hardAvoidLabels = (base.hardAvoidLabels + customAvoidNotes).distinct())
+        } else {
             val tags = if (selectedMode == MenuAnalyzeMode.SESSION) sessionAvoidTags else soloAvoidTags.toList()
             val guestCount = if (selectedMode == MenuAnalyzeMode.SESSION) sessionGuestCount ?: 1 else 1
-            if (tags.isEmpty()) null else WaiterCardSummary(
+            val mergedLabels = (tags.map(::hardAvoidLabel) + customAvoidNotes).distinct()
+            if (mergedLabels.isEmpty()) null else WaiterCardSummary(
                 guestCount = guestCount,
                 headline = "请留意以下忌口",
-                hardAvoidLabels = tags.map(::hardAvoidLabel),
+                hardAvoidLabels = mergedLabels,
                 adjustNotes = emptyList(),
                 avoidDishNames = emptyList(),
             )
         }
+    }
+
+    fun submitCustomNote() {
+        val cleaned = customNoteInput.trim()
+        if (cleaned.isEmpty()) return
+        customAvoidStore.addNote(cleaned)
+        customNoteInput = ""
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -357,14 +407,14 @@ fun MenuScannerTab(container: AppContainer) {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Mode toggle: 当前局 | 单人点菜
+            // Lightweight mode switcher (avoids stacking two heavy capsule bars)
             item {
                 MenuModeToggle(
                     selectedMode = selectedMode,
                     sessionLabel = activeSession?.let {
                         val count = sessionGuestCount
-                        if (count != null) "当前 ${count} 人局" else "当前局"
-                    } ?: "当前局",
+                        if (count != null) "当前 $count 人聚会" else "当前聚会"
+                    } ?: "当前聚会",
                     onSelectMode = { mode ->
                         hasManuallySelectedMode = true
                         modeName = mode.name
@@ -394,7 +444,7 @@ fun MenuScannerTab(container: AppContainer) {
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
-                                    text = "在「聚点」页建局后会自动带入全员忌口，也可先用单人点菜。",
+                                    text = "发起聚会后会自动带入全员忌口，也可先用单人点菜。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                 )
@@ -436,9 +486,60 @@ fun MenuScannerTab(container: AppContainer) {
                                         color = TextSecondary,
                                     )
                                 }
-                                WarmPill(text = "自动带入忌口", tone = WarmPillTone.Brand)
+                                if (isLoadingSession) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = BrandPrimary,
+                                    )
+                                } else if (sessionLoadError == null) {
+                                    WarmPill(text = "自动带入忌口", tone = WarmPillTone.Brand)
+                                }
                             }
-                            if (sessionAvoidTags.isNotEmpty()) {
+
+                            if (!sessionLoadError.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = DangerBg,
+                                    border = BorderStroke(1.dp, DangerFg.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = DangerFg,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = sessionLoadError.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = DangerFg,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Surface(
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 36.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(role = Role.Button) { sessionRetryKey++ },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = BgSurface,
+                                        ) {
+                                            Text(
+                                                text = "重试",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = DangerFg,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (sessionAvoidTags.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -451,11 +552,18 @@ fun MenuScannerTab(container: AppContainer) {
                                         )
                                     }
                                 }
+                            } else if (!isLoadingSession) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "当前聚会暂无预设忌口，可在下方补充备注",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextMuted,
+                                )
                             }
                         } else {
                             // Standalone SOLO mode with optional 6 hard-avoid chip selector
                             Text(
-                                text = "可选忌口（可不选）",
+                                text = "常见忌口（可选）",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                             )
@@ -466,33 +574,89 @@ fun MenuScannerTab(container: AppContainer) {
                             ) {
                                 HardAvoidTag.entries.forEach { tag ->
                                     val selected = tag in soloAvoidTags
-                                    Surface(
-                                        modifier = Modifier
-                                            .defaultMinSize(minHeight = 40.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .clickable(role = Role.Checkbox) {
-                                                soloAvoidTags = if (selected) {
-                                                    soloAvoidTags - tag
-                                                } else {
-                                                    soloAvoidTags + tag
-                                                }
-                                            },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (selected) BrandTint else BgSubtle,
-                                        border = if (selected) BorderStroke(1.5.dp, BrandPrimary) else null,
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = hardAvoidLabel(tag),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = if (selected) BrandPrimary else TextPrimary,
-                                            )
-                                        }
-                                    }
+                                    GpChoiceChip(
+                                        text = hardAvoidLabel(tag),
+                                        selected = selected,
+                                        onClick = {
+                                            soloAvoidTags = if (selected) {
+                                                soloAvoidTags - tag
+                                            } else {
+                                                soloAvoidTags + tag
+                                            }
+                                        },
+                                        cornerRadius = 999.dp,
+                                    )
                                 }
+                            }
+                        }
+
+                        // Shared custom dietary avoid notes (synced with Tab 2)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "自定义忌口备注",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = if (showCustomNoteInput) "收起" else "+ 添加备注",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrandPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(role = Role.Button) {
+                                        showCustomNoteInput = !showCustomNoteInput
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        }
+                        if (customAvoidNotes.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                customAvoidNotes.forEach { note ->
+                                    GpChoiceChip(
+                                        text = "$note ×",
+                                        selected = true,
+                                        selectedContainerColor = DangerBg,
+                                        selectedBorderColor = DangerFg.copy(alpha = 0.5f),
+                                        selectedContentColor = DangerFg,
+                                        onClick = { customAvoidStore.removeNote(note) },
+                                        minHeight = 36.dp,
+                                        cornerRadius = 999.dp,
+                                    )
+                                }
+                            }
+                        }
+                        if (showCustomNoteInput) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                GpInputField(
+                                    value = customNoteInput,
+                                    onValueChange = { customNoteInput = it },
+                                    placeholder = "如：不吃香菜、花生过敏",
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { submitCustomNote() }),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                SecondaryActionButton(
+                                    text = "添加",
+                                    enabled = customNoteInput.isNotBlank(),
+                                    leadingIcon = Icons.Rounded.Add,
+                                    onClick = ::submitCustomNote,
+                                )
                             }
                         }
 
@@ -519,7 +683,7 @@ fun MenuScannerTab(container: AppContainer) {
                                         color = TextPrimary,
                                     )
                                     Text(
-                                        text = "仅在本次识别中使用，原图不会留存",
+                                        text = "照片仅用于本次识别，不会保存",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextMuted,
                                     )
@@ -569,7 +733,7 @@ fun MenuScannerTab(container: AppContainer) {
                                     color = BrandPrimary,
                                 )
                                 Text(
-                                    text = "正在逐道核对菜品与忌口，原图不会留存",
+                                    text = "正在逐道核对菜品与忌口…",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                 )
@@ -664,6 +828,32 @@ fun MenuScannerTab(container: AppContainer) {
                     )
                 }
 
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = WarnBg,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = WarnFg,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "识别结果仅供参考，重度食物过敏请务必当面与店员确认",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarnFg,
+                            )
+                        }
+                    }
+                }
+
                 val displayedDishes = when (selectedBucket) {
                     MenuBucket.AVOID -> avoidDishes
                     MenuBucket.ADJUST -> adjustDishes
@@ -700,7 +890,7 @@ fun MenuScannerTab(container: AppContainer) {
         }
 
         // Sticky bottom CTA with soft canvas gradient fade
-        Box(
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -712,6 +902,8 @@ fun MenuScannerTab(container: AppContainer) {
                     ),
                 )
                 .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             PrimaryActionButton(
                 text = "全屏大字 · 服务员忌口卡",
@@ -720,6 +912,15 @@ fun MenuScannerTab(container: AppContainer) {
                 onClick = { showWaiterCard = true },
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (effectiveWaiterCard == null) {
+                Text(
+                    text = "先选择或添加忌口，或拍菜单后即可生成大字卡",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 
@@ -738,42 +939,24 @@ private fun MenuModeToggle(
     onSelectMode: (MenuAnalyzeMode) -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(BgSubtle, RoundedCornerShape(999.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        listOf(
-            MenuAnalyzeMode.SESSION to sessionLabel,
-            MenuAnalyzeMode.SOLO to "单人点菜",
-        ).forEach { (mode, label) ->
-            val selected = mode == selectedMode
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 40.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(role = Role.Tab) { onSelectMode(mode) },
-                shape = RoundedCornerShape(999.dp),
-                color = if (selected) BgSurface else Color.Transparent,
-                shadowElevation = if (selected) 2.dp else 0.dp,
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) BrandPrimary else TextSecondary,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
+        GpChoiceChip(
+            text = sessionLabel,
+            selected = selectedMode == MenuAnalyzeMode.SESSION,
+            onClick = { onSelectMode(MenuAnalyzeMode.SESSION) },
+            minHeight = 36.dp,
+            cornerRadius = 999.dp,
+        )
+        GpChoiceChip(
+            text = "单人点菜",
+            selected = selectedMode == MenuAnalyzeMode.SOLO,
+            onClick = { onSelectMode(MenuAnalyzeMode.SOLO) },
+            minHeight = 36.dp,
+            cornerRadius = 999.dp,
+        )
     }
 }
 
@@ -799,7 +982,7 @@ private fun BucketFilterBar(
             modifier = Modifier.weight(1f),
         )
         BucketTabChip(
-            label = "需嘱微调",
+            label = "提醒微调",
             count = adjustCount,
             selected = selected == MenuBucket.ADJUST,
             activeBg = WarnBg,
@@ -867,13 +1050,20 @@ private fun MenuDishCard(dish: MenuDishItem) {
         MenuBucket.ADJUST -> Triple(Icons.Rounded.Tune, WarnFg, WarnBg)
         MenuBucket.SAFE -> Triple(Icons.Rounded.CheckCircle, SafeFg, SafeBg)
     }
-    val honestPrice = dish.priceDisplay.ifBlank { "待核实" }
-    val priceUnknown = dish.priceYuan == null || honestPrice == "待核实"
+    val validPrice = dish.priceDisplay
+        .trim()
+        .takeIf {
+            dish.priceYuan != null &&
+                it.isNotBlank() &&
+                !it.contains("待核实") &&
+                !it.contains("待定") &&
+                !it.contains("未知")
+        }
 
     PorcelainCard(
         contentPadding = PaddingValues(14.dp),
     ) {
-        // Row 1: Dish name + honest price
+        // Row 1: Dish name + real price only (hide placeholder noise)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -893,16 +1083,18 @@ private fun MenuDishCard(dish: MenuDishItem) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (priceUnknown) BgSubtle else BrandTint,
-            ) {
-                Text(
-                    text = honestPrice,
-                    style = MaterialTheme.typography.labelMedium.tabularNums(),
-                    color = if (priceUnknown) TextMuted else BrandPrimary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                )
+            if (validPrice != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = BrandTint,
+                ) {
+                    Text(
+                        text = validPrice,
+                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        color = BrandPrimary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
             }
         }
 
@@ -939,7 +1131,7 @@ private fun MenuDishCard(dish: MenuDishItem) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "嘱咐：${dish.waiterInstruction}",
+                    text = "提醒：${dish.waiterInstruction}",
                     style = MaterialTheme.typography.bodySmall,
                     color = accentColor,
                     fontWeight = FontWeight.SemiBold,
@@ -1162,7 +1354,16 @@ private fun WaiterDietaryCardDialog(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "以上识别仅供参考，重度过敏请务必向后厨人工复核",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFD4D4D8),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Prominent close & restore brightness button
             Surface(
@@ -1179,7 +1380,7 @@ private fun WaiterDietaryCardDialog(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "关闭并返回（恢复亮度）",
+                        text = "关闭并返回",
                         style = MaterialTheme.typography.titleMedium,
                         color = WaiterFg,
                     )

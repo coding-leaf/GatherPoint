@@ -17,7 +17,7 @@ from app.db.database import Database
 from app.gateways import GatewayError
 from app.gateways.amap import AmapGateway
 from app.gateways.deepseek import DeepSeekGateway
-from app.gateways.qweather import QWeatherGateway
+from app.gateways.qweather import QWeatherGateway, resolve_fast_city_center
 from app.schemas.foundation import DegradationCode
 from app.schemas.party import (
     CategoryGroup,
@@ -105,24 +105,9 @@ _MENU_ANALYZE_SYSTEM_PROMPT = """你是聚点（GatherPoint）的拍菜单智能
 1. 严禁猜价：如果价格模糊、被遮挡或未标明，price_yuan 必须严格为 null。
 2. 仅输出菜单照片中真实可见的菜品，不得编造菜名。"""
 
-_CITY_DEFAULT_CENTERS: dict[str, tuple[float, float]] = {
-    "杭州": (30.256414, 120.163649),
-    "北京": (39.908561, 116.461231),
-    "上海": (31.232784, 121.475190),
-    "广州": (23.131580, 113.321580),
-    "深圳": (22.535948, 114.027366),
-    "成都": (30.654818, 104.079385),
-    "南京": (32.041544, 118.784006),
-    "武汉": (30.581084, 114.316200),
-    "西安": (34.263161, 108.948024),
-    "重庆": (29.563010, 106.551557),
-}
-
-
 def resolve_city_center(city: str) -> tuple[float, float] | None:
-    """Return an approximate GCJ-02 anchor for a supported city when GPS is absent."""
-    cleaned = city.strip().removesuffix("市")
-    return _CITY_DEFAULT_CENTERS.get(cleaned)
+    """Return an approximate GCJ-02 anchor from the 14-city fast table when GPS is absent."""
+    return resolve_fast_city_center(city)
 
 
 def format_price_display(price_yuan: float | None) -> str:
@@ -161,13 +146,99 @@ def _infer_category_group(typecode: str) -> CategoryGroup:
     return CategoryGroup.DINING
 
 
+_SPECIFIC_POI_TERMS: tuple[str, ...] = (
+    # Facilities
+    "停车场", "充电桩", "药店", "公厕",
+    # Dining cuisines & styles
+    "火锅", "潮汕牛肉", "串串", "烧烤", "烤肉", "烤鱼", "小龙虾",
+    "川菜", "湘菜", "粤菜", "杭帮菜", "本帮菜", "江浙菜", "早茶", "茶餐厅",
+    "东北菜", "西北菜", "云南菜", "贵州菜", "家常菜", "海鲜", "自助餐", "自助",
+    "日料", "寿司", "拉面", "居酒屋", "韩餐", "西餐", "牛排", "披萨", "汉堡",
+    "面馆", "小吃", "素食", "清真", "餐酒馆",
+    # Light social & entertainment
+    "下午茶", "咖啡", "奶茶", "甜品", "茶馆", "清吧", "酒吧", "精酿",
+    "KTV", "ktv", "桌游", "剧本杀", "密室", "台球", "电玩", "电影院", "影院",
+)
+
+_CONVERSATIONAL_POI_RE = re.compile(
+    r"(今天|今晚|明天|后天|周末|晚上|中午|下午|附近|周围|这里|这边|顺便|帮我|请问|"
+    r"推荐|介绍|找几家|找一家|几家|一家|有什么|去哪儿|去哪|吃什么|玩什么|喝什么|"
+    r"好吃的|好玩的|适合|怎么样|不错|聚餐|聚会|小聚|餐厅|饭店|门店|地方|"
+    r"[吗呢吧啊呀？?，,。！!、\s]+)"
+)
+
+
 def _infer_around_types(query: str) -> str:
     text = query.lower()
-    if any(k in text for k in ("ktv", "唱歌", "桌游", "台球", "剧本杀", "电影", "影院", "密室", "电玩")):
+    if any(k in text for k in ("停车场", "停车")):
+        return "150900"
+    if any(k in text for k in ("充电桩", "充电站")):
+        return "011100"
+    if any(k in text for k in ("药店", "药房")):
+        return "090601"
+    if any(k in text for k in ("公厕", "厕所", "洗手间")):
+        return "200300"
+    if any(k in text for k in ("ktv", "唱歌", "桌游", "台球", "剧本杀", "电影", "影院", "密室", "电玩", "去哪玩", "玩什么")):
         return "080000|080300"
     if any(k in text for k in ("咖啡", "奶茶", "甜品", "下午茶", "茶馆", "清吧", "酒吧")):
         return "050500|050600|080304"
     return "050000|050500"
+
+
+def _allowed_typecode_prefixes(types: str) -> tuple[str, ...]:
+    prefixes: list[str] = []
+    for part in types.split("|"):
+        code = part.strip()
+        if len(code) >= 2 and code[:2].isdigit() and code[:2] not in prefixes:
+            prefixes.append(code[:2])
+    return tuple(prefixes) or ("05", "08")
+
+
+def _matches_allowed_typecode(typecode: Any, allowed_prefixes: tuple[str, ...]) -> bool:
+    code = str(typecode or "").strip()
+    if not code:
+        return False
+    return any(code.startswith(prefix) for prefix in allowed_prefixes)
+
+
+def _default_keyword_for_types(types: str) -> str:
+    if types.startswith("1509"):
+        return "停车场"
+    if types.startswith("0111"):
+        return "充电桩"
+    if types.startswith("0906"):
+        return "药店"
+    if types.startswith("2003"):
+        return "公厕"
+    if types.startswith("08"):
+        return "休闲娱乐"
+    if types.startswith("0505"):
+        return "咖啡甜品"
+    return "美食"
+
+
+def _normalize_poi_search_keyword(query: str, city: str, inferred_types: str) -> str:
+    """Turn conversational user questions like '今天去哪吃' into clean Amap POI keywords."""
+    raw = query.strip()
+    if not raw:
+        return _default_keyword_for_types(inferred_types)
+
+    lowered = raw.lower()
+    for term in _SPECIFIC_POI_TERMS:
+        if term.lower() in lowered:
+            return term
+
+    if _CONVERSATIONAL_POI_RE.search(raw):
+        cleaned = _CONVERSATIONAL_POI_RE.sub("", raw)
+        city_clean = city.strip()
+        if city_clean:
+            cleaned = cleaned.replace(city_clean, "").replace(city_clean.removesuffix("市"), "")
+        cleaned = cleaned.strip("吃玩喝看找去在的了 ")
+        if 2 <= len(cleaned) <= 12:
+            return cleaned
+        return _default_keyword_for_types(inferred_types)
+
+    return raw[:24]
 
 
 def build_poi_detail_from_amap(raw: dict[str, Any]) -> PoiDetail | None:
@@ -251,12 +322,12 @@ async def tool_fetch_weather(
 ) -> tuple[dict[str, Any], list[DegradationCode]]:
     """Read-only weather snapshot + alert lookup via QWeather cache/fuse gateway."""
     resolved_lat, resolved_lng = lat, lng
+    lookup_degs: list[str] = []
     if resolved_lat is None or resolved_lng is None:
-        fallback = resolve_city_center(city)
+        fallback, lookup_degs = await qweather.lookup_city_center(city)
         if fallback is None:
-            return {"city": city, "available": False, "summary": "缺少坐标，无法精确查询天气"}, [
-                DegradationCode.WEATHER_UNAVAILABLE_SKIPPED
-            ]
+            degs = _to_degradation_codes(lookup_degs) or [DegradationCode.WEATHER_UNAVAILABLE_SKIPPED]
+            return {"city": city, "available": False, "summary": "缺少坐标，无法精确查询天气"}, degs
         resolved_lat, resolved_lng = fallback
 
     snapshot, meta, deg_raw = await qweather.build_weather_snapshot(
@@ -269,7 +340,7 @@ async def tool_fetch_weather(
         lng=resolved_lng,
         city=city,
     )
-    degradations = _to_degradation_codes([*deg_raw, *alert_deg])
+    degradations = _to_degradation_codes([*lookup_degs, *deg_raw, *alert_deg])
     if snapshot is None:
         return {
             "city": city,
@@ -367,10 +438,11 @@ async def tool_search_real_pois(
     clamped_limit = max(1, min(int(limit), 5))
     degradations: list[DegradationCode] = []
     pois: list[PoiDetail] = []
+    types = _infer_around_types(keyword)
+    allowed_prefixes = _allowed_typecode_prefixes(types)
 
     try:
         if lat is not None and lng is not None:
-            types = _infer_around_types(keyword)
             raw_list = await amap.search_around(
                 city=city,
                 gcj02_lat=lat,
@@ -380,6 +452,8 @@ async def tool_search_real_pois(
                 page_size=max(clamped_limit * 2, 10),
             )
             for raw in raw_list:
+                if not _matches_allowed_typecode(raw.get("typecode"), allowed_prefixes):
+                    continue
                 detail = build_poi_detail_from_amap(raw)
                 if detail is not None:
                     pois.append(detail)
@@ -387,14 +461,17 @@ async def tool_search_real_pois(
                     break
 
         if not pois:
-            clean_kw = keyword.strip()[:32] or "聚餐"
+            clean_kw = _normalize_poi_search_keyword(keyword, city, types)
             raw_candidates, _meta, deg_raw = await amap.search_landmarks(
                 city=city,
                 keyword=clean_kw,
                 limit=clamped_limit,
+                types=types,
             )
             degradations.extend(_to_degradation_codes(deg_raw))
             for cand in raw_candidates:
+                if not _matches_allowed_typecode(cand.get("typecode"), allowed_prefixes):
+                    continue
                 detail = build_poi_detail_from_amap(cand)
                 if detail is not None:
                     pois.append(detail)
@@ -665,9 +742,9 @@ def build_session_draft_card(
     clean_city = (city.strip() or "杭州市")[:32]
     trimmed = participants[:8]
     if trimmed:
-        summary = f"识别到 {len(trimmed)} 位成员草案，请核对后点击确认{'更新' if target_session_id else '创建'}聚会局"
+        summary = f"识别到 {len(trimmed)} 位成员信息，请核对后点击确认{'更新' if target_session_id else '创建'}聚会"
     else:
-        summary = f"已生成「{clean_title}」草案，请补充成员信息后点击确认{'更新' if target_session_id else '创建'}聚会局"
+        summary = f"已生成「{clean_title}」聚会提议，请补充成员信息后点击确认{'更新' if target_session_id else '创建'}聚会"
 
     return AiSessionDraftCard(
         draft_id=f"draft_{uuid4().hex[:12]}",

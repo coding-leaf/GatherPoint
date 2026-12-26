@@ -55,17 +55,18 @@ def _make_settings(tmp_path: Path) -> Settings:
 def test_h5_entry_and_static_assets(tmp_path: Path) -> None:
     app = create_app(_make_settings(tmp_path))
     with TestClient(app) as client:
-        resp = client.get("/s/ABCDEF2345")
-        assert resp.status_code == 200
-        assert resp.headers["content-type"].startswith("text/html")
-        assert "no-cache" in resp.headers.get("cache-control", "").lower()
+        for entry_path in ("/s/ABCDEF2345", "/join/ABCDEF2345"):
+            resp = client.get(entry_path)
+            assert resp.status_code == 200, f"Expected 200 for {entry_path}"
+            assert resp.headers["content-type"].startswith("text/html")
+            assert "no-cache" in resp.headers.get("cache-control", "").lower()
 
-        html = resp.text
-        assert "/static/styles.css" in html
-        assert "/static/js/api.js" in html
-        assert "/static/js/form.js" in html
-        assert "/static/js/result.js" in html
-        assert "vote.js" not in html
+            html = resp.text
+            assert "/static/styles.css" in html
+            assert "/static/js/api.js" in html
+            assert "/static/js/form.js" in html
+            assert "/static/js/result.js" in html
+            assert "vote.js" not in html
 
         for asset_path, expected_type_parts in (
             ("/static/styles.css", ("text/css",)),
@@ -89,7 +90,10 @@ def test_h5_routes_excluded_from_openapi(tmp_path: Path) -> None:
     app = create_app(_make_settings(tmp_path))
     schema = app.openapi()
     paths = schema.get("paths", {})
-    assert not any(p.startswith("/s/") or p.startswith("/static") for p in paths)
+    assert not any(
+        p.startswith("/s/") or p.startswith("/join/") or p.startswith("/static")
+        for p in paths
+    )
     assert len(paths) == 24
     op_count = sum(
         1
@@ -98,6 +102,18 @@ def test_h5_routes_excluded_from_openapi(tmp_path: Path) -> None:
         if method.lower() in _HTTP_METHODS
     )
     assert op_count == 27
+
+
+def test_h5_api_js_parses_both_s_and_join_share_codes() -> None:
+    api_js = (_WEB_DIR / "js" / "api.js").read_text(encoding="utf-8")
+    match = re.search(r"path\.match\((/[^;]+/)\)", api_js)
+    assert match is not None, "Missing share_code pathname regex in web/js/api.js"
+    js_regex = match.group(1).strip("/")
+    pattern = re.compile(js_regex)
+    m_s = pattern.search("/s/ABCDEF2345")
+    m_join = pattern.search("/join/WXYZ6789AB/")
+    assert m_s is not None and m_s.group(1) == "ABCDEF2345"
+    assert m_join is not None and m_join.group(1) == "WXYZ6789AB"
 
 
 def test_styles_warm_hearth_tokens_and_accessibility() -> None:

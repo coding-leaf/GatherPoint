@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.view.MotionEvent
+import android.view.View
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -28,8 +29,10 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -56,9 +59,9 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -78,6 +81,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,6 +130,9 @@ import com.gatherpoint.mvp.core.ui.BgSurface
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.GpChoiceChip
+import com.gatherpoint.mvp.core.ui.GpSheetActionBar
+import com.gatherpoint.mvp.core.ui.GpSheetHeader
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
@@ -134,6 +141,7 @@ import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
+import com.gatherpoint.mvp.core.ui.WarmOutlineVariant
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.tabularNums
@@ -208,6 +216,7 @@ private val MemberRouteColors = listOf(
 @Composable
 internal fun PartyMapAndPlanStage(
     container: AppContainer,
+    isTabActive: Boolean = true,
     sessionSummary: SessionSummary?,
     organizerToken: String,
     plansBundle: PlansResultBundle,
@@ -272,19 +281,44 @@ internal fun PartyMapAndPlanStage(
         }
     }
     var aMapRef by remember { mutableStateOf<AMap?>(null) }
+    val latestTabActive by rememberUpdatedState(isTabActive)
+
+    LaunchedEffect(isTabActive, mapView) {
+        if (isTabActive) {
+            mapView.visibility = View.VISIBLE
+            mapView.onResume()
+        } else {
+            mapView.onPause()
+            mapView.visibility = View.GONE
+        }
+    }
 
     DisposableEffect(lifecycleOwner, mapView) {
+        var destroyed = false
+        val destroyOnce = {
+            if (!destroyed) {
+                destroyed = true
+                mapView.onDestroy()
+            }
+        }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_RESUME -> if (latestTabActive) {
+                    mapView.visibility = View.VISIBLE
+                    mapView.onResume()
+                }
                 Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_DESTROY -> destroyOnce()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onDestroy()
+            if (!destroyed) {
+                mapView.onPause()
+            }
+            destroyOnce()
         }
     }
 
@@ -453,14 +487,14 @@ internal fun PartyMapAndPlanStage(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ArrowBackIosNew,
-                        contentDescription = "返回征集大厅",
+                        contentDescription = "返回聚会名单",
                         tint = TextPrimary,
                         modifier = Modifier.size(16.dp),
                     )
                     val memberCount = activePlan?.memberCommutes?.size ?: participants.count { it.isActive }
                     val hubShort = activePlan?.hubName?.take(6).orEmpty()
                     Text(
-                        text = if (hubShort.isNotBlank()) "征集（${memberCount}人 · $hubShort）" else "征集（${memberCount}人）",
+                        text = if (hubShort.isNotBlank()) "名单（${memberCount}人 · $hubShort）" else "名单（${memberCount}人）",
                         style = MaterialTheme.typography.labelLarge.tabularNums(),
                         color = TextPrimary,
                         maxLines = 1,
@@ -614,7 +648,7 @@ internal fun PartyMapAndPlanStage(
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            text = "当前为规则速算模式（智能推荐暂不可用）",
+                            text = "当前按常规偏好排序（智能推荐暂不可用）",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -825,144 +859,139 @@ private fun PlanFilterBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = WarmOutlineVariant) },
+        modifier = Modifier.statusBarsPadding(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .navigationBarsPadding(),
         ) {
-            Text(
-                text = "筛选方案",
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary,
+            GpSheetHeader(
+                title = "筛选方案",
+                onDismiss = onDismiss,
             )
 
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = BgSubtle,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 56.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Row(
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = BgSubtle,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .defaultMinSize(minHeight = 56.dp),
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Umbrella,
+                                contentDescription = null,
+                                tint = BrandPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column {
+                                Text(
+                                    text = "仅看室内 / 避雨",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    text = "正餐与饭后去处都在室内或同一商场",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = indoorOnly,
+                            onCheckedChange = { indoorOnly = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = BrandPrimary,
+                            ),
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "人均上限",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Umbrella,
-                            contentDescription = null,
-                            tint = BrandPrimary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column {
-                            Text(
-                                text = "仅看室内 / 避雨",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                text = "正餐与续摊均在室内或同楼综合体",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
+                        costOptions.forEach { (value, label) ->
+                            GpChoiceChip(
+                                text = label,
+                                selected = maxCost == value,
+                                onClick = { maxCost = value },
+                                modifier = Modifier.weight(1f),
+                                minHeight = 42.dp,
                             )
                         }
                     }
-                    Switch(
-                        checked = indoorOnly,
-                        onCheckedChange = { indoorOnly = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = BrandPrimary,
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "最低口碑",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ratingOptions.forEach { (value, label) ->
+                            GpChoiceChip(
+                                text = label,
+                                selected = minRating == value,
+                                onClick = { minRating = value },
+                                modifier = Modifier.weight(1f),
+                                minHeight = 42.dp,
+                            )
+                        }
+                    }
+                }
+            }
+
+            GpSheetActionBar(
+                secondaryText = "清空筛选",
+                onSecondaryClick = {
+                    indoorOnly = false
+                    maxCost = null
+                    minRating = null
+                    onClear()
+                },
+                primaryText = "完成",
+                onPrimaryClick = {
+                    onApply(
+                        PlanFilterState(
+                            indoorOnly = indoorOnly,
+                            maxCostPerPerson = maxCost,
+                            minRating = minRating,
                         ),
                     )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "人均上限",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextPrimary,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    costOptions.forEach { (value, label) ->
-                        FilterChip(
-                            selected = maxCost == value,
-                            onClick = { maxCost = value },
-                            label = { Text(label, style = MaterialTheme.typography.bodyMedium.tabularNums()) },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            colors = warmFilterChipColors(),
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "最低口碑",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextPrimary,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ratingOptions.forEach { (value, label) ->
-                        FilterChip(
-                            selected = minRating == value,
-                            onClick = { minRating = value },
-                            label = { Text(label, style = MaterialTheme.typography.bodyMedium.tabularNums()) },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            colors = warmFilterChipColors(),
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SecondaryActionButton(
-                    text = "清空筛选",
-                    onClick = {
-                        indoorOnly = false
-                        maxCost = null
-                        minRating = null
-                        onClear()
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                PrimaryActionButton(
-                    text = "完成",
-                    onClick = {
-                        onApply(
-                            PlanFilterState(
-                                indoorOnly = indoorOnly,
-                                maxCostPerPerson = maxCost,
-                                minRating = minRating,
-                            ),
-                        )
-                    },
-                    modifier = Modifier.weight(1.2f),
-                )
-            }
+                },
+            )
         }
     }
 }
@@ -1024,13 +1053,16 @@ private fun CompactPlanCard(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        WarmPill(
-                            text = plan.diningPoi.costDisplay.ifBlank { "人均待定" },
-                            tone = WarmPillTone.Subtle,
-                        )
+                        val realCost = plan.diningPoi.costDisplay.takeIf { it.isNotBlank() && !it.contains("待定") }
+                        if (realCost != null) {
+                            WarmPill(
+                                text = realCost,
+                                tone = WarmPillTone.Subtle,
+                            )
+                        }
                         if (plan.sameMallComplex) {
                             WarmPill(
-                                text = "同楼零淋雨",
+                                text = "同栋不用淋雨",
                                 tone = WarmPillTone.Safe,
                                 leadingIcon = Icons.Rounded.Umbrella,
                             )
@@ -1046,7 +1078,7 @@ private fun CompactPlanCard(
 
                     if (plan.afterPoi != null) {
                         Text(
-                            text = "续摊：${plan.afterPoi.name}",
+                            text = "饭后：${plan.afterPoi.name}",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -1055,7 +1087,7 @@ private fun CompactPlanCard(
                     }
 
                     val reasonText = plan.explainReasons.firstOrNull()
-                        ?: "${plan.hubName} · 点击查看 5 维详情"
+                        ?: "${plan.hubName} · 点击查看详情"
                     Text(
                         text = reasonText,
                         style = MaterialTheme.typography.bodySmall,
@@ -1063,14 +1095,6 @@ private fun CompactPlanCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-
-                    if (plan.diningPoi.opentimeRaw.isNullOrBlank()) {
-                        Text(
-                            text = "营业时间建议致电确认",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted,
-                        )
-                    }
                 }
             }
 
@@ -1090,7 +1114,7 @@ private fun CompactPlanCard(
                     modifier = Modifier.weight(1f),
                 )
                 PrimaryActionButton(
-                    text = if (isConfirming) "定案中…" else "定案发海报",
+                    text = if (isConfirming) "确定中…" else "确定方案",
                     enabled = !isConfirming,
                     onClick = onConfirm,
                     modifier = Modifier.weight(1.1f),
@@ -1156,6 +1180,8 @@ private fun PlanDetailBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        modifier = Modifier.statusBarsPadding(),
     ) {
         Column(
             modifier = Modifier
@@ -1223,11 +1249,16 @@ private fun PlanDetailBottomSheet(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    WarmPill(text = plan.diningPoi.costDisplay.ifBlank { "人均待定" }, tone = WarmPillTone.Brand)
-                    WarmPill(
-                        text = plan.diningPoi.opentimeDisplay.ifBlank { "营业时间建议致电确认" },
-                        tone = WarmPillTone.Subtle,
-                    )
+                    val realCost = plan.diningPoi.costDisplay.takeIf { it.isNotBlank() && !it.contains("待定") }
+                    if (realCost != null) {
+                        WarmPill(text = realCost, tone = WarmPillTone.Brand)
+                    }
+                    val realOpenTime = plan.diningPoi.opentimeDisplay.takeIf {
+                        it.isNotBlank() && !it.contains("待定") && !it.contains("致电确认")
+                    }
+                    if (realOpenTime != null) {
+                        WarmPill(text = realOpenTime, tone = WarmPillTone.Subtle)
+                    }
                     plan.diningPoi.rating?.let {
                         WarmPill(text = String.format("%.1f分", it), tone = WarmPillTone.Warn, leadingIcon = Icons.Rounded.Star)
                     }
@@ -1247,44 +1278,96 @@ private fun PlanDetailBottomSheet(
                 }
             }
 
-            // Local red/black list preference toggle
+            // Local favorite / blacklist preference toggle with clear active feedback
+            val ext = GatherPointThemeTokens.extendedColors
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SecondaryActionButton(
-                    text = if (diningPref == "WHITELIST") "已收藏常去" else "标为常去",
-                    leadingIcon = if (diningPref == "WHITELIST") Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    onClick = {
-                        onTogglePreference(
-                            plan.diningPoi.poiId,
-                            plan.diningPoi.name,
-                            plan.diningPoi.categoryGroup,
-                            "WHITELIST",
+                val isFav = diningPref == "WHITELIST"
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isFav) ext.safeBg else BgSubtle,
+                    border = if (isFav) BorderStroke(1.5.dp, ext.safeFg) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            onTogglePreference(
+                                plan.diningPoi.poiId,
+                                plan.diningPoi.name,
+                                plan.diningPoi.categoryGroup,
+                                "WHITELIST",
+                            )
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = null,
+                            tint = if (isFav) ext.safeFg else TextPrimary,
+                            modifier = Modifier.size(18.dp),
                         )
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                SecondaryActionButton(
-                    text = if (diningPref == "BLACKLIST") "已避雷拉黑" else "避雷拉黑",
-                    leadingIcon = Icons.Rounded.Block,
-                    onClick = {
-                        onTogglePreference(
-                            plan.diningPoi.poiId,
-                            plan.diningPoi.name,
-                            plan.diningPoi.categoryGroup,
-                            "BLACKLIST",
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isFav) "已收藏常去" else "标为常去",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isFav) ext.safeFg else TextPrimary,
+                            maxLines = 1,
                         )
-                    },
-                    modifier = Modifier.weight(1f),
-                )
+                    }
+                }
+
+                val isBlack = diningPref == "BLACKLIST"
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isBlack) ext.dangerBg else BgSubtle,
+                    border = if (isBlack) BorderStroke(1.5.dp, ext.dangerFg) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            onTogglePreference(
+                                plan.diningPoi.poiId,
+                                plan.diningPoi.name,
+                                plan.diningPoi.categoryGroup,
+                                "BLACKLIST",
+                            )
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Block,
+                            contentDescription = null,
+                            tint = if (isBlack) ext.dangerFg else TextPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isBlack) "已避雷" else "避雷",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isBlack) ext.dangerFg else TextPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
 
-            // 5-dimension score breakdown
+            // Score breakdown (fixed bonusScore denominator: 5)
             PorcelainCard(backgroundColor = BgCanvas) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "5 维匹配度（总分 ${plan.matchScore}）",
+                        text = "推荐评分明细（总分 ${plan.matchScore}）",
                         style = MaterialTheme.typography.titleMedium.tabularNums(),
                         color = TextPrimary,
                     )
@@ -1292,7 +1375,7 @@ private fun PlanDetailBottomSheet(
                     ScoreBarRow("预算匹配", plan.scoreBreakdown.budgetScore, 25)
                     ScoreBarRow("偏好契合", plan.scoreBreakdown.preferenceScore, 20)
                     ScoreBarRow("口碑质量", plan.scoreBreakdown.qualityScore, 15)
-                    ScoreBarRow("加分项", plan.scoreBreakdown.bonusScore, 10)
+                    ScoreBarRow("加分项", plan.scoreBreakdown.bonusScore, 5)
                 }
             }
 
@@ -1368,16 +1451,22 @@ private fun PlanDetailBottomSheet(
                         ) {
                             Text("第二场 · ${after.name}", style = MaterialTheme.typography.titleMedium, color = TextPrimary, modifier = Modifier.weight(1f))
                             if (plan.sameMallComplex) {
-                                WarmPill("同楼零淋雨", tone = WarmPillTone.Safe)
+                                WarmPill("同栋不用淋雨", tone = WarmPillTone.Safe)
                             }
                         }
-                        Text(
-                            text = "${after.costDisplay.ifBlank { "人均待定" }} · ${after.opentimeDisplay.ifBlank { "营业时间建议致电确认" }}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
+                        val afterMeta = listOf(
+                            after.costDisplay.takeIf { it.isNotBlank() && !it.contains("待定") },
+                            after.opentimeDisplay.takeIf { it.isNotBlank() && !it.contains("待定") && !it.contains("致电确认") },
+                        ).filterNotNull().joinToString(" · ")
+                        if (afterMeta.isNotBlank()) {
+                            Text(
+                                text = afterMeta,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
                         SecondaryActionButton(
-                            text = if (plan.afterSwapRemaining > 0) "换一家续摊（${plan.afterSwapRemaining}）" else "暂无更多续摊",
+                            text = if (plan.afterSwapRemaining > 0) "换一家去处（${plan.afterSwapRemaining}）" else "暂无更多去处",
                             enabled = !isSwapping && plan.afterSwapRemaining > 0,
                             leadingIcon = Icons.Rounded.SwapHoriz,
                             onClick = onSwapAfter,
@@ -1487,7 +1576,7 @@ private fun PlanDetailBottomSheet(
                     modifier = Modifier.weight(1f),
                 )
                 PrimaryActionButton(
-                    text = if (isConfirming) "定案中…" else "定案发海报",
+                    text = if (isConfirming) "确定中…" else "确定方案",
                     enabled = !isConfirming,
                     onClick = onConfirm,
                     modifier = Modifier.weight(1.2f),
@@ -1540,10 +1629,10 @@ private fun buildWeChatComparisonText(
         plan.afterPoi?.let { append(" + ${it.name}") }
         appendLine("（${plan.matchScore}分）")
         val maxMin = plan.memberCommutes.maxOfOrNull { it.durationMinutes } ?: 0
-        val rainTag = if (plan.sameMallComplex) " · 同楼零淋雨" else ""
+        val rainTag = if (plan.sameMallComplex) " · 同栋不用淋雨" else ""
         appendLine("   商圈：${plan.hubName}｜${plan.totalCostDisplay}｜最远约${maxMin}分钟$rainTag")
     }
-    append("大家在群里回复 1 / 2 / 3，我来拍板定案发海报！")
+    append("大家在群里回复 1 / 2 / 3，我来确定方案发海报！")
 }
 
 private fun formatDistanceKm(meters: Int): String {

@@ -292,7 +292,7 @@ async def require_organizer_session(request: Request, session_id: str) -> dict[s
     if row is None:
         raise GatewayError(
             code=ErrorCode.SESSION_NOT_FOUND.value,
-            message="聚会局不存在",
+            message="聚会不存在",
             http_status=404,
             retryable=False,
         )

@@ -21,11 +21,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -51,13 +56,13 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -94,6 +99,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import android.content.Intent
 import com.gatherpoint.mvp.core.database.ConfirmedPlanSnapshotEntity
 import com.gatherpoint.mvp.core.database.LocalSessionEntity
 import com.gatherpoint.mvp.core.network.BatchParticipantsRequest
@@ -116,6 +122,7 @@ import com.gatherpoint.mvp.core.network.ParticipantSource
 import com.gatherpoint.mvp.core.network.ParticipantUpsertRequest
 import com.gatherpoint.mvp.core.network.ParseChatRequest
 import com.gatherpoint.mvp.core.network.PlansResultBundle
+import com.gatherpoint.mvp.core.network.PreferCategory
 import com.gatherpoint.mvp.core.network.PublicConfirmedPlan
 import com.gatherpoint.mvp.core.network.PublicMemberCommute
 import com.gatherpoint.mvp.core.network.PublicPoiCard
@@ -134,7 +141,13 @@ import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.CityPickerSheet
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.GpChoiceChip
+import com.gatherpoint.mvp.core.ui.GpInputField
+import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
+import com.gatherpoint.mvp.core.ui.GpSheetActionBar
+import com.gatherpoint.mvp.core.ui.GpSheetHeader
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
@@ -142,8 +155,10 @@ import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
+import com.gatherpoint.mvp.core.ui.WarmOutlineVariant
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.WarmStone
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.CancellationException
@@ -176,6 +191,7 @@ private data class DraftRowState(
     val travelMode: TravelMode,
     val budgetMax: Int,
     val hardAvoidTags: List<HardAvoidTag>,
+    val preferCategories: List<PreferCategory> = emptyList(),
     val source: ParticipantSource,
 )
 
@@ -190,6 +206,7 @@ private data class PendingPreSessionImport(
 @Composable
 fun PartyScreen(
     container: AppContainer,
+    isTabActive: Boolean = true,
     pendingDestination: Pair<String, String>?,
     onConsumePendingDestination: () -> Unit,
     onNavigateToMenuScanner: () -> Unit,
@@ -201,6 +218,7 @@ fun PartyScreen(
     val localSessions by container.dao.observeLocalSessions().collectAsState(initial = emptyList())
     val activeSessionId by container.activeSessionId.collectAsState()
     val lastCity by container.lastCity.collectAsState()
+    val recoveryEpoch by container.connectionRecoveryEpoch.collectAsState()
     val merchantPrefs by container.dao.observeMerchantPreferences().collectAsState(initial = emptyList())
 
     val activeLocalSession = remember(localSessions, activeSessionId) {
@@ -248,6 +266,8 @@ fun PartyScreen(
             val (destCity, destName) = pendingDestination
             if (destCity.isNotBlank()) createCity = destCity
             if (destName.isNotBlank()) createTitle = "去${destName}小聚"
+            statusError = null
+            conflictPayload = null
             isCreatingNew = true
             uiStage = PartyUiStage.LOBBY
             onConsumePendingDestination()
@@ -311,9 +331,9 @@ fun PartyScreen(
             // Offline resilience: fall back cleanly to confirmed snapshot if available
             if (confirmedSnapshot != null) {
                 uiStage = PartyUiStage.ESCORT
-                statusError = "当前无法连接网络，已展示本地保存的定案"
+                statusError = "当前离线，已展示本地保存的方案"
             } else {
-                statusError = "暂无法拉取聚会详情，请检查网络或服务地址"
+                statusError = "暂无法拉取聚会详情，请检查网络后重试"
             }
         } finally {
             isLoadingDetail = false
@@ -377,11 +397,17 @@ fun PartyScreen(
                 }
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Exception) {
-                statusError = "刷新失败，请稍后重试"
+            } catch (e: Exception) {
+                statusError = readablePartyError(e, "暂无法更新聚会信息，请稍后重试")
             } finally {
                 isLoadingDetail = false
             }
+        }
+    }
+
+    LaunchedEffect(recoveryEpoch) {
+        if (recoveryEpoch > 0 && activeLocalSession != null && !isCreatingNew) {
+            refreshSession()
         }
     }
 
@@ -483,7 +509,7 @@ fun PartyScreen(
                 Toast.makeText(
                     context,
                     if (target == SwapTarget.DINING) "已换一家正餐，还剩 ${res.remainingCandidatesCount} 家备选"
-                    else "已换一家续摊，还剩 ${res.remainingCandidatesCount} 家备选",
+                    else "已换一家饭后去处，还剩 ${res.remainingCandidatesCount} 家备选",
                     Toast.LENGTH_SHORT,
                 ).show()
             } catch (ce: CancellationException) {
@@ -533,13 +559,13 @@ fun PartyScreen(
                     )
                 }
                 uiStage = PartyUiStage.ESCORT
-                Toast.makeText(context, "已定案，快发海报到群里吧", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "已确定方案，快发海报到群里吧", Toast.LENGTH_SHORT).show()
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
                 Toast.makeText(
                     context,
-                    readablePartyError(e, "定案失败，请稍后重试"),
+                    readablePartyError(e, "确定方案失败，请稍后重试"),
                     Toast.LENGTH_SHORT,
                 ).show()
             } finally {
@@ -568,7 +594,7 @@ fun PartyScreen(
                     organizerToken = null,
                 )
                 if (resp.drafts.isEmpty()) {
-                    Toast.makeText(context, "没识别到明确的成员信息，可换一张截图或手动建局", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "没识别到明确的成员信息，可换一张截图或手动发起", Toast.LENGTH_SHORT).show()
                 } else {
                     preSessionImport = PendingPreSessionImport(
                         titleSuggestion = resp.titleSuggestion?.takeIf { it.isNotBlank() } ?: createTitle,
@@ -605,15 +631,19 @@ fun PartyScreen(
                 onToggleMenu = { isSessionMenuExpanded = it },
                 onSelectSession = { chosen ->
                     isSessionMenuExpanded = false
+                    statusError = null
+                    conflictPayload = null
                     isCreatingNew = false
                     scope.launch { container.setActiveSession(chosen.sessionId) }
                 },
                 onCreateNew = {
                     isSessionMenuExpanded = false
+                    statusError = null
+                    conflictPayload = null
                     isCreatingNew = true
                     uiStage = PartyUiStage.LOBBY
                 },
-                onRefresh = if (!effectiveShowCreate && activeLocalSession != null) ::refreshSession else null,
+                onRefresh = if (!effectiveShowCreate) ::refreshSession else null,
             )
         }
 
@@ -642,7 +672,11 @@ fun PartyScreen(
                     isCreating = isCreatingSession,
                     isParsingImage = isParsingPreSessionImage,
                     errorMessage = statusError,
-                    onCancel = if (activeLocalSession != null) ({ isCreatingNew = false }) else null,
+                    onDismissError = { statusError = null },
+                    onCancel = if (activeLocalSession != null) ({
+                        statusError = null
+                        isCreatingNew = false
+                    }) else null,
                     onPickScreenshot = {
                         preSessionImagePicker.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -672,7 +706,7 @@ fun PartyScreen(
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (e: Exception) {
-                                statusError = readablePartyError(e, "创建失败，请检查网络或服务地址")
+                                statusError = readablePartyError(e, "创建失败，请检查网络后重试")
                             } finally {
                                 isCreatingSession = false
                             }
@@ -684,6 +718,7 @@ fun PartyScreen(
             uiStage == PartyUiStage.PLANS && plansBundle != null -> {
                 PartyMapAndPlanStage(
                     container = container,
+                    isTabActive = isTabActive,
                     sessionSummary = sessionDetail?.session,
                     organizerToken = activeLocalSession.organizerToken,
                     plansBundle = plansBundle!!,
@@ -721,6 +756,7 @@ fun PartyScreen(
             uiStage == PartyUiStage.ESCORT && (confirmedSnapshot != null || sessionDetail?.session?.status == SessionStatus.CONFIRMED || sessionDetail?.session?.status == SessionStatus.COMPLETED) -> {
                 PartyEscortStage(
                     container = container,
+                    isTabActive = isTabActive,
                     localSession = activeLocalSession,
                     sessionDetail = sessionDetail,
                     confirmedSnapshot = confirmedSnapshot,
@@ -753,6 +789,8 @@ fun PartyScreen(
                     generatingJob = generatingJob,
                     conflictPayload = conflictPayload,
                     errorMessage = statusError,
+                    onDismissError = { statusError = null },
+                    onRetry = ::refreshSession,
                     onDismissConflict = { conflictPayload = null },
                     onApplyRelaxation = { patch -> triggerPlanGeneration(forceRecalculate = true, relaxationPatch = patch) },
                     onOpenAddMember = {
@@ -794,12 +832,14 @@ fun PartyScreen(
                     },
                     onOpenImportDrawer = { showImportDrawer = true },
                     onCopyInviteLink = {
-                        val url = sessionDetail?.session?.joinUrl ?: activeLocalSession.joinUrl
+                        val rawUrl = sessionDetail?.session?.joinUrl ?: activeLocalSession.joinUrl
+                        val url = container.resolveReachableUrl(rawUrl)
                         NativeHelpers.copyToClipboard(context, "聚会邀请链接", url)
                         Toast.makeText(context, "已复制邀请链接，去微信群粘贴吧", Toast.LENGTH_SHORT).show()
                     },
                     onCopyInviteCopy = {
                         val currentSession = sessionDetail?.session
+                        val rawUrl = currentSession?.joinUrl ?: activeLocalSession.joinUrl
                         val copy = buildWeChatInviteCopy(
                             title = currentSession?.title ?: activeLocalSession.title,
                             city = currentSession?.city ?: activeLocalSession.city,
@@ -807,7 +847,7 @@ fun PartyScreen(
                                 currentSession?.targetTime ?: activeLocalSession.targetTime,
                             ),
                             joinedCount = sessionDetail?.participants?.size ?: 0,
-                            joinUrl = currentSession?.joinUrl ?: activeLocalSession.joinUrl,
+                            joinUrl = container.resolveReachableUrl(rawUrl),
                         )
                         NativeHelpers.copyToClipboard(context, "群聊约饭文案", copy)
                         Toast.makeText(context, "已复制群聊约饭文案，直接发群即可", Toast.LENGTH_SHORT).show()
@@ -820,10 +860,10 @@ fun PartyScreen(
         }
     }
 
-    // Manual add / edit member dialog
+    // Manual add / edit member bottom sheet
     if (showManualMemberDialog && activeLocalSession != null) {
         val cityForSearch = sessionDetail?.session?.city ?: activeLocalSession.city
-        MemberEditorDialog(
+        MemberEditorSheet(
             container = container,
             city = cityForSearch,
             existing = editingParticipant,
@@ -854,6 +894,7 @@ fun PartyScreen(
                                     travelMode = req.travelMode,
                                     budgetMax = req.budgetMax,
                                     hardAvoidTags = req.hardAvoidTags,
+                                    preferCategories = req.preferCategories,
                                     isActive = req.isActive,
                                 ),
                             )
@@ -890,6 +931,7 @@ fun PartyScreen(
                                 travelMode = row.travelMode,
                                 budgetMax = row.budgetMax,
                                 hardAvoidTags = row.hardAvoidTags,
+                                preferCategories = row.preferCategories,
                                 isActive = true,
                                 source = row.source,
                             )
@@ -952,6 +994,7 @@ fun PartyScreen(
                                             travelMode = row.travelMode,
                                             budgetMax = row.budgetMax,
                                             hardAvoidTags = row.hardAvoidTags,
+                                            preferCategories = row.preferCategories,
                                             isActive = true,
                                             source = ParticipantSource.CHAT_IMAGE_AI,
                                         )
@@ -965,7 +1008,7 @@ fun PartyScreen(
                         uiStage = PartyUiStage.LOBBY
                         Toast.makeText(context, "已创建聚会并导入 ${rows.size} 位同伴", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
-                        Toast.makeText(context, readablePartyError(e, "建局失败，请稍后重试"), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, readablePartyError(e, "发起聚会失败，请稍后重试"), Toast.LENGTH_SHORT).show()
                     }
                 }
             },
@@ -974,7 +1017,11 @@ fun PartyScreen(
 
     // QR Code modal
     if (showQrModal && activeLocalSession != null) {
-        val joinUrl = sessionDetail?.session?.joinUrl ?: activeLocalSession.joinUrl
+        val rawJoinUrl = sessionDetail?.session?.joinUrl ?: activeLocalSession.joinUrl
+        val serverBaseUrl by container.serverBaseUrl.collectAsState()
+        val joinUrl = remember(rawJoinUrl, serverBaseUrl) {
+            container.resolveReachableUrl(rawJoinUrl)
+        }
         val qrBitmap = remember(joinUrl) { NativeHelpers.generateQrBitmap(joinUrl, 512) }
         Dialog(onDismissRequest = { showQrModal = false }) {
             Surface(
@@ -1036,10 +1083,25 @@ fun PartyScreen(
                             modifier = Modifier.weight(1f),
                         )
                         PrimaryActionButton(
-                            text = "关闭",
-                            onClick = { showQrModal = false },
+                            text = "浏览器打开",
+                            onClick = {
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(joinUrl))
+                                    context.startActivity(intent)
+                                }.onFailure {
+                                    Toast.makeText(context, "未找到可用浏览器", Toast.LENGTH_SHORT).show()
+                                }
+                            },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                    TextButton(
+                        onClick = { showQrModal = false },
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .defaultMinSize(minHeight = 44.dp),
+                    ) {
+                        Text("关闭", color = TextSecondary)
                     }
                 }
             }
@@ -1178,11 +1240,13 @@ private fun CreateSessionLobbyContent(
     isCreating: Boolean,
     isParsingImage: Boolean,
     errorMessage: String?,
+    onDismissError: () -> Unit,
     onCancel: (() -> Unit)?,
     onPickScreenshot: () -> Unit,
     onCreate: () -> Unit,
 ) {
     val context = LocalContext.current
+    var showCityPicker by remember { mutableStateOf(false) }
     val presetLabels = listOf("今晚 18:30", "明午 12:00", "周六 18:30")
     val friendlyTimeText = remember(customTargetTime) { formatFriendlyPartyTime(customTargetTime) }
 
@@ -1232,7 +1296,7 @@ private fun CreateSessionLobbyContent(
         // Quick scenario templates to eliminate cold empty-form feel
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "快捷场景开局",
+                text = "快捷模板",
                 style = MaterialTheme.typography.labelLarge,
                 color = TextSecondary,
             )
@@ -1327,12 +1391,12 @@ private fun CreateSessionLobbyContent(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isParsingImage) "正在识别群聊截图…" else "上传微信群聊截图一键建局",
+                        text = if (isParsingImage) "正在识别群聊截图…" else "上传微信群聊截图一键发起",
                         style = MaterialTheme.typography.titleMedium,
                         color = BrandPrimary,
                     )
                     Text(
-                        text = "确认提取名单后再创建聚会，不产生空局",
+                        text = "先预览提取名单，确认后再创建聚会",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                     )
@@ -1342,58 +1406,99 @@ private fun CreateSessionLobbyContent(
 
         PorcelainCard {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
+                GpInputField(
                     value = title,
                     onValueChange = onTitleChange,
-                    label = { Text("聚会名称") },
-                    placeholder = { Text("例如：周五湖滨吃牛肉锅") },
+                    label = "聚会名称",
+                    placeholder = "例如：周五湖滨吃牛肉锅",
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = warmTextFieldColors(),
-                    shape = RoundedCornerShape(12.dp),
-                )
-
-                OutlinedTextField(
-                    value = city,
-                    onValueChange = onCityChange,
-                    label = { Text("城市") },
-                    placeholder = { Text("例如：杭州市") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = warmTextFieldColors(),
-                    shape = RoundedCornerShape(12.dp),
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "城市",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = BgSubtle,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showCityPicker = true },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocationOn,
+                                    contentDescription = null,
+                                    tint = BrandPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = city.ifBlank { "请选择城市" },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (city.isBlank()) TextMuted else TextPrimary,
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "切换",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = BrandPrimary,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = BrandPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "聚会时间",
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary,
                     )
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         presetLabels.forEachIndexed { idx, label ->
-                            FilterChip(
+                            GpChoiceChip(
+                                text = label,
                                 selected = presetIndex == idx,
                                 onClick = { onPresetSelect(idx) },
-                                label = { Text(label, style = MaterialTheme.typography.bodyMedium.tabularNums()) },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                colors = warmFilterChipColors(),
+                                modifier = Modifier.weight(1f),
+                                minHeight = 42.dp,
                             )
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = BgSubtle,
-                        border = BorderStroke(1.dp, Color(0xFFD6CFC4)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = ::openDateTimePickers),
                     ) {
                         Row(
@@ -1424,7 +1529,7 @@ private fun CreateSessionLobbyContent(
                             }
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "自定义日期时间 ▾",
+                                text = "改时间 ▾",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = BrandPrimary,
                             )
@@ -1432,25 +1537,24 @@ private fun CreateSessionLobbyContent(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "时段",
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary,
                     )
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         TimeSlot.entries.forEach { slot ->
-                            FilterChip(
+                            GpChoiceChip(
+                                text = timeSlotLabel(slot),
                                 selected = timeSlot == slot,
                                 onClick = { onTimeSlotChange(slot) },
-                                label = { Text(timeSlotLabel(slot)) },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                colors = warmFilterChipColors(),
+                                modifier = Modifier.weight(1f),
+                                minHeight = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                             )
                         }
                     }
@@ -1458,24 +1562,35 @@ private fun CreateSessionLobbyContent(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "聚会形式",
+                        text = "这次怎么约",
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary,
                     )
-                    WarmSegmentedTwoWay(
-                        leftLabel = "只吃正餐",
-                        rightLabel = "正餐 + 室内续摊",
-                        selectedRight = mode == SessionMode.COMBO,
-                        onSelectRight = { isCombo ->
-                            onModeChange(if (isCombo) SessionMode.COMBO else SessionMode.DINING_ONLY)
+                    GpSegmentedSwitch(
+                        options = listOf("只吃顿饭", "吃完顺便玩"),
+                        selectedIndex = if (mode == SessionMode.COMBO) 1 else 0,
+                        onSelect = { idx ->
+                            onModeChange(if (idx == 1) SessionMode.COMBO else SessionMode.DINING_ONLY)
                         },
+                    )
+                    Text(
+                        text = if (mode == SessionMode.COMBO) {
+                            "正餐 + 步行可达的咖啡/KTV/桌游/电影等"
+                        } else {
+                            "专心聚餐，按大家出发地找公平好店"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
                     )
                 }
             }
         }
 
         if (!errorMessage.isNullOrBlank()) {
-            WarmPill(text = errorMessage, tone = WarmPillTone.Danger, leadingIcon = Icons.Rounded.WarningAmber)
+            DismissibleErrorBanner(
+                message = errorMessage,
+                onDismiss = onDismissError,
+            )
         }
 
         Row(
@@ -1484,13 +1599,13 @@ private fun CreateSessionLobbyContent(
         ) {
             if (onCancel != null) {
                 SecondaryActionButton(
-                    text = "返回当前局",
+                    text = "返回当前聚会",
                     onClick = onCancel,
                     modifier = Modifier.weight(1f),
                 )
             }
             PrimaryActionButton(
-                text = if (isCreating) "创建中…" else "创建征集大厅",
+                text = if (isCreating) "创建中…" else "发起聚会",
                 onClick = onCreate,
                 enabled = !isCreating,
                 modifier = Modifier.weight(1.4f),
@@ -1498,6 +1613,17 @@ private fun CreateSessionLobbyContent(
         }
 
         Spacer(Modifier.height(16.dp))
+    }
+
+    if (showCityPicker) {
+        CityPickerSheet(
+            currentCity = city,
+            onSelectCity = { picked ->
+                onCityChange(picked)
+                showCityPicker = false
+            },
+            onDismiss = { showCityPicker = false },
+        )
     }
 }
 
@@ -1512,6 +1638,8 @@ private fun Stage1LobbyContent(
     generatingJob: GenerationJobResponse?,
     conflictPayload: ConflictPayload?,
     errorMessage: String?,
+    onDismissError: () -> Unit,
+    onRetry: () -> Unit,
     onDismissConflict: () -> Unit,
     onApplyRelaxation: (RelaxationPatch) -> Unit,
     onOpenAddMember: () -> Unit,
@@ -1550,7 +1678,7 @@ private fun Stage1LobbyContent(
                                 color = TextPrimary,
                             )
                             WarmPill(
-                                text = if ((session?.mode?.name ?: localSession.mode) == "COMBO") "正餐+续摊" else "只吃正餐",
+                                text = if ((session?.mode?.name ?: localSession.mode) == "COMBO") "吃完顺便玩" else "只吃顿饭",
                                 tone = WarmPillTone.Brand,
                             )
                         }
@@ -1734,13 +1862,13 @@ private fun Stage1LobbyContent(
                 }
             }
 
-            // Error notice
+            // Dismissible error notice with retry
             if (!errorMessage.isNullOrBlank()) {
                 item {
-                    WarmPill(
-                        text = errorMessage,
-                        tone = WarmPillTone.Danger,
-                        leadingIcon = Icons.Rounded.WarningAmber,
+                    DismissibleErrorBanner(
+                        message = errorMessage,
+                        onDismiss = onDismissError,
+                        onRetry = onRetry,
                     )
                 }
             }
@@ -1763,7 +1891,7 @@ private fun Stage1LobbyContent(
                                     style = MaterialTheme.typography.titleMedium.tabularNums(),
                                     color = TextPrimary,
                                 )
-                                if (isAutoSyncing) {
+                                if (isAutoSyncing && participants.isNotEmpty()) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1946,196 +2074,6 @@ private fun ParticipantRowCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MemberEditorDialog(
-    container: AppContainer,
-    city: String,
-    existing: ParticipantItem?,
-    onDismiss: () -> Unit,
-    onSave: (ParticipantUpsertRequest) -> Unit,
-) {
-    val context = LocalContext.current
-    var nickname by remember { mutableStateOf(existing?.nickname.orEmpty()) }
-    var originName by remember { mutableStateOf(existing?.originName.orEmpty()) }
-    var originLat by remember { mutableStateOf(existing?.originGcj02Lat) }
-    var originLng by remember { mutableStateOf(existing?.originGcj02Lng) }
-    var travelMode by remember { mutableStateOf(existing?.travelMode ?: TravelMode.TRANSIT) }
-    var budgetText by remember { mutableStateOf((existing?.budgetMax ?: 150).toString()) }
-    val selectedAvoids = remember {
-        mutableStateListOf<HardAvoidTag>().apply {
-            addAll(existing?.hardAvoidTags.orEmpty())
-        }
-    }
-    var showGeoSearch by remember { mutableStateOf(false) }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = BgSurface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = if (existing == null) "添加同伴" else "编辑同伴",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
-                )
-
-                OutlinedTextField(
-                    value = nickname,
-                    onValueChange = { nickname = it },
-                    label = { Text("昵称") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = warmTextFieldColors(),
-                    shape = RoundedCornerShape(12.dp),
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = BgSubtle,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { showGeoSearch = true },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = BrandPrimary)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = originName.ifBlank { "点击搜索出发地（地铁站/小区/商圈）" },
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (originName.isBlank()) TextMuted else TextPrimary,
-                            )
-                        }
-                        Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = TextSecondary)
-                    }
-                }
-
-                Text("出行方式", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(TravelMode.TRANSIT, TravelMode.TAXI, TravelMode.DRIVING).forEach { m ->
-                        FilterChip(
-                            selected = travelMode == m,
-                            onClick = { travelMode = m },
-                            label = { Text(travelModeLabel(m)) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp),
-                            colors = warmFilterChipColors(),
-                        )
-                    }
-                }
-
-                Text("人均预算上限（元）", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(80, 120, 150, 200, 300).forEach { preset ->
-                        FilterChip(
-                            selected = budgetText == preset.toString(),
-                            onClick = { budgetText = preset.toString() },
-                            label = { Text("¥$preset", style = MaterialTheme.typography.bodyMedium.tabularNums()) },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            colors = warmFilterChipColors(),
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = budgetText,
-                    onValueChange = { budgetText = it.filter(Char::isDigit).take(4) },
-                    label = { Text("自定义预算") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = warmTextFieldColors(),
-                    shape = RoundedCornerShape(12.dp),
-                )
-
-                Text("饮食忌口（可多选）", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                FlowChipGrid(HardAvoidTag.entries) { tag ->
-                    val checked = selectedAvoids.contains(tag)
-                    FilterChip(
-                        selected = checked,
-                        onClick = {
-                            if (checked) selectedAvoids.remove(tag) else selectedAvoids.add(tag)
-                        },
-                        label = { Text(hardAvoidLabel(tag)) },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        colors = warmFilterChipColors(),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    SecondaryActionButton(text = "取消", onClick = onDismiss, modifier = Modifier.weight(1f))
-                    PrimaryActionButton(
-                        text = "保存",
-                        onClick = {
-                            val cleanName = nickname.trim()
-                            val lat = originLat
-                            val lng = originLng
-                            val budget = budgetText.toIntOrNull()?.coerceIn(20, 5000) ?: 150
-                            if (cleanName.isBlank()) {
-                                Toast.makeText(context, "请先填写昵称", Toast.LENGTH_SHORT).show()
-                                return@PrimaryActionButton
-                            }
-                            if (lat == null || lng == null || originName.isBlank()) {
-                                Toast.makeText(context, "请点击搜索并选择一个真实出发地", Toast.LENGTH_SHORT).show()
-                                return@PrimaryActionButton
-                            }
-                            onSave(
-                                ParticipantUpsertRequest(
-                                    nickname = cleanName,
-                                    originName = originName,
-                                    originGcj02Lat = lat,
-                                    originGcj02Lng = lng,
-                                    travelMode = travelMode,
-                                    budgetMax = budget,
-                                    hardAvoidTags = selectedAvoids.toList(),
-                                    isActive = existing?.isActive ?: true,
-                                    source = existing?.source ?: ParticipantSource.MANUAL,
-                                ),
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-    }
-
-    if (showGeoSearch) {
-        LandmarkSearchDialog(
-            container = container,
-            city = city,
-            initialKeyword = originName,
-            onDismiss = { showGeoSearch = false },
-            onSelect = { candidate ->
-                originName = candidate.name
-                originLat = candidate.gcj02Lat
-                originLng = candidate.gcj02Lng
-                showGeoSearch = false
-            },
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 private fun ChatImportBottomSheet(
     container: AppContainer,
     city: String,
@@ -2190,103 +2128,112 @@ private fun ChatImportBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = WarmOutlineVariant) },
+        modifier = Modifier.statusBarsPadding(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
-            Text(
-                text = "快速导入群聊",
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary,
+            GpSheetHeader(
+                title = "快速导入群聊",
+                subtitle = "识别文字或截图中的出发地、预算与忌口",
+                onDismiss = onDismiss,
             )
 
-            WarmSegmentedTwoWay(
-                leftLabel = "粘贴群聊文字",
-                rightLabel = "上传聊天截图",
-                selectedRight = useImageTab,
-                onSelectRight = { useImageTab = it },
-            )
-
-            if (!useImageTab) {
-                OutlinedTextField(
-                    value = rawText,
-                    onValueChange = { rawText = it },
-                    placeholder = { Text("例如：小明从西湖文化广场坐地铁预算150不吃辣；小红从滨江天街打车预算120") },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = warmTextFieldColors(),
-                    shape = RoundedCornerShape(12.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GpSegmentedSwitch(
+                    options = listOf("粘贴群聊文字", "上传聊天截图"),
+                    selectedIndex = if (useImageTab) 1 else 0,
+                    onSelect = { idx -> useImageTab = idx == 1 },
                 )
-                PrimaryActionButton(
-                    text = if (isParsing) "识别中…" else "提取同伴信息",
-                    enabled = !isParsing && rawText.isNotBlank(),
-                    onClick = {
-                        scope.launch {
-                            isParsing = true
-                            parseError = null
-                            try {
-                                val res = container.api.parseWeChatText(
-                                    sessionId = sessionId,
-                                    organizerToken = organizerToken,
-                                    request = ParseChatRequest(rawText = rawText.trim()),
-                                )
-                                drafts = res.drafts.map { it.toDraftRowState(ParticipantSource.CHAT_AI) }
-                                if (drafts.isEmpty()) parseError = "没识别到明确的成员，请补全昵称和出发地"
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (e: Exception) {
-                                parseError = readablePartyError(e, "文字解析暂不可用")
-                            } finally {
-                                isParsing = false
+
+                if (!useImageTab) {
+                    GpInputField(
+                        value = rawText,
+                        onValueChange = { rawText = it },
+                        placeholder = "例如：小明从西湖文化广场坐地铁预算150不吃辣；小红从滨江天街打车预算120",
+                        singleLine = false,
+                        minLines = 3,
+                        maxLines = 6,
+                        showClearButton = false,
+                    )
+                    PrimaryActionButton(
+                        text = if (isParsing) "识别中…" else "提取同伴信息",
+                        enabled = !isParsing && rawText.isNotBlank(),
+                        onClick = {
+                            scope.launch {
+                                isParsing = true
+                                parseError = null
+                                try {
+                                    val res = container.api.parseWeChatText(
+                                        sessionId = sessionId,
+                                        organizerToken = organizerToken,
+                                        request = ParseChatRequest(rawText = rawText.trim()),
+                                    )
+                                    drafts = res.drafts.map { it.toDraftRowState(ParticipantSource.CHAT_AI) }
+                                    if (drafts.isEmpty()) parseError = "没识别到明确的成员，请补全昵称和出发地"
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (e: Exception) {
+                                    parseError = readablePartyError(e, "文字解析暂不可用")
+                                } finally {
+                                    isParsing = false
+                                }
                             }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                PrimaryActionButton(
-                    text = if (isParsing) "正在识别截图…" else "选择群聊截图（仅本次识别）",
-                    enabled = !isParsing,
-                    leadingIcon = Icons.Rounded.Image,
-                    onClick = {
-                        imagePicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            if (!parseError.isNullOrBlank()) {
-                WarmPill(text = parseError!!, tone = WarmPillTone.Warn, leadingIcon = Icons.Rounded.WarningAmber)
-            }
-
-            if (drafts.isNotEmpty()) {
-                Text(
-                    text = "预览提取结果（共 ${drafts.size} 人）",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                )
-                drafts.forEachIndexed { idx, row ->
-                    DraftRowPreviewCard(
-                        row = row,
-                        onPickOrigin = { pickingIndex = idx },
-                        onRemove = { drafts = drafts.filterIndexed { i, _ -> i != idx } },
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    PrimaryActionButton(
+                        text = if (isParsing) "正在识别截图…" else "选择群聊截图（仅本次识别）",
+                        enabled = !isParsing,
+                        leadingIcon = Icons.Rounded.Image,
+                        onClick = {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                PrimaryActionButton(
-                    text = "确认加入名单（${drafts.size}人）",
-                    enabled = drafts.isNotEmpty() && drafts.all { it.originLat != null && it.originLng != null },
-                    leadingIcon = Icons.Rounded.CheckCircle,
-                    onClick = { onImported(drafts) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+
+                if (!parseError.isNullOrBlank()) {
+                    WarmPill(text = parseError!!, tone = WarmPillTone.Warn, leadingIcon = Icons.Rounded.WarningAmber)
+                }
+
+                if (drafts.isNotEmpty()) {
+                    Text(
+                        text = "预览提取结果（共 ${drafts.size} 人）",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                    )
+                    drafts.forEachIndexed { idx, row ->
+                        DraftRowPreviewCard(
+                            row = row,
+                            onPickOrigin = { pickingIndex = idx },
+                            onRemove = { drafts = drafts.filterIndexed { i, _ -> i != idx } },
+                        )
+                    }
+                    PrimaryActionButton(
+                        text = "确认加入名单（${drafts.size}人）",
+                        enabled = drafts.isNotEmpty() && drafts.all { it.originLat != null && it.originLng != null },
+                        leadingIcon = Icons.Rounded.CheckCircle,
+                        onClick = { onImported(drafts) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
             }
         }
     }
@@ -2316,6 +2263,7 @@ private fun ChatImportBottomSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PreSessionDraftConfirmDialog(
     container: AppContainer,
@@ -2323,35 +2271,94 @@ private fun PreSessionDraftConfirmDialog(
     onDismiss: () -> Unit,
     onConfirmCreateAndImport: (String, String, SessionMode, List<DraftRowState>) -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember { mutableStateOf(initial.titleSuggestion) }
     var city by remember { mutableStateOf(initial.city) }
     var mode by remember { mutableStateOf(initial.mode) }
     var rows by remember { mutableStateOf(initial.drafts) }
     var pickingIndex by remember { mutableStateOf<Int?>(null) }
+    var showCityPicker by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = BgSurface,
-        title = { Text("确认截图识别结果", style = MaterialTheme.typography.titleLarge) },
-        text = {
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = WarmOutlineVariant) },
+        modifier = Modifier.statusBarsPadding(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.88f)
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
+            GpSheetHeader(
+                title = "确认截图识别结果",
+                subtitle = "核对名称、城市与出发地后再发起聚会",
+                onDismiss = onDismiss,
+            )
+
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                OutlinedTextField(
+                GpInputField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("聚会名称") },
+                    label = "聚会名称",
+                    placeholder = "例如：周五小聚",
                     singleLine = true,
-                    colors = warmTextFieldColors(),
-                    shape = RoundedCornerShape(12.dp),
                 )
-                WarmSegmentedTwoWay(
-                    leftLabel = "只吃正餐",
-                    rightLabel = "正餐 + 续摊",
-                    selectedRight = mode == SessionMode.COMBO,
-                    onSelectRight = { mode = if (it) SessionMode.COMBO else SessionMode.DINING_ONLY },
-                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = BgSubtle,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showCityPicker = true },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = BrandPrimary, modifier = Modifier.size(18.dp))
+                            Text(city.ifBlank { "选择城市" }, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+                        }
+                        Text("切换城市", style = MaterialTheme.typography.labelMedium, color = BrandPrimary)
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("这次怎么约", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                    GpSegmentedSwitch(
+                        options = listOf("只吃顿饭", "吃完顺便玩"),
+                        selectedIndex = if (mode == SessionMode.COMBO) 1 else 0,
+                        onSelect = { idx -> mode = if (idx == 1) SessionMode.COMBO else SessionMode.DINING_ONLY },
+                    )
+                }
+
+                if (rows.isNotEmpty()) {
+                    Text(
+                        text = "识别到 ${rows.size} 位同伴",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                }
                 rows.forEachIndexed { idx, row ->
                     DraftRowPreviewCard(
                         row = row,
@@ -2360,20 +2367,27 @@ private fun PreSessionDraftConfirmDialog(
                     )
                 }
             }
-        },
-        confirmButton = {
-            PrimaryActionButton(
-                text = "确认建局并导入",
-                enabled = rows.isNotEmpty() && rows.all { it.originLat != null && it.originLng != null },
-                onClick = { onConfirmCreateAndImport(title, city, mode, rows) },
+
+            GpSheetActionBar(
+                secondaryText = "取消",
+                onSecondaryClick = onDismiss,
+                primaryText = "确认发起并导入",
+                primaryEnabled = rows.isNotEmpty() && rows.all { it.originLat != null && it.originLng != null },
+                onPrimaryClick = { onConfirmCreateAndImport(title, city, mode, rows) },
             )
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
-                Text("取消", color = TextSecondary)
-            }
-        },
-    )
+        }
+    }
+
+    if (showCityPicker) {
+        CityPickerSheet(
+            currentCity = city,
+            onSelectCity = { picked ->
+                city = picked
+                showCityPicker = false
+            },
+            onDismiss = { showCityPicker = false },
+        )
+    }
 
     pickingIndex?.let { idx ->
         val target = rows.getOrNull(idx)
@@ -2451,121 +2465,56 @@ private fun DraftRowPreviewCard(
 }
 
 @Composable
-internal fun LandmarkSearchDialog(
-    container: AppContainer,
-    city: String,
-    initialKeyword: String,
+private fun DismissibleErrorBanner(
+    message: String,
     onDismiss: () -> Unit,
-    onSelect: (GeoCandidate) -> Unit,
+    onRetry: (() -> Unit)? = null,
 ) {
-    val scope = rememberCoroutineScope()
-    var keyword by remember { mutableStateOf(initialKeyword) }
-    var results by remember { mutableStateOf<List<GeoCandidate>>(emptyList()) }
-    var isSearching by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = BgSurface,
+    val ext = GatherPointThemeTokens.extendedColors
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ext.dangerBg,
+        border = BorderStroke(1.dp, ext.dangerFg.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("搜索出发地（$city）", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = keyword,
-                        onValueChange = { keyword = it },
-                        placeholder = { Text("输入地铁站、商圈或小区") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        colors = warmTextFieldColors(),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    Button(
-                        onClick = {
-                            val kw = keyword.trim()
-                            if (kw.isBlank()) return@Button
-                            scope.launch {
-                                isSearching = true
-                                errorMsg = null
-                                try {
-                                    val deviceId = container.getOrEnsureDeviceId()
-                                    val resp = container.api.searchGeoLandmarks(
-                                        request = GeoSearchRequest(city = city, keyword = kw),
-                                        deviceId = deviceId,
-                                    )
-                                    results = resp.candidates
-                                    if (results.isEmpty()) errorMsg = "没找到匹配地点，换个关键词试试"
-                                } catch (e: Exception) {
-                                    errorMsg = readablePartyError(e, "地点搜索暂不可用")
-                                } finally {
-                                    isSearching = false
-                                }
-                            }
-                        },
-                        enabled = !isSearching,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
-                    ) {
-                        Text("搜索")
-                    }
-                }
-
-                if (isSearching) {
-                    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = BrandPrimary, modifier = Modifier.size(24.dp))
-                    }
-                }
-                if (!errorMsg.isNullOrBlank()) {
-                    Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = GatherPointThemeTokens.extendedColors.warnFg)
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    results.take(6).forEach { cand ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = BgSubtle,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSelect(cand) },
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(cand.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                Text(
-                                    "${cand.district} · ${cand.address}".trim(' ', '·'),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = ext.dangerFg,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = ext.dangerFg,
+                modifier = Modifier.weight(1f),
+            )
+            if (onRetry != null) {
                 TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .align(Alignment.End)
-                        .defaultMinSize(minHeight = 48.dp),
+                    onClick = onRetry,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 36.dp),
                 ) {
-                    Text("取消", color = TextSecondary)
+                    Text("重试", style = MaterialTheme.typography.labelMedium, color = ext.dangerFg, fontWeight = FontWeight.SemiBold)
                 }
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "关闭提示",
+                    tint = ext.dangerFg,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }
@@ -2603,28 +2552,6 @@ internal fun WarmSegmentedTwoWay(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun <T> FlowChipGrid(
-    items: List<T>,
-    chip: @Composable (T) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        items.chunked(3).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                rowItems.forEach { item ->
-                    Box(modifier = Modifier.weight(1f)) { chip(item) }
-                }
-                repeat(3 - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
             }
         }
     }
@@ -2681,7 +2608,7 @@ internal fun sourceLabel(source: ParticipantSource): String = when (source) {
 
 internal fun categoryGroupLabel(group: CategoryGroup): String = when (group) {
     CategoryGroup.DINING -> "正餐"
-    CategoryGroup.ENTERTAINMENT -> "室内续摊"
+    CategoryGroup.ENTERTAINMENT -> "饭后去处"
     CategoryGroup.LIGHT_SOCIAL -> "轻社交"
 }
 
@@ -2696,8 +2623,8 @@ private fun stageLabel(stage: JobStage): String = when (stage) {
 
 private fun statusLabel(status: String): String = when (status) {
     "COLLECTING" -> "征集中"
-    "GENERATED" -> "待定案"
-    "CONFIRMED" -> "已定案"
+    "GENERATED" -> "待确定"
+    "CONFIRMED" -> "已确定"
     "COMPLETED" -> "已结束"
     else -> "进行中"
 }
@@ -2711,6 +2638,7 @@ private fun ParticipantDraft.toDraftRowState(source: ParticipantSource): DraftRo
     travelMode = travelMode,
     budgetMax = budgetMax ?: 150,
     hardAvoidTags = hardAvoidTags,
+    preferCategories = preferCategories,
     source = source,
 )
 
@@ -2804,11 +2732,12 @@ internal suspend fun syncLocalSessionFromSummary(
 ) {
     val nowIso = OffsetDateTime.now().toString()
     withContext(Dispatchers.IO) {
+        val existingNickname = container.dao.getLocalSession(summary.sessionId)?.myNickname
         container.dao.upsertLocalSession(
             LocalSessionEntity(
                 sessionId = summary.sessionId,
                 shareCode = summary.shareCode,
-                joinUrl = summary.joinUrl,
+                joinUrl = container.resolveReachableUrl(summary.joinUrl),
                 organizerToken = organizerToken,
                 title = summary.title,
                 city = summary.city,
@@ -2819,6 +2748,7 @@ internal suspend fun syncLocalSessionFromSummary(
                 lastOpenedAt = nowIso,
                 createdAt = summary.createdAt,
                 updatedAt = summary.updatedAt,
+                myNickname = existingNickname,
             ),
         )
     }
@@ -2864,7 +2794,7 @@ internal fun readablePartyError(e: Throwable, fallback: String): String {
     return when {
         msg.contains("Unable to resolve host", ignoreCase = true) ||
             msg.contains("Failed to connect", ignoreCase = true) ->
-            "当前连不上服务器，请检查网络或顶部服务地址"
+            "当前网络连接异常，请稍后重试"
         msg.contains("timeout", ignoreCase = true) ->
             "响应超时，请稍后重试"
         msg.contains("409") ->

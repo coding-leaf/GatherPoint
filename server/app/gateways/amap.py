@@ -214,14 +214,35 @@ class AmapGateway:
         lat, lng = coords
         district = _safe_str(poi.get("adname")) or _safe_str(poi.get("cityname"))
         address = _safe_str(poi.get("address")) or district or _safe_str(poi.get("name"))
+        business = poi.get("business") if isinstance(poi.get("business"), dict) else {}
+        indoor = poi.get("indoor") if isinstance(poi.get("indoor"), dict) else {}
+        photos_raw = poi.get("photos") if isinstance(poi.get("photos"), list) else []
+        photo_urls = [
+            _safe_str(item.get("url"))
+            for item in photos_raw
+            if isinstance(item, dict) and _safe_str(item.get("url"))
+        ]
+        opentime_raw = (
+            _safe_str(business.get("opentime_today"))
+            or _safe_str(business.get("opentime_week"))
+            or None
+        )
         return {
             "poi_id": _safe_str(poi.get("id")) or None,
             "name": _safe_str(poi.get("name")),
             "address": address,
             "district": district,
+            "business_area": _safe_str(business.get("business_area")) or None,
             "gcj02_lat": lat,
             "gcj02_lng": lng,
             "typecode": _safe_str(poi.get("typecode")) or None,
+            "tel": _safe_str(business.get("tel")) or None,
+            "rating": _safe_float(business.get("rating")),
+            "avg_cost": _safe_int(business.get("cost")),
+            "photo_urls": photo_urls,
+            "opentime_raw": opentime_raw,
+            "indoor_cpid": _safe_str(indoor.get("cpid")) or None,
+            "floor_display": _safe_str(indoor.get("truefloor")) or None,
         }
 
     @staticmethod
@@ -284,12 +305,18 @@ class AmapGateway:
         city: str,
         keyword: str,
         limit: int = 5,
+        types: str | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any], list[str]]:
         """City-locked manual landmark search via Amap /v5/place/text with 30-day cache."""
         clean_city = city.strip()
         clean_keyword = keyword.strip()
+        clean_types = (types or "").strip()
         clamped_limit = max(1, min(int(limit), 5))
-        cache_key = f"{clean_city}:{_normalize_keyword(clean_keyword)}"
+        cache_key = (
+            f"{clean_city}:{_normalize_keyword(clean_keyword)}:t={clean_types}"
+            if clean_types
+            else f"{clean_city}:{_normalize_keyword(clean_keyword)}"
+        )
 
         cached = await self.db.get_geo_cache(cache_key, allow_stale=False)
         if cached.hit and isinstance(cached.value, list):
@@ -336,16 +363,16 @@ class AmapGateway:
                 )
 
             try:
-                payload = await self._get_json(
-                    "/v5/place/text",
-                    {
-                        "keywords": clean_keyword,
-                        "region": clean_city,
-                        "city_limit": "true",
-                        "page_size": "5",
-                        "show_fields": "business,indoor,photos",
-                    },
-                )
+                text_params: dict[str, str] = {
+                    "keywords": clean_keyword,
+                    "region": clean_city,
+                    "city_limit": "true",
+                    "page_size": "5",
+                    "show_fields": "business,indoor,photos",
+                }
+                if clean_types:
+                    text_params["types"] = clean_types
+                payload = await self._get_json("/v5/place/text", text_params)
             except GatewayError:
                 stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
                 if stale.hit and isinstance(stale.value, list):

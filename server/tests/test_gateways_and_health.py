@@ -413,3 +413,145 @@ def test_local_holiday_status_2026_zero_network() -> None:
     assert work_info["weekday_label"] == "周四"
     assert work_info["is_workday"] is True
     assert work_info["badge_text"]
+
+
+@pytest.mark.asyncio
+async def test_qweather_lookup_city_center_cache_suffix_and_stale_fallback(tmp_path: Path) -> None:
+    calls: list[tuple[str, dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        calls.append((request.url.path, params))
+        if request.url.path == "/geo/v2/city/lookup":
+            loc = params.get("location")
+            assert params.get("range") == "cn"
+            if loc == "安吉县":
+                return httpx.Response(
+                    200,
+                    json={
+                        "code": "200",
+                        "location": [
+                            {"name": "安吉", "id": "101210202", "lat": "30.63197", "lon": "119.68789"}
+                        ],
+                    },
+                )
+            if loc == "迪庆州":
+                return httpx.Response(200, json={"code": "404"})
+            if loc == "迪庆":
+                return httpx.Response(
+                    200,
+                    json={
+                        "code": "200",
+                        "location": [
+                            {"name": "迪庆", "id": "101291301", "lat": "27.82685", "lon": "99.70646"}
+                        ],
+                    },
+                )
+        return httpx.Response(404, json={"code": "404"})
+
+    settings = _make_settings(tmp_path, qweather_daily_limit=3, qweather_monthly_limit=3)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = QWeatherGateway(settings, db, client=client)
+
+        # 1. 14-city fast table hit -> zero upstream calls
+        hz_coords, hz_degs = await gw.lookup_city_center("杭州市")
+        assert hz_coords == (30.2741, 120.1551)
+        assert hz_degs == []
+        assert len(calls) == 0
+
+        # 2. County lookup -> hits QWeather /geo/v2/city/lookup and caches in geo_search_cache
+        aj_coords, aj_degs = await gw.lookup_city_center("安吉县")
+        assert aj_coords == (30.63197, 119.68789)
+        assert aj_degs == []
+        assert len(calls) == 1
+
+        # Second call hits SQLite cache -> zero extra network calls
+        aj_coords2, aj_degs2 = await gw.lookup_city_center("安吉县")
+        assert aj_coords2 == (30.63197, 119.68789)
+        assert aj_degs2 == []
+        assert len(calls) == 1
+
+        # 3. Admin suffix retry ("迪庆州" -> 404 -> "迪庆" -> 200)
+        dq_coords, dq_degs = await gw.lookup_city_center("迪庆州")
+        assert dq_coords == (27.82685, 99.70646)
+        assert dq_degs == []
+        assert len(calls) == 3
+
+        # Verify zero amap:search quota was consumed
+        quotas = await db.get_quota_snapshot(limits=settings.default_quota_limits())
+        amap_search = next(q for q in quotas if q["quota_bucket"] == "amap:search")
+        assert amap_search["day_call_count"] == 0
+        assert amap_search["call_count"] == 0
+
+        # 4. Expire 安吉县 cache while qweather:weather quota is now exhausted (3/3) -> stale fallback!
+        past = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
+        async with db.immediate_transaction() as conn:
+            await conn.execute(
+                "UPDATE geo_search_cache SET expires_at = ? WHERE cache_key = ?;",
+                (past, "city_center:安吉县"),
+            )
+        stale_coords, stale_degs = await gw.lookup_city_center("安吉县")
+        assert stale_coords == (30.63197, 119.68789)
+        assert "WEATHER_QUOTA_CIRCUIT_OPEN" in stale_degs
+        assert "STALE_CACHE_FALLBACK" in stale_degs
+        assert len(calls) == 3
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_amap_search_landmarks_optional_types_and_cache_isolation(tmp_path: Path) -> None:
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        calls.append(params)
+        if params.get("types") == "050000|050500":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "pois": [
+                        {
+                            "id": "B0FOOD001",
+                            "name": "外婆家(滨江店)",
+                            "address": "江汉路1515号",
+                            "adname": "滨江区",
+                            "location": "120.212100,30.208200",
+                            "typecode": "050100",
+                            "business": {"rating": "4.7", "cost": "85"},
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(200, json=_amap_v5_text_payload())
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = AmapGateway(settings, db, client=client)
+
+        plain, _, _ = await gw.search_landmarks("杭州市", "文泽路", 5)
+        assert plain[0]["poi_id"] == "B023B00001"
+        assert "types" not in calls[0]
+
+        typed, _, _ = await gw.search_landmarks("杭州市", "文泽路", 5, types="050000|050500")
+        assert typed[0]["poi_id"] == "B0FOOD001"
+        assert typed[0]["avg_cost"] == 85
+        assert calls[1].get("types") == "050000|050500"
+        assert len(calls) == 2
+
+        # Repeated typed call hits its isolated cache entry
+        typed2, meta2, _ = await gw.search_landmarks("杭州市", "文泽路", 5, types="050000|050500")
+        assert meta2["cache_hit"] is True
+        assert typed2[0]["poi_id"] == "B0FOOD001"
+        assert len(calls) == 2
+    finally:
+        await client.aclose()
+        await db.close()

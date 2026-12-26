@@ -24,7 +24,7 @@ val PARTY_QUICK_TEMPLATES: List<PartyQuickTemplate> = listOf(
         id = "friday_after_work",
         badge = "周五下班",
         title = "周五下班小聚",
-        subtitle = "晚餐 · 正餐+室内续摊",
+        subtitle = "晚餐 · 吃完顺便玩",
         timeSlot = TimeSlot.DINNER,
         mode = SessionMode.COMBO,
         presetTimeIndex = 0,
@@ -33,7 +33,7 @@ val PARTY_QUICK_TEMPLATES: List<PartyQuickTemplate> = listOf(
         id = "rainy_indoor",
         badge = "雨天室内",
         title = "周末室内桌游局",
-        subtitle = "下午茶/晚餐 · 正餐+室内续摊",
+        subtitle = "下午茶/晚餐 · 吃完顺便玩",
         timeSlot = TimeSlot.AFTERNOON_TEA,
         mode = SessionMode.COMBO,
         presetTimeIndex = 2,
@@ -42,7 +42,7 @@ val PARTY_QUICK_TEMPLATES: List<PartyQuickTemplate> = listOf(
         id = "budget_dorm",
         badge = "平价实惠",
         title = "老友平价聚餐",
-        subtitle = "晚餐 · 只吃正餐",
+        subtitle = "晚餐 · 只吃顿饭",
         timeSlot = TimeSlot.DINNER,
         mode = SessionMode.DINING_ONLY,
         presetTimeIndex = 0,
@@ -51,7 +51,7 @@ val PARTY_QUICK_TEMPLATES: List<PartyQuickTemplate> = listOf(
         id = "late_night_snack",
         badge = "深夜宵夜",
         title = "深夜宵夜小酌",
-        subtitle = "夜宵 · 只吃正餐",
+        subtitle = "夜宵 · 只吃顿饭",
         timeSlot = TimeSlot.LATE_NIGHT,
         mode = SessionMode.DINING_ONLY,
         presetTimeIndex = 0,
@@ -79,7 +79,7 @@ fun buildWeChatInviteCopy(
         appendLine("「$cleanTitle」约饭啦")
         appendLine("时间：$timeLine")
         appendLine(countLine)
-        appendLine("点下面链接 10 秒免装填表，不用下软件：")
+        appendLine("点下面链接 10 秒填好就行，不用装 App：")
         appendLine(joinUrl.trim())
         append("（若微信打不开，复制链接到手机浏览器打开即可）")
     }

@@ -19,7 +19,7 @@ from app.db.database import Database, encode_geohash
 from app.gateways import GatewayError
 from app.gateways.amap import AmapGateway
 from app.gateways.holiday import get_holiday_status
-from app.gateways.qweather import QWeatherGateway
+from app.gateways.qweather import CITY_CENTERS_FAST_TABLE, QWeatherGateway, resolve_fast_city_center
 from app.schemas.foundation import CacheMeta, DegradationCode, ErrorCode, ErrorResponse, Gcj02Point
 from app.schemas.party import TravelMode
 from app.schemas.travel_ai import (
@@ -58,22 +58,7 @@ _NEARBY_TYPECODES: dict[NearbyCategory, str] = {
     NearbyCategory.RESTROOM: "200300",
 }
 
-_CITY_CENTERS: dict[str, tuple[float, float]] = {
-    "杭州": (30.2741, 120.1551),
-    "北京": (39.9042, 116.4074),
-    "上海": (31.2304, 121.4737),
-    "广州": (23.1291, 113.2644),
-    "深圳": (22.5431, 114.0579),
-    "成都": (30.5728, 104.0668),
-    "南京": (32.0603, 118.7969),
-    "武汉": (30.5928, 114.3055),
-    "西安": (34.3416, 108.9398),
-    "重庆": (29.5630, 106.5516),
-    "苏州": (31.2989, 120.5853),
-    "长沙": (28.2282, 112.9388),
-    "天津": (39.3434, 117.3616),
-    "厦门": (24.4798, 118.0894),
-}
+_CITY_CENTERS = CITY_CENTERS_FAST_TABLE
 
 _RATE_LIMITS: dict[str, int] = {
     "briefing": 10,
@@ -155,8 +140,7 @@ def _safe_int(value: Any) -> int | None:
 
 
 def _resolve_city_center(city: str) -> tuple[float, float] | None:
-    normalized = city.strip().removesuffix("市")
-    return _CITY_CENTERS.get(normalized)
+    return resolve_fast_city_center(city)
 
 
 def _precip_level(precip_mm: float) -> int:
@@ -276,11 +260,13 @@ async def get_travel_briefing(
     degradations.extend(holiday_degs)
     holiday = HolidayInfo.model_validate(holiday_dict) if holiday_dict else None
 
-    coords: tuple[float, float] | None = (
-        (gcj02_lat, gcj02_lng)
-        if gcj02_lat is not None and gcj02_lng is not None
-        else _resolve_city_center(city)
-    )
+    qweather: QWeatherGateway = request.app.state.qweather_gateway
+    coords: tuple[float, float] | None
+    if gcj02_lat is not None and gcj02_lng is not None:
+        coords = (gcj02_lat, gcj02_lng)
+    else:
+        coords, lookup_degs = await qweather.lookup_city_center(city)
+        degradations.extend(lookup_degs)
 
     alerts: list[WeatherAlertItem] = []
     current: TravelCurrentWeather | None = None
@@ -290,10 +276,16 @@ async def get_travel_briefing(
     metas: list[dict[str, Any]] = []
 
     if coords is None:
-        degradations.append(DegradationCode.WEATHER_UNAVAILABLE_SKIPPED.value)
+        if not any(
+            d in degradations
+            for d in (
+                DegradationCode.WEATHER_QUOTA_CIRCUIT_OPEN.value,
+                DegradationCode.WEATHER_UNAVAILABLE_SKIPPED.value,
+            )
+        ):
+            degradations.append(DegradationCode.WEATHER_UNAVAILABLE_SKIPPED.value)
     else:
         lat, lng = coords
-        qweather: QWeatherGateway = request.app.state.qweather_gateway
 
         now_payload, now_meta, now_degs = await qweather.get_now(lat=lat, lng=lng, city=city)
         metas.append(now_meta)

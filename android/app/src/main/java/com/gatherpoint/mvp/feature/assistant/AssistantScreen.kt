@@ -38,6 +38,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -65,12 +67,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -96,6 +97,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
@@ -123,6 +125,9 @@ import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.DangerBg
 import com.gatherpoint.mvp.core.ui.DangerFg
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.GpChoiceChip
+import com.gatherpoint.mvp.core.ui.GpInputField
+import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
@@ -212,10 +217,11 @@ fun AssistantScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp),
         ) {
-            AssistantSegmentedControl(
+            GpSegmentedSwitch(
                 options = listOf("生活对话", "拍菜单"),
                 selectedIndex = selectedSubTab,
                 onSelect = { selectedSubTab = it },
+                compact = false,
             )
         }
 
@@ -226,50 +232,6 @@ fun AssistantScreen(
                 onJumpToPartySession = onJumpToPartySession,
             )
             else -> MenuScannerTab(container = container)
-        }
-    }
-}
-
-@Composable
-private fun AssistantSegmentedControl(
-    options: List<String>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(BgSubtle, RoundedCornerShape(999.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        options.forEachIndexed { index, label ->
-            val selected = index == selectedIndex
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 42.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(role = Role.Tab) { onSelect(index) },
-                shape = RoundedCornerShape(999.dp),
-                color = if (selected) BgSurface else Color.Transparent,
-                shadowElevation = if (selected) 2.dp else 0.dp,
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) BrandPrimary else TextSecondary,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
         }
     }
 }
@@ -304,6 +266,7 @@ private fun LifeChatSubTab(
     var showAttachSheet by remember { mutableStateOf(false) }
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingScreenshotAutoSend by rememberSaveable { mutableStateOf(false) }
     var historyNotice by remember { mutableStateOf<String?>(null) }
     var busyDraftId by remember { mutableStateOf<String?>(null) }
     var busyPoiId by remember { mutableStateOf<String?>(null) }
@@ -660,7 +623,7 @@ private fun LifeChatSubTab(
                             LocalSessionEntity(
                                 sessionId = created.session.sessionId,
                                 shareCode = created.session.shareCode,
-                                joinUrl = created.session.joinUrl,
+                                joinUrl = container.resolveReachableUrl(created.session.joinUrl),
                                 organizerToken = created.organizerToken,
                                 title = created.session.title,
                                 city = created.session.city,
@@ -745,7 +708,7 @@ private fun LifeChatSubTab(
                         LocalSessionEntity(
                             sessionId = created.session.sessionId,
                             shareCode = created.session.shareCode,
-                            joinUrl = created.session.joinUrl,
+                            joinUrl = container.resolveReachableUrl(created.session.joinUrl),
                             organizerToken = created.organizerToken,
                             title = created.session.title,
                             city = created.session.city,
@@ -762,7 +725,7 @@ private fun LifeChatSubTab(
                 container.setActiveSession(created.session.sessionId)
                 created.session.sessionId
             }.onSuccess { sessionId ->
-                Toast.makeText(context, "已创建聚会，正在前往聚点", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "已发起聚会，正在打开", Toast.LENGTH_SHORT).show()
                 onJumpToPartySession(sessionId)
             }.onFailure { err ->
                 Toast.makeText(context, friendlyErrorMessage(err), Toast.LENGTH_LONG).show()
@@ -848,6 +811,8 @@ private fun LifeChatSubTab(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
+        val shouldAutoSendScreenshot = pendingScreenshotAutoSend
+        pendingScreenshotAutoSend = false
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             isEncodingImage = true
@@ -856,11 +821,19 @@ private fun LifeChatSubTab(
                     EphemeralImageEncoder.encodeUriToJpegBytes(context.contentResolver, uri)
                 }
             }.onSuccess { bytes ->
-                attachedImageBytes = bytes
-                attachedImageBitmap = withContext(Dispatchers.Default) {
-                    decodePreviewInMemory(bytes)
+                if (shouldAutoSendScreenshot) {
+                    isEncodingImage = false
+                    sendChatMessage(
+                        promptOverride = "帮我识别这张群聊截图并生成聚会提议",
+                        imageBytesOverride = bytes,
+                    )
+                } else {
+                    attachedImageBytes = bytes
+                    attachedImageBitmap = withContext(Dispatchers.Default) {
+                        decodePreviewInMemory(bytes)
+                    }
+                    historyNotice = null
                 }
-                historyNotice = null
             }.onFailure { err ->
                 Toast.makeText(
                     context,
@@ -980,7 +953,7 @@ private fun LifeChatSubTab(
                         city = lastCity,
                         onSendQuickPrompt = { prompt -> sendChatMessage(promptOverride = prompt) },
                         onPickChatScreenshot = {
-                            inputText = "帮我识别这张群聊截图并生成聚会草案"
+                            pendingScreenshotAutoSend = true
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                             )
@@ -994,7 +967,7 @@ private fun LifeChatSubTab(
                         city = lastCity,
                         onSendQuickPrompt = { prompt -> sendChatMessage(promptOverride = prompt) },
                         onPickChatScreenshot = {
-                            inputText = "帮我识别这张群聊截图并生成聚会草案"
+                            pendingScreenshotAutoSend = true
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                             )
@@ -1092,7 +1065,7 @@ private fun LifeChatSubTab(
                             )
                         }
                         Text(
-                            text = "已附 1 张图 · 仅本次问答使用，不留存",
+                            text = "照片仅用于本次识别，不会保存",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextPrimary,
                             maxLines = 1,
@@ -1138,35 +1111,25 @@ private fun LifeChatSubTab(
                     }
                 }
 
-                OutlinedTextField(
+                val hasContent = inputText.isNotBlank() || attachedImageBytes != null
+                GpInputField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = {
-                        Text(
-                            text = "问天气、找店或贴群聊…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary),
+                    placeholder = "问天气、找店或贴群聊…",
                     singleLine = false,
                     maxLines = 3,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = BgSubtle,
-                        unfocusedContainerColor = BgSubtle,
-                        focusedBorderColor = BrandPrimary,
-                        unfocusedBorderColor = Color.Transparent,
-                        cursorColor = BrandPrimary,
+                    showClearButton = false,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (hasContent && !isStreaming && !isEncodingImage) {
+                                sendChatMessage()
+                            }
+                        },
                     ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp),
+                    modifier = Modifier.weight(1f),
                 )
 
-                val hasContent = inputText.isNotBlank() || attachedImageBytes != null
                 if (hasContent) {
                     Surface(
                         modifier = Modifier
@@ -1282,7 +1245,7 @@ private fun LifeChatSubTab(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "直接拍门头、菜品或现场环境，原图不留存",
+                                text = "拍门头、菜品或现场，照片仅用于本次识别，不会保存",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                             )
@@ -1298,6 +1261,7 @@ private fun LifeChatSubTab(
                 PorcelainCard(
                     onClick = {
                         showAttachSheet = false
+                        pendingScreenshotAutoSend = false
                         photoPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                         )
@@ -1451,7 +1415,7 @@ private fun EmptyChatCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "查${activeCity}实时天气、真实好店，或直接传群聊截图生成草案。",
+                        text = "查${activeCity}天气与真实好店，或传群聊截图自动生成聚会提议。",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                     )
@@ -1469,7 +1433,7 @@ private fun EmptyChatCard(
                 AssistantToolGridCard(
                     icon = Icons.Rounded.Restaurant,
                     title = "今天去哪吃",
-                    subtitle = "查${activeCity}天气与口碑聚餐店",
+                    subtitle = "查天气与高口碑好店",
                     onClick = {
                         onSendQuickPrompt("今天在${activeCity}去哪吃？帮我查实时天气并推荐真实高口碑聚餐好店")
                     },
@@ -1480,7 +1444,7 @@ private fun EmptyChatCard(
                 AssistantToolGridCard(
                     icon = Icons.Rounded.RestaurantMenu,
                     title = "预算配菜参谋",
-                    subtitle = "按人数预算给不踩雷搭配",
+                    subtitle = "按人数预算给搭配",
                     onClick = {
                         onSendQuickPrompt("在${activeCity}4个人聚餐，人均120元左右，帮我给一套不踩雷的点菜搭配思路")
                     },
@@ -1497,8 +1461,8 @@ private fun EmptyChatCard(
             ) {
                 AssistantToolGridCard(
                     icon = Icons.Rounded.AddPhotoAlternate,
-                    title = "群聊截图建局",
-                    subtitle = "选微信截图一键出草案卡",
+                    title = "截图发起聚会",
+                    subtitle = "选微信截图出提议",
                     onClick = onPickChatScreenshot,
                     highlight = true,
                     modifier = Modifier
@@ -1508,9 +1472,9 @@ private fun EmptyChatCard(
                 AssistantToolGridCard(
                     icon = Icons.Rounded.Umbrella,
                     title = "雨天室内去处",
-                    subtitle = "避雨餐厅与桌游咖啡续摊",
+                    subtitle = "避雨餐厅与玩乐去处",
                     onClick = {
-                        onSendQuickPrompt("${activeCity}雨天适合聚会的室内去处，推荐避雨餐厅和桌游或咖啡续摊")
+                        onSendQuickPrompt("${activeCity}雨天适合聚会的室内去处，推荐避雨餐厅和吃完顺便玩的桌游或咖啡")
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -1574,7 +1538,7 @@ private fun AssistantToolGridCard(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -1595,48 +1559,26 @@ private fun QuickPromptsRow(
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        QuickPromptChip(
+        GpChoiceChip(
             text = "今天在${activeCity}去哪吃",
+            selected = false,
             onClick = { onSendQuickPrompt("今天在${activeCity}去哪吃？帮我查实时天气并推荐真实高口碑聚餐好店") },
+            unselectedContainerColor = BgSurface,
+            cornerRadius = 999.dp,
         )
-        QuickPromptChip(
-            text = "传群聊截图生成草案",
+        GpChoiceChip(
+            text = "截图发起聚会",
+            selected = true,
             onClick = onPickChatScreenshot,
-            highlight = true,
+            cornerRadius = 999.dp,
         )
-        QuickPromptChip(
+        GpChoiceChip(
             text = "雨天室内去处",
-            onClick = { onSendQuickPrompt("${activeCity}雨天适合聚会的室内去处，推荐避雨餐厅和桌游或咖啡续摊") },
+            selected = false,
+            onClick = { onSendQuickPrompt("${activeCity}雨天适合聚会的室内去处，推荐避雨餐厅和吃完顺便玩的桌游或咖啡") },
+            unselectedContainerColor = BgSurface,
+            cornerRadius = 999.dp,
         )
-    }
-}
-
-@Composable
-private fun QuickPromptChip(
-    text: String,
-    onClick: () -> Unit,
-    highlight: Boolean = false,
-) {
-    Surface(
-        modifier = Modifier
-            .defaultMinSize(minHeight = 40.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(role = Role.Button, onClick = onClick),
-        shape = RoundedCornerShape(999.dp),
-        color = if (highlight) BrandTint else BgSurface,
-        shadowElevation = 1.dp,
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (highlight) BrandPrimary else TextSecondary,
-                maxLines = 1,
-            )
-        }
     }
 }
 
@@ -1932,17 +1874,30 @@ private fun AssistantChatCard(
             }
         }
 
-        // Real clickable POI cards
+        // Compact grouped real POI list (zero bloat, zero "人均待定" noise)
         if (msg.poiCards.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                msg.poiCards.forEach { poi ->
-                    AssistantPoiCard(
-                        poi = poi,
-                        isCreatingParty = busyPoiId == poi.poiId,
-                        onNavigate = { onNavigatePoi(poi) },
-                        onStartParty = { onStartPartyFromPoi(poi) },
-                    )
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = BgCanvas,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    msg.poiCards.forEachIndexed { index, poi ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = GatherPointThemeTokens.extendedColors.dividerSubtle,
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            )
+                        }
+                        AssistantPoiRow(
+                            poi = poi,
+                            isCreatingParty = busyPoiId == poi.poiId,
+                            onNavigate = { onNavigatePoi(poi) },
+                            onStartParty = { onStartPartyFromPoi(poi) },
+                        )
+                    }
                 }
             }
         }
@@ -1962,111 +1917,158 @@ private fun AssistantChatCard(
 }
 
 @Composable
-private fun AssistantPoiCard(
+private fun AssistantPoiRow(
     poi: PoiDetail,
     isCreatingParty: Boolean,
     onNavigate: () -> Unit,
     onStartParty: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = BgCanvas,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val photoUrl = poi.photoUrls.firstOrNull()?.takeIf { it.isNotBlank() }
-                if (photoUrl != null) {
-                    SubcomposeAsyncImage(
-                        model = photoUrl,
-                        contentDescription = poi.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                        loading = {
-                            MissingPhotoPlaceholder(icon = Icons.Rounded.Restaurant, size = 56.dp)
-                        },
-                        error = {
-                            MissingPhotoPlaceholder(icon = Icons.Rounded.Restaurant, size = 56.dp)
-                        },
-                    )
-                } else {
-                    MissingPhotoPlaceholder(icon = Icons.Rounded.Restaurant, size = 56.dp)
-                }
+    val validCost = poi.costDisplay
+        .trim()
+        .takeIf { it.isNotBlank() && !it.contains("待定") && !it.contains("未知") && poi.avgCost != null }
+    val addressText = poi.address.ifBlank { poi.businessArea.orEmpty() }.trim()
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = poi.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (poi.rating != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Star,
-                                    contentDescription = null,
-                                    tint = BrandPrimary,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = String.format(Locale.US, "%.1f", poi.rating),
-                                    style = MaterialTheme.typography.labelMedium.tabularNums(),
-                                    color = TextPrimary,
-                                )
-                            }
-                        }
-                        Text(
-                            text = poi.costDisplay.ifBlank { "人均待定" },
-                            style = MaterialTheme.typography.labelMedium.tabularNums(),
-                            color = if (poi.avgCost == null) TextMuted else TextSecondary,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val photoUrl = poi.photoUrls.firstOrNull()?.takeIf { it.isNotBlank() }
+            if (photoUrl != null) {
+                SubcomposeAsyncImage(
+                    model = photoUrl,
+                    contentDescription = poi.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                    loading = {
+                        MissingPhotoPlaceholder(
+                            icon = Icons.Rounded.Restaurant,
+                            size = 40.dp,
+                            cornerRadius = 10.dp,
+                            iconSize = 18.dp,
                         )
+                    },
+                    error = {
+                        MissingPhotoPlaceholder(
+                            icon = Icons.Rounded.Restaurant,
+                            size = 40.dp,
+                            cornerRadius = 10.dp,
+                            iconSize = 18.dp,
+                        )
+                    },
+                )
+            } else {
+                MissingPhotoPlaceholder(
+                    icon = Icons.Rounded.Restaurant,
+                    size = 40.dp,
+                    cornerRadius = 10.dp,
+                    iconSize = 18.dp,
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = poi.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val metaParts = buildList {
+                    if (poi.rating != null) {
+                        add(String.format(Locale.US, "★ %.1f", poi.rating))
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+                    if (validCost != null) {
+                        add(validCost)
+                    }
+                    if (addressText.isNotBlank()) {
+                        add(addressText)
+                    }
+                }
+                if (metaParts.isNotEmpty()) {
                     Text(
-                        text = poi.address.ifBlank { poi.businessArea.orEmpty() },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
+                        text = metaParts.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall.tabularNums(),
+                        color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = BgSurface,
+                border = BorderStroke(0.8.dp, Color(0xFFE2DBD0)),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 32.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(role = Role.Button, onClick = onNavigate),
             ) {
-                SecondaryActionButton(
-                    text = "高德导航",
-                    onClick = onNavigate,
-                    leadingIcon = Icons.Rounded.Navigation,
-                    modifier = Modifier.weight(1f),
-                )
-                PrimaryActionButton(
-                    text = if (isCreatingParty) "创建中…" else "转入聚点开局",
-                    enabled = !isCreatingParty,
-                    onClick = onStartParty,
-                    leadingIcon = Icons.Rounded.Groups,
-                    modifier = Modifier.weight(1.25f),
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Navigation,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "导航",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = BrandTint,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 32.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(enabled = !isCreatingParty, role = Role.Button, onClick = onStartParty),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Groups,
+                        contentDescription = null,
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (isCreatingParty) "发起中…" else "约这里",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = BrandPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -2096,7 +2098,7 @@ private fun SessionDraftConfirmCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 WarmPill(
-                    text = if (confirmedSessionId != null) "已创建聚会" else "待确认聚会草案",
+                    text = if (confirmedSessionId != null) "已发起聚会" else "聚会提议",
                     tone = if (confirmedSessionId != null) WarmPillTone.Safe else WarmPillTone.Warn,
                 )
                 Text(
@@ -2118,8 +2120,8 @@ private fun SessionDraftConfirmCard(
             ) {
                 WarmPill(
                     text = when (draft.mode) {
-                        SessionMode.DINING_ONLY -> "只吃正餐"
-                        SessionMode.COMBO, null -> "正餐 + 室内续摊"
+                        SessionMode.DINING_ONLY -> "只吃顿饭"
+                        SessionMode.COMBO, null -> "吃完顺便玩"
                     },
                     tone = WarmPillTone.Subtle,
                 )
@@ -2152,13 +2154,13 @@ private fun SessionDraftConfirmCard(
 
             if (confirmedSessionId != null) {
                 PrimaryActionButton(
-                    text = "进入聚点查看",
+                    text = "查看这场聚会",
                     onClick = { onOpenSession(confirmedSessionId) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
                 PrimaryActionButton(
-                    text = if (isSubmitting) "正在创建聚会…" else "确认创建并进入聚点",
+                    text = if (isSubmitting) "正在发起聚会…" else "确认发起聚会",
                     enabled = !isSubmitting,
                     onClick = onConfirm,
                     modifier = Modifier.fillMaxWidth(),
@@ -2170,10 +2172,12 @@ private fun SessionDraftConfirmCard(
 
 @Composable
 private fun DraftParticipantRow(participant: ParticipantDraft) {
-    val originDisplay = (participant.originName ?: participant.originText).orEmpty()
-        .ifBlank { "出发地待补" }
+    val originDisplay = (participant.originName ?: participant.originText).orEmpty().trim()
     val missingCoords = participant.originGcj02Lat == null || participant.originGcj02Lng == null
-    val budgetText = participant.budgetMax?.let { "≤¥$it" } ?: "预算待定"
+    val metaLine = buildList {
+        add(travelModeLabel(participant.travelMode))
+        participant.budgetMax?.let { add("≤¥$it") }
+    }.joinToString(" · ")
     val avoidText = participant.hardAvoidTags.map(::hardAvoidLabel).joinToString(" / ")
 
     Surface(
@@ -2196,31 +2200,33 @@ private fun DraftParticipantRow(participant: ParticipantDraft) {
                     color = TextPrimary,
                 )
                 Text(
-                    text = "${travelModeLabel(participant.travelMode)} · $budgetText",
+                    text = metaLine,
                     style = MaterialTheme.typography.labelMedium.tabularNums(),
                     color = TextSecondary,
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = originDisplay,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (missingCoords) TextMuted else TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (missingCoords) {
-                    Spacer(modifier = Modifier.width(6.dp))
+            if (originDisplay.isNotBlank() || missingCoords) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = "待补出发地",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = BrandPrimary,
+                        text = originDisplay.ifBlank { "出发地待补充" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (missingCoords) TextMuted else TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (missingCoords && originDisplay.isNotBlank()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "待补定位",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BrandPrimary,
+                        )
+                    }
                 }
             }
             if (avoidText.isNotBlank()) {

@@ -105,7 +105,7 @@ _ASSISTANT_TEXT_SYSTEM_PROMPT = """你是聚点（GatherPoint）的本地生活�
 {
   "answer": "简洁、务实、可直接行动的中文回复（不超过 300 字；无黑话，不出现 GCJ-02/LangGraph/SQLite/Room 等工程词）",
   "create_session_draft": false,
-  "draft_title": "若需要建局/改局草案填简短标题，否则null",
+  "draft_title": "若需要发起或调整聚会提议填简短标题，否则null",
   "draft_mode": "DINING_ONLY|COMBO|null",
   "draft_participants": []
 }
@@ -122,7 +122,7 @@ _ASSISTANT_VISION_SYSTEM_PROMPT = """你是聚点（GatherPoint）的本地生�
   "image_summary": "一句话客观概括图片关键内容（不超过 80 字）",
   "answer": "简洁、务实、可直接行动的中文回复（不超过 320 字；无黑话）",
   "create_session_draft": false,
-  "draft_title": "仅当图片为群聊截图或用户明确要建局/改局时填写简短标题，否则null",
+  "draft_title": "仅当图片为群聊截图或用户明确要发起或调整聚会时填写简短标题，否则null",
   "draft_mode": "DINING_ONLY|COMBO|null",
   "draft_participants": [
     {
@@ -137,7 +137,7 @@ _ASSISTANT_VISION_SYSTEM_PROMPT = """你是聚点（GatherPoint）的本地生�
 }
 硬规则：
 1. 严禁虚构图中未出现的门店、菜价或人员。缺价须说“待核实”。
-2. 若图片是微信群聊截图，设 create_session_draft=true 并提取 draft_participants（最多 8 人），提示用户确认后再创建聚会局。
+2. 若图片是微信群聊截图，设 create_session_draft=true 并提取 draft_participants（最多 8 人），提示用户确认后再创建聚会。
 3. 绝不声称已自动修改或创建聚会。"""
 
 
@@ -427,8 +427,11 @@ class AssistantService:
             degs_out.extend(d.value for d in w_degs)
 
         if state.get("wants_commute"):
-            origin = (lat, lng) if (lat is not None and lng is not None) else resolve_city_center(city)
-            dest = resolve_city_center(city)
+            city_center = resolve_city_center(city)
+            if city_center is None:
+                city_center, _ = await self.qweather.lookup_city_center(city)
+            origin = (lat, lng) if (lat is not None and lng is not None) else city_center
+            dest = city_center
             if origin is not None and dest is not None:
                 if origin == dest:
                     dest = (dest[0] + 0.015, dest[1] + 0.015)

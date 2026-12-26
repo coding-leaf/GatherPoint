@@ -8,12 +8,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,19 +30,18 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DirectionsTransit
@@ -50,8 +49,6 @@ import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.ElectricBike
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.EvStation
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -61,7 +58,6 @@ import androidx.compose.material.icons.rounded.LocalPharmacy
 import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Refresh
@@ -69,9 +65,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Wc
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.AlertDialog
@@ -80,8 +74,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -99,17 +91,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.gatherpoint.mvp.core.database.TravelBriefingCacheEntity
@@ -136,11 +131,15 @@ import com.gatherpoint.mvp.core.network.WeatherAlertItem
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BrandPressed
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.CityPickerSheet
 import com.gatherpoint.mvp.core.ui.DangerBg
 import com.gatherpoint.mvp.core.ui.DangerFg
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.GpChoiceChip
+import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
 import com.gatherpoint.mvp.core.ui.MapPickerDialog
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
@@ -159,19 +158,22 @@ import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
-import com.gatherpoint.mvp.core.ui.WarmOutlineVariant
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
-import com.gatherpoint.mvp.core.ui.WarnBg
 import com.gatherpoint.mvp.core.ui.WarnFg
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.core.ui.toSavedQuickPlace
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+import retrofit2.HttpException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -180,19 +182,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
-
-private val COMMON_CITIES = listOf(
-    "杭州市",
-    "上海市",
-    "北京市",
-    "深圳市",
-    "广州市",
-    "成都市",
-    "南京市",
-    "苏州市",
-    "武汉市",
-    "西安市",
-)
 
 private val HOUR_MINUTE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -222,10 +211,12 @@ fun TravelScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val city by container.lastCity.collectAsState()
+    val prefsLoaded by container.prefsLoaded.collectAsState()
+    val connectionRecoveryEpoch by container.connectionRecoveryEpoch.collectAsState()
 
-    // Briefing & real local cache state
+    // Briefing & local cache state
     var briefing by remember { mutableStateOf<TravelBriefingResponse?>(null) }
-    var isBriefingLoading by remember { mutableStateOf(false) }
+    var isBriefingLoading by remember { mutableStateOf(true) }
     var isUsingCachedBriefing by remember { mutableStateOf(false) }
     var cachedTimeText by remember { mutableStateOf("") }
     var briefingError by remember { mutableStateOf<String?>(null) }
@@ -233,21 +224,19 @@ fun TravelScreen(
     var isIndicesExpanded by remember { mutableStateOf(false) }
     var activeAlertDialog by remember { mutableStateOf<WeatherAlertItem?>(null) }
 
-    // City selector dialog state
-    var showCityDialog by remember { mutableStateOf(false) }
+    // Shared national city picker sheet
+    var showCityPicker by remember { mutableStateOf(false) }
 
     // Origin / destination commute comparison state
     var originPlace by remember { mutableStateOf<GeoCandidate?>(null) }
     var destinationPlace by remember { mutableStateOf<GeoCandidate?>(null) }
     var activeLandmarkTarget by remember { mutableStateOf<LandmarkPickerTarget?>(null) }
     var mapPickerTarget by remember { mutableStateOf<LandmarkPickerTarget?>(null) }
-    var pendingSearchKeyword by remember { mutableStateOf("") }
-    var pendingAutoSearch by remember { mutableStateOf(false) }
     var commuteResult by remember { mutableStateOf<TravelCommuteResponse?>(null) }
     var isCommuteLoading by remember { mutableStateOf(false) }
     var commuteError by remember { mutableStateOf<String?>(null) }
 
-    // Saved quick places (家 / 公司 / 学校) & recent searches (real local persistence)
+    // Saved quick places (家 / 公司 / 学校) & recent searches
     val quickPlacesStore = remember(context) { QuickPlacesStore(context) }
     var pinnedQuickPlaces by remember(quickPlacesStore) {
         mutableStateOf(quickPlacesStore.loadPinnedPlaces())
@@ -261,19 +250,112 @@ fun TravelScreen(
 
     // Runtime location state (real GPS/Network/Fused only — never fake coords)
     var hasRequestedLocationOnce by rememberSaveable { mutableStateOf(false) }
+    var lastGpsCity by rememberSaveable { mutableStateOf<String?>(null) }
+    var hasManuallySelectedCity by rememberSaveable { mutableStateOf(false) }
+    var pendingLocateAllowSwitchCity by remember { mutableStateOf(true) }
     var isLocating by remember { mutableStateOf(false) }
-    var isLocationDenied by remember { mutableStateOf(false) }
-    var locationHint by remember { mutableStateOf<String?>(null) }
+    var locationFailed by remember { mutableStateOf(false) }
     var skipNextCityReset by remember { mutableStateOf(false) }
 
     // Dual-anchor nearby facilities state (lazy on-tap fetch)
     var nearbyAnchorType by remember { mutableStateOf(NearbyAnchorType.CURRENT_LOCATION) }
     var selectedNearbyCategory by remember { mutableStateOf<NearbyCategory?>(null) }
+    var pendingNearbyCategory by remember { mutableStateOf<Pair<NearbyAnchorType, NearbyCategory>?>(null) }
     var isNearbyLoading by remember { mutableStateOf(false) }
     var nearbyError by remember { mutableStateOf<String?>(null) }
     var nearbyResult by remember { mutableStateOf<TravelNearbyResponse?>(null) }
     val nearbySessionCache = remember { mutableStateMapOf<String, TravelNearbyResponse>() }
     var showAllNearby by remember { mutableStateOf(false) }
+
+    fun activeAnchorPlace(anchorType: NearbyAnchorType): GeoCandidate? {
+        return when (anchorType) {
+            NearbyAnchorType.DESTINATION -> destinationPlace
+            NearbyAnchorType.CURRENT_LOCATION -> originPlace
+        }
+    }
+
+    fun fetchNearbyFor(
+        anchorType: NearbyAnchorType,
+        category: NearbyCategory,
+        anchorOverride: GeoCandidate? = null,
+    ) {
+        val anchor = anchorOverride ?: activeAnchorPlace(anchorType) ?: return
+        val key = "${city}|${anchorType.name}|${formatCoordKey(anchor.gcj02Lat)},${formatCoordKey(anchor.gcj02Lng)}|${category.name}"
+        val cached = nearbySessionCache[key]
+        if (cached != null) {
+            nearbyResult = cached
+            nearbyError = null
+            isNearbyLoading = false
+            return
+        }
+
+        scope.launch {
+            isNearbyLoading = true
+            nearbyError = null
+            showAllNearby = false
+            try {
+                val deviceId = container.getOrEnsureDeviceId()
+                val resp = container.api.searchNearbyFacilities(
+                    request = TravelNearbyRequest(
+                        city = city,
+                        anchorType = anchorType,
+                        anchor = Gcj02Point(anchor.gcj02Lat, anchor.gcj02Lng),
+                        anchorName = anchor.name,
+                        category = category,
+                        radiusMeters = 1500,
+                        limit = 5,
+                    ),
+                    deviceId = deviceId,
+                )
+                nearbySessionCache[key] = resp
+                if (selectedNearbyCategory == category && nearbyAnchorType == anchorType) {
+                    nearbyResult = resp
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                if (selectedNearbyCategory == category && nearbyAnchorType == anchorType) {
+                    nearbyError = readableTravelError(err, "周边查询暂不可用，请重试")
+                }
+            } finally {
+                if (selectedNearbyCategory == category && nearbyAnchorType == anchorType) {
+                    isNearbyLoading = false
+                }
+            }
+        }
+    }
+
+    fun requestCommuteCompare(
+        originOverride: GeoCandidate? = null,
+        destOverride: GeoCandidate? = null,
+    ) {
+        val origin = originOverride ?: originPlace ?: return
+        val dest = destOverride ?: destinationPlace ?: return
+        scope.launch {
+            isCommuteLoading = true
+            commuteError = null
+            try {
+                val deviceId = container.getOrEnsureDeviceId()
+                val result = container.api.compareCommuteOptions(
+                    deviceId = deviceId,
+                    request = TravelCommuteRequest(
+                        city = city,
+                        origin = Gcj02Point(origin.gcj02Lat, origin.gcj02Lng),
+                        originName = origin.name,
+                        destination = Gcj02Point(dest.gcj02Lat, dest.gcj02Lng),
+                        destinationName = dest.name,
+                    ),
+                )
+                commuteResult = result
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                commuteError = readableTravelError(err, "暂时无法计算路线与估价，请稍后重试")
+            } finally {
+                isCommuteLoading = false
+            }
+        }
+    }
 
     // Reset city-scoped selections when switching cities manually
     var previousCity by remember { mutableStateOf(city) }
@@ -286,6 +368,7 @@ fun TravelScreen(
                 commuteResult = null
                 commuteError = null
                 selectedNearbyCategory = null
+                pendingNearbyCategory = null
                 nearbyResult = null
                 nearbyError = null
                 showAllNearby = false
@@ -295,6 +378,7 @@ fun TravelScreen(
                 commuteResult = null
                 commuteError = null
                 selectedNearbyCategory = null
+                pendingNearbyCategory = null
                 nearbyResult = null
                 nearbyError = null
                 nearbyAnchorType = NearbyAnchorType.CURRENT_LOCATION
@@ -303,7 +387,7 @@ fun TravelScreen(
         }
     }
 
-    suspend fun fetchAndApplyCurrentLocation() {
+    suspend fun fetchAndApplyCurrentLocation(allowSwitchCity: Boolean) {
         isLocating = true
         val fetched = LocationHelper.fetchCurrentLocation(
             context = context,
@@ -313,11 +397,23 @@ fun TravelScreen(
         val lat = fetched.gcj02Lat
         val lng = fetched.gcj02Lng
         if (fetched.isFromRealLocation && lat != null && lng != null) {
-            isLocationDenied = false
-            locationHint = null
-            val detectedCity = fetched.detectedCity?.takeIf { it.isNotBlank() }
+            locationFailed = false
+            val detectedCity = fetched.detectedCity?.takeIf { it.isNotBlank() }?.let(LocationHelper::ensureCitySuffix)
+            if (detectedCity != null) {
+                lastGpsCity = detectedCity
+            }
+            val isDifferentCity = detectedCity != null && normalizeCityKey(detectedCity) != normalizeCityKey(city)
+            if (isDifferentCity && !allowSwitchCity) {
+                val pendingNearby = pendingNearbyCategory
+                if (pendingNearby != null && pendingNearby.first == NearbyAnchorType.CURRENT_LOCATION) {
+                    nearbyError = null
+                    activeLandmarkTarget = LandmarkPickerTarget.ORIGIN
+                }
+                return
+            }
+
             val resolvedName = fetched.displayName.ifBlank { "当前位置" }
-            originPlace = GeoCandidate(
+            val resolvedOrigin = GeoCandidate(
                 poiId = null,
                 name = resolvedName,
                 address = detectedCity ?: city,
@@ -325,21 +421,35 @@ fun TravelScreen(
                 gcj02Lat = lat,
                 gcj02Lng = lng,
             )
+            originPlace = resolvedOrigin
             commuteResult = null
             commuteError = null
-            if (detectedCity != null && detectedCity != city) {
+            if (allowSwitchCity) {
+                hasManuallySelectedCity = false
+            }
+
+            val pendingNearby = pendingNearbyCategory
+            if (pendingNearby != null && pendingNearby.first == NearbyAnchorType.CURRENT_LOCATION) {
+                pendingNearbyCategory = null
+                nearbyAnchorType = NearbyAnchorType.CURRENT_LOCATION
+                selectedNearbyCategory = pendingNearby.second
+                fetchNearbyFor(NearbyAnchorType.CURRENT_LOCATION, pendingNearby.second, resolvedOrigin)
+            } else if (nearbyAnchorType == NearbyAnchorType.CURRENT_LOCATION && selectedNearbyCategory != null) {
+                fetchNearbyFor(NearbyAnchorType.CURRENT_LOCATION, selectedNearbyCategory!!, resolvedOrigin)
+            }
+
+            if (isDifferentCity && allowSwitchCity) {
                 skipNextCityReset = true
-                container.setLastCity(detectedCity)
+                container.setLastCity(detectedCity!!)
             } else {
                 refreshTrigger += 1
             }
         } else {
-            val isPermissionIssue = !LocationHelper.hasLocationPermission(context)
-            isLocationDenied = isPermissionIssue
-            locationHint = if (isPermissionIssue) {
-                "未授予定位权限，可点此重新授权、手动搜索或地图选点"
-            } else {
-                fetched.fallbackReason ?: "暂时无法获取定位，请手动搜索或地图选点"
+            locationFailed = true
+            val pendingNearby = pendingNearbyCategory
+            if (pendingNearby != null && pendingNearby.first == NearbyAnchorType.CURRENT_LOCATION) {
+                pendingNearbyCategory = null
+                nearbyError = "未获取到定位，请先选出发地"
             }
         }
     }
@@ -350,26 +460,30 @@ fun TravelScreen(
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            isLocationDenied = false
-            locationHint = null
+            locationFailed = false
             scope.launch {
-                fetchAndApplyCurrentLocation()
+                fetchAndApplyCurrentLocation(allowSwitchCity = pendingLocateAllowSwitchCity)
             }
         } else {
+            locationFailed = true
+            val pendingNearby = pendingNearbyCategory
+            if (pendingNearby != null && pendingNearby.first == NearbyAnchorType.CURRENT_LOCATION) {
+                pendingNearbyCategory = null
+                nearbyError = "未授予定位权限，请先选出发地"
+            }
             val fallback = LocationHelper.resolvePermissionDeniedFallback(city)
-            isLocationDenied = true
-            locationHint = "未授予定位权限，可点此重新授权、手动搜索或地图选点"
             if (fallback.detectedCity != null && fallback.detectedCity != city) {
                 refreshTrigger += 1
             }
         }
     }
 
-    fun requestOrFetchCurrentLocation() {
+    fun requestOrFetchCurrentLocation(allowSwitchCity: Boolean = true) {
         if (isLocating) return
+        pendingLocateAllowSwitchCity = allowSwitchCity
         if (LocationHelper.hasLocationPermission(context)) {
             scope.launch {
-                fetchAndApplyCurrentLocation()
+                fetchAndApplyCurrentLocation(allowSwitchCity = allowSwitchCity)
             }
         } else {
             locationPermissionLauncher.launch(
@@ -381,13 +495,28 @@ fun TravelScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    fun handleMissingOriginForNearby(cat: NearbyCategory) {
+        val isBrowsingOtherCity =
+            (lastGpsCity != null && normalizeCityKey(lastGpsCity!!) != normalizeCityKey(city)) ||
+                hasManuallySelectedCity
+        pendingNearbyCategory = NearbyAnchorType.CURRENT_LOCATION to cat
+        nearbyError = null
+        if (isBrowsingOtherCity) {
+            activeLandmarkTarget = LandmarkPickerTarget.ORIGIN
+        } else {
+            requestOrFetchCurrentLocation(allowSwitchCity = false)
+        }
+    }
+
+    LaunchedEffect(prefsLoaded) {
+        if (!prefsLoaded) return@LaunchedEffect
         if (LocationHelper.hasLocationPermission(context)) {
             if (originPlace == null) {
-                fetchAndApplyCurrentLocation()
+                fetchAndApplyCurrentLocation(allowSwitchCity = true)
             }
         } else if (!hasRequestedLocationOnce) {
             hasRequestedLocationOnce = true
+            pendingLocateAllowSwitchCity = true
             locationPermissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -395,13 +524,13 @@ fun TravelScreen(
                 ),
             )
         } else {
-            isLocationDenied = true
-            locationHint = "未授予定位权限，可点此重新授权、手动搜索或地图选点"
+            locationFailed = true
         }
     }
 
-    // Load briefing with real-cache replay (Room persistence, zero fake weather)
-    LaunchedEffect(city, refreshTrigger) {
+    // Load briefing after DataStore prefs load; also auto-refresh on connection recovery / URL change
+    LaunchedEffect(prefsLoaded, city, refreshTrigger, connectionRecoveryEpoch) {
+        if (!prefsLoaded) return@LaunchedEffect
         val cacheKey = "travel_briefing:${city.trim()}"
         isBriefingLoading = true
         briefingError = null
@@ -448,7 +577,7 @@ fun TravelScreen(
             briefingError = null
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
             val fallbackEntity = withContext(Dispatchers.IO) {
                 container.dao.getLatestTravelBriefing(cacheKey)
             }
@@ -465,101 +594,10 @@ fun TravelScreen(
                 briefing = null
                 isUsingCachedBriefing = false
                 cachedTimeText = ""
-                briefingError = "暂无法获取天气与出行提示，请检查网络或服务连接后重试"
+                briefingError = readableTravelError(err, "暂无法获取天气，请稍后重试")
             }
         } finally {
             isBriefingLoading = false
-        }
-    }
-
-    fun requestCommuteCompare(
-        originOverride: GeoCandidate? = null,
-        destOverride: GeoCandidate? = null,
-    ) {
-        val origin = originOverride ?: originPlace ?: return
-        val dest = destOverride ?: destinationPlace ?: return
-        scope.launch {
-            isCommuteLoading = true
-            commuteError = null
-            try {
-                val deviceId = container.getOrEnsureDeviceId()
-                val result = container.api.compareCommuteOptions(
-                    deviceId = deviceId,
-                    request = TravelCommuteRequest(
-                        city = city,
-                        origin = Gcj02Point(origin.gcj02Lat, origin.gcj02Lng),
-                        originName = origin.name,
-                        destination = Gcj02Point(dest.gcj02Lat, dest.gcj02Lng),
-                        destinationName = dest.name,
-                    ),
-                )
-                commuteResult = result
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                commuteError = "暂时无法计算路线比价，请稍后重试"
-            } finally {
-                isCommuteLoading = false
-            }
-        }
-    }
-
-    fun activeAnchorPlace(anchorType: NearbyAnchorType): GeoCandidate? {
-        return when (anchorType) {
-            NearbyAnchorType.DESTINATION -> destinationPlace
-            NearbyAnchorType.CURRENT_LOCATION -> originPlace
-        }
-    }
-
-    fun fetchNearbyFor(anchorType: NearbyAnchorType, category: NearbyCategory) {
-        val anchor = activeAnchorPlace(anchorType)
-        if (anchor == null) {
-            nearbyResult = null
-            nearbyError = null
-            return
-        }
-        val key = "${city}|${anchorType.name}|${formatCoordKey(anchor.gcj02Lat)},${formatCoordKey(anchor.gcj02Lng)}|${category.name}"
-        val cached = nearbySessionCache[key]
-        if (cached != null) {
-            nearbyResult = cached
-            nearbyError = null
-            isNearbyLoading = false
-            return
-        }
-
-        scope.launch {
-            isNearbyLoading = true
-            nearbyError = null
-            showAllNearby = false
-            try {
-                val deviceId = container.getOrEnsureDeviceId()
-                val resp = container.api.searchNearbyFacilities(
-                    request = TravelNearbyRequest(
-                        city = city,
-                        anchorType = anchorType,
-                        anchor = Gcj02Point(anchor.gcj02Lat, anchor.gcj02Lng),
-                        anchorName = anchor.name,
-                        category = category,
-                        radiusMeters = 1500,
-                        limit = 5,
-                    ),
-                    deviceId = deviceId,
-                )
-                nearbySessionCache[key] = resp
-                if (selectedNearbyCategory == category && nearbyAnchorType == anchorType) {
-                    nearbyResult = resp
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                if (selectedNearbyCategory == category && nearbyAnchorType == anchorType) {
-                    nearbyError = "周边查询暂不可用，请稍后重试"
-                }
-            } finally {
-                if (selectedNearbyCategory == category && nearbyAnchorType == anchorType) {
-                    isNearbyLoading = false
-                }
-            }
         }
     }
 
@@ -585,11 +623,20 @@ fun TravelScreen(
         when (target) {
             LandmarkPickerTarget.ORIGIN -> {
                 originPlace = candidate
-                locationHint = null
+                locationFailed = false
                 commuteResult = null
                 commuteError = null
-                if (nearbyAnchorType == NearbyAnchorType.CURRENT_LOCATION && selectedNearbyCategory != null) {
-                    fetchNearbyFor(nearbyAnchorType, selectedNearbyCategory!!)
+                val pending = pendingNearbyCategory
+                if (pending != null && pending.first == NearbyAnchorType.CURRENT_LOCATION) {
+                    pendingNearbyCategory = null
+                    nearbyAnchorType = NearbyAnchorType.CURRENT_LOCATION
+                    selectedNearbyCategory = pending.second
+                    fetchNearbyFor(NearbyAnchorType.CURRENT_LOCATION, pending.second, candidate)
+                } else if (nearbyAnchorType == NearbyAnchorType.CURRENT_LOCATION && selectedNearbyCategory != null) {
+                    fetchNearbyFor(NearbyAnchorType.CURRENT_LOCATION, selectedNearbyCategory!!, candidate)
+                }
+                if (destinationPlace != null) {
+                    requestCommuteCompare(originOverride = candidate, destOverride = destinationPlace)
                 }
                 refreshTrigger += 1
             }
@@ -597,10 +644,17 @@ fun TravelScreen(
                 destinationPlace = candidate
                 commuteResult = null
                 commuteError = null
-                // Default to destination anchor once a destination is selected
                 nearbyAnchorType = NearbyAnchorType.DESTINATION
-                if (selectedNearbyCategory != null) {
-                    fetchNearbyFor(NearbyAnchorType.DESTINATION, selectedNearbyCategory!!)
+                val pending = pendingNearbyCategory
+                if (pending != null && pending.first == NearbyAnchorType.DESTINATION) {
+                    pendingNearbyCategory = null
+                    selectedNearbyCategory = pending.second
+                    fetchNearbyFor(NearbyAnchorType.DESTINATION, pending.second, candidate)
+                } else if (selectedNearbyCategory != null) {
+                    fetchNearbyFor(NearbyAnchorType.DESTINATION, selectedNearbyCategory!!, candidate)
+                }
+                if (originPlace != null) {
+                    requestCommuteCompare(originOverride = originPlace, destOverride = candidate)
                 }
             }
         }
@@ -619,7 +673,7 @@ fun TravelScreen(
     fun applySavedQuickPlaceAsDestination(saved: SavedQuickPlace) {
         val savedCity = saved.city.trim()
         if (savedCity.isNotEmpty() && normalizeCityKey(savedCity) != normalizeCityKey(city)) {
-            commuteError = "「${saved.label}」位于${savedCity}，请先切换城市或更新位置"
+            commuteError = "「${saved.label}」在${savedCity}，请先切换城市或更新位置"
             return
         }
         val candidate = saved.toGeoCandidate()
@@ -628,7 +682,7 @@ fun TravelScreen(
         commuteError = null
         nearbyAnchorType = NearbyAnchorType.DESTINATION
         if (selectedNearbyCategory != null) {
-            fetchNearbyFor(NearbyAnchorType.DESTINATION, selectedNearbyCategory!!)
+            fetchNearbyFor(NearbyAnchorType.DESTINATION, selectedNearbyCategory!!, candidate)
         }
         val currentOrigin = originPlace
         if (currentOrigin != null) {
@@ -640,41 +694,34 @@ fun TravelScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BgCanvas),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 1. Top Bar: City Selector + Concise Holiday Pill + Refresh
+        // 1. Single compact top bar (no duplicate shell header)
         item(key = "top_bar") {
             TravelTopBar(
                 city = city,
                 holidayBadgeText = briefing?.holiday?.badgeText,
                 isRefreshing = isBriefingLoading,
-                onCityClick = { showCityDialog = true },
+                onCityClick = { showCityPicker = true },
                 onRefreshClick = { refreshTrigger += 1 },
             )
         }
 
-        // Real-cache replay muted banner
-        if (isUsingCachedBriefing && briefing != null) {
-            item(key = "cache_banner") {
-                val bannerText = if (cachedTimeText.isNotBlank()) {
-                    "展示缓存数据 · 更新于 $cachedTimeText"
-                } else {
-                    "展示缓存数据"
-                }
-                CacheReplayBanner(
-                    text = bannerText,
-                    onRetryClick = { refreshTrigger += 1 },
-                )
-            }
-        }
-
-        // 2. Compact Outing Decision Card (~136.dp density)
+        // 2. Outing Weather Decision Card (never flashes blank, never shows "空气待定")
         item(key = "decision_card") {
+            val freshnessLabel = if (isUsingCachedBriefing && cachedTimeText.isNotBlank()) {
+                "更新于 $cachedTimeText"
+            } else if (isUsingCachedBriefing) {
+                "当前为离线天气"
+            } else {
+                null
+            }
             OutingDecisionCard(
                 briefing = briefing,
-                isLoading = isBriefingLoading && briefing == null,
+                isLoading = isBriefingLoading || (briefing == null && briefingError == null),
                 errorMessage = briefingError,
+                freshnessLabel = freshnessLabel,
                 isIndicesExpanded = isIndicesExpanded,
                 onToggleIndices = { isIndicesExpanded = !isIndicesExpanded },
                 onAlertClick = { activeAlertDialog = it },
@@ -697,6 +744,7 @@ fun TravelScreen(
                     color = TextPrimary,
                 )
                 InvitePartyPillButton(
+                    hasDestination = destinationPlace != null,
                     onClick = {
                         onInviteToParty(city, destinationPlace?.name.orEmpty())
                     },
@@ -706,25 +754,16 @@ fun TravelScreen(
 
         item(key = "commute_inputs") {
             CommuteInputCard(
+                currentCity = city,
                 originPlace = originPlace,
                 destinationPlace = destinationPlace,
                 pinnedPlaces = pinnedQuickPlaces,
                 isComparing = isCommuteLoading,
                 isLocating = isLocating,
-                locationHint = locationHint,
-                isLocationDenied = isLocationDenied,
-                onPickOrigin = {
-                    pendingSearchKeyword = ""
-                    pendingAutoSearch = false
-                    activeLandmarkTarget = LandmarkPickerTarget.ORIGIN
-                },
-                onPickDestination = {
-                    pendingSearchKeyword = ""
-                    pendingAutoSearch = false
-                    activeLandmarkTarget = LandmarkPickerTarget.DESTINATION
-                },
-                onLocateOrigin = ::requestOrFetchCurrentLocation,
-                onMapPickOrigin = { mapPickerTarget = LandmarkPickerTarget.ORIGIN },
+                locationFailed = locationFailed,
+                onPickOrigin = { activeLandmarkTarget = LandmarkPickerTarget.ORIGIN },
+                onPickDestination = { activeLandmarkTarget = LandmarkPickerTarget.DESTINATION },
+                onLocateOrigin = { requestOrFetchCurrentLocation(allowSwitchCity = true) },
                 onMapPickDestination = { mapPickerTarget = LandmarkPickerTarget.DESTINATION },
                 onQuickPlaceClick = { slot, saved ->
                     if (saved == null) {
@@ -742,6 +781,11 @@ fun TravelScreen(
                     destinationPlace = temp
                     commuteResult = null
                     commuteError = null
+                    val newOrigin = originPlace
+                    val newDest = destinationPlace
+                    if (newOrigin != null && newDest != null) {
+                        requestCommuteCompare(originOverride = newOrigin, destOverride = newDest)
+                    }
                 },
                 onCompare = { requestCommuteCompare() },
             )
@@ -804,10 +848,11 @@ fun TravelScreen(
             }
         }
 
-        // 4. Dual-Anchor Nearby Amenities
+        // 4. Dual-Anchor Nearby Amenities (4-column equal-width grid, zero truncation)
         item(key = "nearby_section") {
             Spacer(modifier = Modifier.height(4.dp))
             NearbyAmenitiesSection(
+                city = city,
                 anchorType = nearbyAnchorType,
                 destinationPlace = destinationPlace,
                 originPlace = originPlace,
@@ -819,6 +864,7 @@ fun TravelScreen(
                 onSelectAnchor = { target ->
                     nearbyAnchorType = target
                     showAllNearby = false
+                    pendingNearbyCategory = null
                     val currentCat = selectedNearbyCategory
                     if (currentCat != null) {
                         if (activeAnchorPlace(target) != null) {
@@ -827,11 +873,11 @@ fun TravelScreen(
                             nearbyResult = null
                             nearbyError = null
                         }
+                    } else {
+                        nearbyError = null
                     }
                 },
                 onPickMissingAnchor = { target ->
-                    pendingSearchKeyword = ""
-                    pendingAutoSearch = false
                     activeLandmarkTarget = when (target) {
                         NearbyAnchorType.DESTINATION -> LandmarkPickerTarget.DESTINATION
                         NearbyAnchorType.CURRENT_LOCATION -> LandmarkPickerTarget.ORIGIN
@@ -839,11 +885,27 @@ fun TravelScreen(
                 },
                 onSelectCategory = { cat ->
                     selectedNearbyCategory = cat
-                    fetchNearbyFor(nearbyAnchorType, cat)
+                    nearbyError = null
+                    if (activeAnchorPlace(nearbyAnchorType) != null) {
+                        pendingNearbyCategory = null
+                        fetchNearbyFor(nearbyAnchorType, cat)
+                    } else if (nearbyAnchorType == NearbyAnchorType.CURRENT_LOCATION) {
+                        handleMissingOriginForNearby(cat)
+                    } else {
+                        pendingNearbyCategory = NearbyAnchorType.DESTINATION to cat
+                        activeLandmarkTarget = LandmarkPickerTarget.DESTINATION
+                    }
                 },
                 onRetry = {
                     val cat = selectedNearbyCategory ?: return@NearbyAmenitiesSection
-                    fetchNearbyFor(nearbyAnchorType, cat)
+                    if (activeAnchorPlace(nearbyAnchorType) != null) {
+                        fetchNearbyFor(nearbyAnchorType, cat)
+                    } else if (nearbyAnchorType == NearbyAnchorType.CURRENT_LOCATION) {
+                        handleMissingOriginForNearby(cat)
+                    } else {
+                        pendingNearbyCategory = NearbyAnchorType.DESTINATION to cat
+                        activeLandmarkTarget = LandmarkPickerTarget.DESTINATION
+                    }
                 },
                 onToggleShowAll = { showAllNearby = !showAllNearby },
                 onNavigateToFacility = { item ->
@@ -858,45 +920,31 @@ fun TravelScreen(
             )
         }
 
-        // 5. Compact Today's Travel Inspiration card (real weather + city driven)
-        item(key = "today_inspiration") {
-            val inspiration = remember(city, briefing) {
-                resolveTodayTravelInspiration(city = city, briefing = briefing)
-            }
-            TodayTravelInspirationCard(
-                inspiration = inspiration,
-                onSearchClick = {
-                    pendingSearchKeyword = inspiration.searchKeyword
-                    pendingAutoSearch = true
-                    activeLandmarkTarget = LandmarkPickerTarget.DESTINATION
-                },
-                onInviteClick = {
-                    onInviteToParty(city, destinationPlace?.name.orEmpty())
-                },
-            )
-        }
-
         item(key = "bottom_spacer") {
             Spacer(modifier = Modifier.height(20.dp))
         }
     }
 
-    // City Picker Dialog
-    if (showCityDialog) {
-        CityPickerDialog(
+    // Shared National City Picker Sheet
+    if (showCityPicker) {
+        CityPickerSheet(
             currentCity = city,
-            onDismiss = { showCityDialog = false },
+            onDismiss = { showCityPicker = false },
             onSelectCity = { selected ->
-                showCityDialog = false
+                showCityPicker = false
+                val normalized = LocationHelper.ensureCitySuffix(selected)
+                if (normalizeCityKey(normalized) != normalizeCityKey(city)) {
+                    hasManuallySelectedCity = true
+                }
                 scope.launch {
-                    container.setLastCity(selected)
+                    container.setLastCity(normalized)
                     refreshTrigger += 1
                 }
             },
         )
     }
 
-    // Click-to-Search Landmark Dialog (NO typeahead on every keystroke!)
+    // Click-to-Search Landmark Dialog (NO typeahead on every keystroke)
     activeLandmarkTarget?.let { target ->
         val cityRecentPlaces = remember(recentPlaces, city) {
             val key = normalizeCityKey(city)
@@ -904,7 +952,7 @@ fun TravelScreen(
         }
         LandmarkSearchDialog(
             city = city,
-            title = if (target == LandmarkPickerTarget.ORIGIN) "选择出发地" else "选择目的地",
+            title = if (target == LandmarkPickerTarget.ORIGIN) "搜索出发地" else "搜索目的地",
             placeholder = if (target == LandmarkPickerTarget.ORIGIN) {
                 "输入地铁站、小区或商圈"
             } else {
@@ -912,31 +960,25 @@ fun TravelScreen(
             },
             container = container,
             recentPlaces = cityRecentPlaces,
-            initialKeyword = pendingSearchKeyword,
-            autoSearchOnOpen = pendingAutoSearch,
             onDismiss = {
                 activeLandmarkTarget = null
-                pendingSearchKeyword = ""
-                pendingAutoSearch = false
+                if (pendingNearbyCategory != null && activeAnchorPlace(nearbyAnchorType) == null) {
+                    pendingNearbyCategory = null
+                    nearbyError = "请先在${city}内选择具体位置再查询周边"
+                }
             },
             onSelect = { candidate ->
                 activeLandmarkTarget = null
-                pendingSearchKeyword = ""
-                pendingAutoSearch = false
                 applySelectedPlace(target, candidate)
             },
             onOpenMapPicker = {
                 activeLandmarkTarget = null
-                pendingSearchKeyword = ""
-                pendingAutoSearch = false
                 mapPickerTarget = target
             },
             onUseCurrentLocation = if (target == LandmarkPickerTarget.ORIGIN) {
                 {
                     activeLandmarkTarget = null
-                    pendingSearchKeyword = ""
-                    pendingAutoSearch = false
-                    requestOrFetchCurrentLocation()
+                    requestOrFetchCurrentLocation(allowSwitchCity = true)
                 }
             } else {
                 null
@@ -1004,7 +1046,7 @@ fun TravelScreen(
         )
     }
 
-    // Manage saved quick place dialog (set destination / update / map pick / remove)
+    // Manage saved quick place dialog
     manageQuickPlaceDialog?.let { (slot, saved) ->
         AlertDialog(
             onDismissRequest = { manageQuickPlaceDialog = null },
@@ -1151,7 +1193,7 @@ private fun TravelTopBar(
     ) {
         Surface(
             modifier = Modifier
-                .defaultMinSize(minHeight = 48.dp)
+                .defaultMinSize(minHeight = 44.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .clickable(onClick = onCityClick),
             color = BgSurface,
@@ -1159,7 +1201,7 @@ private fun TravelTopBar(
             shape = RoundedCornerShape(999.dp),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -1190,9 +1232,9 @@ private fun TravelTopBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.weight(1f, fill = false),
         ) {
-            if (!holidayBadgeText.isNullOrBlank()) {
+            if (isNoteworthyHolidayBadge(holidayBadgeText)) {
                 WarmPill(
-                    text = holidayBadgeText,
+                    text = holidayBadgeText!!.trim(),
                     tone = WarmPillTone.Subtle,
                     modifier = Modifier.padding(start = 8.dp),
                 )
@@ -1200,7 +1242,7 @@ private fun TravelTopBar(
             IconButton(
                 onClick = onRefreshClick,
                 enabled = !isRefreshing,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(44.dp),
             ) {
                 if (isRefreshing) {
                     CircularProgressIndicator(
@@ -1222,56 +1264,11 @@ private fun TravelTopBar(
 }
 
 @Composable
-private fun CacheReplayBanner(
-    text: String,
-    onRetryClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(BgSubtle)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.CloudOff,
-                contentDescription = null,
-                tint = TextMuted,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodySmall.tabularNums(),
-                color = TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        TextButton(
-            onClick = onRetryClick,
-            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-        ) {
-            Text(
-                text = "重试",
-                style = MaterialTheme.typography.labelMedium,
-                color = BrandPrimary,
-            )
-        }
-    }
-}
-
-@Composable
 private fun OutingDecisionCard(
     briefing: TravelBriefingResponse?,
     isLoading: Boolean,
     errorMessage: String?,
+    freshnessLabel: String?,
     isIndicesExpanded: Boolean,
     onToggleIndices: () -> Unit,
     onAlertClick: (WeatherAlertItem) -> Unit,
@@ -1283,26 +1280,7 @@ private fun OutingDecisionCard(
         contentPadding = PaddingValues(0.dp),
     ) {
         if (briefing == null && isLoading) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 120.dp)
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = BrandPrimary,
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "正在获取实时天气…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-            }
+            WeatherLoadingSkeleton()
             return@PorcelainCard
         }
 
@@ -1339,18 +1317,21 @@ private fun OutingDecisionCard(
             return@PorcelainCard
         }
 
-        if (briefing == null) return@PorcelainCard
+        if (briefing == null) {
+            WeatherLoadingSkeleton()
+            return@PorcelainCard
+        }
 
         // Top crimson alert strip ONLY when alerts is non-empty
-        if (briefing.alerts.isNotEmpty()) {
-            val primaryAlert = briefing.alerts.first()
+        val primaryAlert = briefing.alerts.firstOrNull()
+        if (primaryAlert != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(DangerBg)
                     .clickable { onAlertClick(primaryAlert) }
-                    .defaultMinSize(minHeight = 48.dp)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .defaultMinSize(minHeight = 44.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -1380,7 +1361,40 @@ private fun OutingDecisionCard(
             }
         }
 
-        // Main compact body (~90.dp)
+        val hasPrecipBars = briefing.minutelyBars.isNotEmpty()
+        val hasAnyRain = remember(briefing.minutelyBars) {
+            briefing.minutelyBars.any { it.precipMm > 0.0 || it.level > 0 }
+        }
+        val headlineCandidate = briefing.actionHeadline?.takeIf { candidate ->
+            candidate.isNotBlank() && !isDuplicateAlertHeadline(candidate, primaryAlert?.title)
+        }
+        val summaryCandidate = briefing.minutelySummary?.takeIf { candidate ->
+            candidate.isNotBlank() && !isDuplicateAlertHeadline(candidate, primaryAlert?.title)
+        }
+        val fallbackWeatherText = briefing.current?.let {
+            buildString {
+                append(it.text)
+                if (!it.windScale.isNullOrBlank()) {
+                    append(" · 风力${it.windScale}级")
+                }
+            }
+        }
+        val conclusion = headlineCandidate
+            ?: summaryCandidate
+            ?: fallbackWeatherText
+            ?: "实时天气暂不可用"
+        val showNoRainCheck = hasPrecipBars && !hasAnyRain && !isNoRainSummary(conclusion)
+        val showSparkline = hasPrecipBars && hasAnyRain
+        val mainSubMeta = remember(briefing.current) {
+            buildList {
+                briefing.current?.feelsLikeC?.let { add("体感 ${it.roundToInt()}°") }
+                briefing.current?.humidityPercent?.let { add("湿度 $it%") }
+                briefing.current?.windScale?.takeIf { it.isNotBlank() }?.let { add("${it}级风") }
+            }.joinToString(" · ")
+        }
+        val showsSubMetaOnMain = !showSparkline && !showNoRainCheck && mainSubMeta.isNotBlank()
+
+        // Main compact body
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1388,7 +1402,7 @@ private fun OutingDecisionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Left: 32.sp current temp + AQI pill
+            // Left: temperature + AQI pill ONLY when aqi != null (never "空气待定")
             Column(
                 horizontalAlignment = Alignment.Start,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1400,26 +1414,16 @@ private fun OutingDecisionCard(
                     color = TextPrimary,
                     maxLines = 1,
                 )
-                AqiCompactPill(aqi = briefing.aqi)
+                briefing.aqi?.let { aqi ->
+                    AqiCompactPill(aqi = aqi)
+                }
             }
 
-            // Right: 1-line action conclusion + compact 2h 5m precipitation mini bar sparkline
+            // Right: deduplicated conclusion + non-duplicate rain line / sparkline / subMeta + subtle cache timestamp
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                val conclusion = briefing.actionHeadline?.takeIf { it.isNotBlank() }
-                    ?: briefing.minutelySummary?.takeIf { it.isNotBlank() }
-                    ?: briefing.current?.let {
-                        buildString {
-                            append(it.text)
-                            if (!it.windScale.isNullOrBlank()) {
-                                append(" · 风力${it.windScale}级")
-                            }
-                        }
-                    }
-                    ?: "实时天气暂不可用"
-
                 Text(
                     text = conclusion,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -1428,23 +1432,46 @@ private fun OutingDecisionCard(
                     overflow = TextOverflow.Ellipsis,
                 )
 
-                if (briefing.minutelyBars.isNotEmpty()) {
-                    PrecipitationSparkline(bars = briefing.minutelyBars)
-                } else {
-                    val subMeta = buildList {
-                        briefing.current?.feelsLikeC?.let { add("体感 ${it.roundToInt()}°") }
-                        briefing.current?.humidityPercent?.let { add("湿度 $it%") }
-                        briefing.current?.windScale?.takeIf { it.isNotBlank() }?.let { add("${it}级风") }
-                    }.joinToString(" · ")
-                    if (subMeta.isNotBlank()) {
+                when {
+                    showNoRainCheck -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = SafeFg,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "未来 2 小时无雨",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SafeFg,
+                            )
+                        }
+                    }
+                    showSparkline -> {
+                        PrecipitationSparkline(bars = briefing.minutelyBars)
+                    }
+                    showsSubMetaOnMain -> {
                         Text(
-                            text = subMeta,
+                            text = mainSubMeta,
                             style = MaterialTheme.typography.bodySmall.tabularNums(),
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+
+                if (!freshnessLabel.isNullOrBlank()) {
+                    Text(
+                        text = freshnessLabel,
+                        style = MaterialTheme.typography.bodySmall.tabularNums(),
+                        color = TextMuted,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -1465,9 +1492,9 @@ private fun OutingDecisionCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = 44.dp)
                     .clickable(onClick = onToggleIndices)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -1509,7 +1536,7 @@ private fun OutingDecisionCard(
             ) {
                 ExpandedIndicesPanel(
                     indices = briefing.indices,
-                    sunsetTime = briefing.sunsetTime,
+                    showExtraMetrics = !showsSubMetaOnMain,
                     feelsLikeC = briefing.current?.feelsLikeC,
                     humidityPercent = briefing.current?.humidityPercent,
                     windDir = briefing.current?.windDir,
@@ -1521,28 +1548,55 @@ private fun OutingDecisionCard(
 }
 
 @Composable
-private fun AqiCompactPill(aqi: AirQualitySummary?) {
-    if (aqi == null) {
-        WarmPill(text = "空气待定", tone = WarmPillTone.Subtle)
-        return
+private fun WeatherLoadingSkeleton() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 104.dp)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 64.dp, height = 40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(BgSubtle),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.75f)
+                    .height(16.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(BgSubtle),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.45f)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(BgSubtle),
+            )
+        }
     }
-    val tone = when {
-        aqi.aqi <= 50 -> WarmPillTone.Safe
-        aqi.aqi <= 100 -> WarmPillTone.Subtle
-        aqi.aqi <= 150 -> WarmPillTone.Warn
-        else -> WarmPillTone.Danger
+}
+
+@Composable
+private fun AqiCompactPill(aqi: AirQualitySummary) {
+    val ext = GatherPointThemeTokens.extendedColors
+    val (bg, fg) = when {
+        aqi.aqi <= 50 -> SafeBg to SafeFg
+        aqi.aqi <= 100 -> BgSubtle to TextSecondary
+        aqi.aqi <= 150 -> ext.warnBg to ext.warnFg
+        else -> DangerBg to DangerFg
     }
     Row(
         modifier = Modifier
-            .background(
-                color = when (tone) {
-                    WarmPillTone.Safe -> SafeBg
-                    WarmPillTone.Warn -> GatherPointThemeTokens.extendedColors.warnBg
-                    WarmPillTone.Danger -> DangerBg
-                    else -> BgSubtle
-                },
-                shape = RoundedCornerShape(999.dp),
-            )
+            .background(color = bg, shape = RoundedCornerShape(999.dp))
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1550,23 +1604,13 @@ private fun AqiCompactPill(aqi: AirQualitySummary?) {
         Icon(
             imageVector = Icons.Rounded.Air,
             contentDescription = null,
-            tint = when (tone) {
-                WarmPillTone.Safe -> SafeFg
-                WarmPillTone.Warn -> GatherPointThemeTokens.extendedColors.warnFg
-                WarmPillTone.Danger -> DangerFg
-                else -> TextSecondary
-            },
+            tint = fg,
             modifier = Modifier.size(12.dp),
         )
         Text(
             text = "${aqi.category} ${aqi.aqi}",
             style = MaterialTheme.typography.labelMedium.tabularNums(),
-            color = when (tone) {
-                WarmPillTone.Safe -> SafeFg
-                WarmPillTone.Warn -> GatherPointThemeTokens.extendedColors.warnFg
-                WarmPillTone.Danger -> DangerFg
-                else -> TextSecondary
-            },
+            color = fg,
             maxLines = 1,
         )
     }
@@ -1582,7 +1626,7 @@ private fun PrecipitationSparkline(bars: List<MinutelyPrecipBar>) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp),
+                .height(26.dp),
         ) {
             val count = sample.size
             if (count == 0) return@Canvas
@@ -1594,11 +1638,11 @@ private fun PrecipitationSparkline(bars: List<MinutelyPrecipBar>) {
                 val x = index * (barWidth + gap)
                 val normalized = (bar.precipMm / maxPrecip).toFloat().coerceIn(0f, 1f)
                 val barHeight = when {
-                    bar.precipMm <= 0.0 && bar.level == 0 -> 3.dp.toPx()
+                    bar.precipMm <= 0.0 && bar.level == 0 -> 2.dp.toPx()
                     else -> max(6.dp.toPx(), normalized * (size.height - 2.dp.toPx()))
                 }
                 val color = when {
-                    bar.precipMm <= 0.0 && bar.level == 0 -> WarmOutlineVariant.copy(alpha = 0.7f)
+                    bar.precipMm <= 0.0 && bar.level == 0 -> BgSubtle
                     bar.level >= 3 || bar.precipMm >= 2.5 -> Color(0xFF1D4ED8)
                     bar.level == 2 || bar.precipMm >= 0.5 -> Color(0xFF3B82F6)
                     else -> Color(0xFF93C5FD)
@@ -1637,7 +1681,7 @@ private fun PrecipitationSparkline(bars: List<MinutelyPrecipBar>) {
 @Composable
 private fun ExpandedIndicesPanel(
     indices: List<LifeIndexItem>,
-    sunsetTime: String?,
+    showExtraMetrics: Boolean,
     feelsLikeC: Double?,
     humidityPercent: Int?,
     windDir: String?,
@@ -1650,20 +1694,21 @@ private fun ExpandedIndicesPanel(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val weatherDetails = buildList {
-            feelsLikeC?.let { add("体感 ${it.roundToInt()}°") }
-            humidityPercent?.let { add("湿度 $it%") }
-            if (!windDir.isNullOrBlank() || !windScale.isNullOrBlank()) {
-                add("${windDir.orEmpty()}${windScale?.let { "${it}级" }.orEmpty()}")
+        if (showExtraMetrics) {
+            val metrics = buildList {
+                feelsLikeC?.let { add("体感 ${it.roundToInt()}°") }
+                humidityPercent?.let { add("湿度 $it%") }
+                if (!windDir.isNullOrBlank() || !windScale.isNullOrBlank()) {
+                    add("${windDir.orEmpty()}${windScale?.let { "${it}级" }.orEmpty()}")
+                }
             }
-            sunsetTime?.takeIf { it.isNotBlank() }?.let { add("日落 $it") }
-        }
-        if (weatherDetails.isNotEmpty()) {
-            Text(
-                text = weatherDetails.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall.tabularNums(),
-                color = TextSecondary,
-            )
+            if (metrics.isNotEmpty()) {
+                Text(
+                    text = metrics.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall.tabularNums(),
+                    color = TextSecondary,
+                )
+            }
         }
         indices.forEach { item ->
             Row(
@@ -1698,31 +1743,32 @@ private fun ExpandedIndicesPanel(
 
 @Composable
 private fun InvitePartyPillButton(
+    hasDestination: Boolean,
     onClick: () -> Unit,
 ) {
     Surface(
         modifier = Modifier
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = 36.dp)
             .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick),
         color = BrandTint,
         shape = RoundedCornerShape(999.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "约人去这",
-                style = MaterialTheme.typography.labelLarge,
+                text = if (hasDestination) "约人去这" else "发起多人聚会",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = BrandPrimary,
             )
             Icon(
                 imageVector = Icons.Rounded.ArrowForward,
                 contentDescription = null,
                 tint = BrandPrimary,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(14.dp),
             )
         }
     }
@@ -1730,17 +1776,16 @@ private fun InvitePartyPillButton(
 
 @Composable
 private fun CommuteInputCard(
+    currentCity: String,
     originPlace: GeoCandidate?,
     destinationPlace: GeoCandidate?,
     pinnedPlaces: List<SavedQuickPlace>,
     isComparing: Boolean,
     isLocating: Boolean,
-    locationHint: String?,
-    isLocationDenied: Boolean,
+    locationFailed: Boolean,
     onPickOrigin: () -> Unit,
     onPickDestination: () -> Unit,
     onLocateOrigin: () -> Unit,
-    onMapPickOrigin: () -> Unit,
     onMapPickDestination: () -> Unit,
     onQuickPlaceClick: (QuickPlaceSlot, SavedQuickPlace?) -> Unit,
     onQuickPlaceManage: (QuickPlaceSlot, SavedQuickPlace) -> Unit,
@@ -1748,12 +1793,14 @@ private fun CommuteInputCard(
     onCompare: () -> Unit,
 ) {
     val ext = GatherPointThemeTokens.extendedColors
+    val canSwap = originPlace != null || destinationPlace != null
 
     PorcelainCard(
         contentPadding = PaddingValues(14.dp),
     ) {
-        // Horizontal quick-places strip: 家 / 公司 / 学校
+        // Equal 3-column quick destination shortcuts: 家 / 公司 / 学校
         QuickPlacesBar(
+            currentCity = currentCity,
             pinnedPlaces = pinnedPlaces,
             onQuickPlaceClick = onQuickPlaceClick,
             onQuickPlaceManage = onQuickPlaceManage,
@@ -1761,112 +1808,74 @@ private fun CommuteInputCard(
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        // Compact Didi/Amap-style 2-row route card with fixed swap button on right
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(BgSubtle.copy(alpha = 0.65f))
+                .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
                 modifier = Modifier.weight(1f),
             ) {
-                PlaceSelectorRow(
+                RouteEndpointRow(
                     dotColor = SafeFg,
-                    label = "从",
                     value = originPlace?.name,
-                    placeholder = if (isLocating) "正在获取当前位置…" else "点击搜索出发地",
-                    onClick = onPickOrigin,
-                    onMapPick = onMapPickOrigin,
-                    mapPickContentDescription = "在地图上选出发地",
+                    placeholder = when {
+                        isLocating -> "正在定位…"
+                        else -> "输入出发地/商圈"
+                    },
+                    placeholderTint = if (locationFailed && !isLocating) WarnFg else TextMuted,
+                    onRowClick = onPickOrigin,
+                    trailingIcon = Icons.Rounded.MyLocation,
+                    trailingLabel = if (isLocating) "定位中" else "定位",
+                    trailingLoading = isLocating,
+                    trailingContentDescription = "定位当前位置",
+                    onTrailingClick = onLocateOrigin,
                 )
                 HorizontalDivider(
                     color = ext.dividerSubtle,
                     thickness = 1.dp,
-                    modifier = Modifier.padding(start = 24.dp),
+                    modifier = Modifier.padding(start = 22.dp, end = 8.dp),
                 )
-                PlaceSelectorRow(
+                RouteEndpointRow(
                     dotColor = BrandPrimary,
-                    label = "到",
                     value = destinationPlace?.name,
-                    placeholder = "点击搜索目的地",
-                    onClick = onPickDestination,
-                    onMapPick = onMapPickDestination,
-                    mapPickContentDescription = "在地图上选目的地",
+                    placeholder = "输入目的地/商圈",
+                    placeholderTint = TextMuted,
+                    onRowClick = onPickDestination,
+                    trailingIcon = Icons.Rounded.Map,
+                    trailingLabel = "地图选",
+                    trailingLoading = false,
+                    trailingContentDescription = "地图选目的地",
+                    onTrailingClick = onMapPickDestination,
                 )
             }
 
-            if (originPlace != null && destinationPlace != null) {
-                Spacer(modifier = Modifier.width(4.dp))
-                IconButton(
-                    onClick = onSwap,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(BgSubtle),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SwapVert,
-                        contentDescription = "互换起终点",
-                        tint = TextSecondary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
-
-        if (!locationHint.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
+            // Always reserved fixed slot so layout never jumps
+            IconButton(
+                onClick = onSwap,
+                enabled = canSwap,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isLocationDenied) WarnBg else BgSubtle)
-                    .clickable(onClick = onLocateOrigin)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (canSwap) BgSurface else Color.Transparent),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.MyLocation,
-                    contentDescription = null,
-                    tint = if (isLocationDenied) WarnFg else TextSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = locationHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isLocationDenied) WarnFg else TextSecondary,
-                    modifier = Modifier.weight(1f),
+                    imageVector = Icons.Rounded.SwapVert,
+                    contentDescription = "互换起终点",
+                    tint = if (canSwap) TextSecondary else TextMuted.copy(alpha = 0.45f),
+                    modifier = Modifier.size(19.dp),
                 )
             }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            QuickActionChip(
-                label = if (isLocating) "定位中…" else if (isLocationDenied) "重新定位" else "定位当前位置",
-                icon = Icons.Rounded.MyLocation,
-                isLoading = isLocating,
-                onClick = onLocateOrigin,
-                modifier = Modifier.weight(1f),
-            )
-            QuickActionChip(
-                label = "地图选点",
-                icon = Icons.Rounded.Map,
-                isLoading = false,
-                onClick = {
-                    if (originPlace == null) onMapPickOrigin() else onMapPickDestination()
-                },
-                modifier = Modifier.weight(1f),
-            )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
         PrimaryActionButton(
-            text = if (isComparing) "正在比价…" else "比价查询",
+            text = if (isComparing) "正在查路线…" else "查路线与估价",
             onClick = onCompare,
             enabled = originPlace != null && destinationPlace != null && !isComparing,
             modifier = Modifier.fillMaxWidth(),
@@ -1875,355 +1884,185 @@ private fun CommuteInputCard(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun QuickPlacesBar(
-    pinnedPlaces: List<SavedQuickPlace>,
-    onQuickPlaceClick: (QuickPlaceSlot, SavedQuickPlace?) -> Unit,
-    onQuickPlaceManage: (QuickPlaceSlot, SavedQuickPlace) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        QUICK_PLACE_SLOTS.forEach { slot ->
-            val saved = pinnedPlaces.firstOrNull { it.slotId == slot.slotId }
-            val slotIcon = when (slot.slotId) {
-                QUICK_SLOT_HOME -> Icons.Rounded.Home
-                QUICK_SLOT_WORK -> Icons.Rounded.Work
-                QUICK_SLOT_SCHOOL -> Icons.Rounded.School
-                else -> Icons.Rounded.LocationOn
-            }
-            if (saved == null) {
-                Surface(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { onQuickPlaceClick(slot, null) },
-                    shape = RoundedCornerShape(999.dp),
-                    color = BgSubtle,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = slotIcon,
-                            contentDescription = null,
-                            tint = TextSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "设置${slot.label}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextSecondary,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    shape = RoundedCornerShape(999.dp),
-                    color = BrandTint,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .combinedClickable(
-                                    onClick = { onQuickPlaceClick(slot, saved) },
-                                    onLongClick = { onQuickPlaceManage(slot, saved) },
-                                )
-                                .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = slotIcon,
-                                contentDescription = null,
-                                tint = BrandPrimary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = "${slot.label} · ${saved.name}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = BrandPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 160.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { onQuickPlaceManage(slot, saved) },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreHoriz,
-                                contentDescription = "管理${slot.label}",
-                                tint = BrandPrimary.copy(alpha = 0.8f),
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TodayTravelInspirationCard(
-    inspiration: TodayTravelInspiration,
-    onSearchClick: () -> Unit,
-    onInviteClick: () -> Unit,
-) {
-    PorcelainCard(
-        contentPadding = PaddingValues(14.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(BrandTint),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = when (inspiration.mood) {
-                        TravelInspirationMood.RAINY -> Icons.Rounded.Umbrella
-                        TravelInspirationMood.SUNNY -> Icons.Rounded.WbSunny
-                        TravelInspirationMood.COLD,
-                        TravelInspirationMood.HOT,
-                        TravelInspirationMood.DEFAULT -> Icons.Rounded.Explore
-                    },
-                    contentDescription = null,
-                    tint = BrandPrimary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "今日出行灵感",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = BrandPrimary,
-                )
-                Text(
-                    text = inspiration.headline,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Text(
-            text = inspiration.subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onSearchClick),
-                shape = RoundedCornerShape(12.dp),
-                color = BgSubtle,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = BrandPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = inspiration.searchChipLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onInviteClick),
-                shape = RoundedCornerShape(12.dp),
-                color = BrandTint,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Groups,
-                        contentDescription = null,
-                        tint = BrandPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = inspiration.inviteChipLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = BrandPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickActionChip(
-    label: String,
-    icon: ImageVector,
-    isLoading: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = !isLoading, onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = BgSubtle,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = BrandPrimary,
-                )
-            } else {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = BrandPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlaceSelectorRow(
+private fun RouteEndpointRow(
     dotColor: Color,
-    label: String,
     value: String?,
     placeholder: String,
-    onClick: () -> Unit,
-    onMapPick: () -> Unit,
-    mapPickContentDescription: String,
+    placeholderTint: Color,
+    onRowClick: () -> Unit,
+    trailingIcon: ImageVector,
+    trailingLabel: String,
+    trailingLoading: Boolean,
+    trailingContentDescription: String,
+    onTrailingClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp),
+            .defaultMinSize(minHeight = 46.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
-                .defaultMinSize(minHeight = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onClick)
-                .padding(horizontal = 4.dp, vertical = 12.dp),
+                .defaultMinSize(minHeight = 44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onRowClick)
+                .padding(vertical = 10.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(10.dp)
+                    .size(9.dp)
                     .clip(CircleShape)
                     .background(dotColor),
             )
             Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextMuted,
-            )
-            Text(
                 text = value ?: placeholder,
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontWeight = if (value != null) FontWeight.SemiBold else FontWeight.Normal,
-                ),
-                color = if (value != null) TextPrimary else TextMuted,
+                style = if (value != null) {
+                    MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                },
+                color = if (value != null) TextPrimary else placeholderTint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                tint = TextMuted,
-                modifier = Modifier.size(18.dp),
-            )
+            if (value == null) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "点击输入搜索",
+                    tint = TextMuted.copy(alpha = 0.7f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
-        IconButton(
-            onClick = onMapPick,
-            modifier = Modifier.size(48.dp),
+        Surface(
+            modifier = Modifier
+                .defaultMinSize(minHeight = 32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = !trailingLoading, onClick = onTrailingClick),
+            color = BrandTint,
+            shape = RoundedCornerShape(8.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Map,
-                contentDescription = mapPickContentDescription,
-                tint = BrandPrimary,
-                modifier = Modifier.size(20.dp),
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (trailingLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(13.dp),
+                        strokeWidth = 1.8.dp,
+                        color = BrandPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = trailingIcon,
+                        contentDescription = trailingContentDescription,
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Text(
+                    text = trailingLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = BrandPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuickPlacesBar(
+    currentCity: String,
+    pinnedPlaces: List<SavedQuickPlace>,
+    onQuickPlaceClick: (QuickPlaceSlot, SavedQuickPlace?) -> Unit,
+    onQuickPlaceManage: (QuickPlaceSlot, SavedQuickPlace) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "常用目的地",
+            style = MaterialTheme.typography.labelMedium,
+            color = TextMuted,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val currentCityKey = normalizeCityKey(currentCity)
+            QUICK_PLACE_SLOTS.forEach { slot ->
+                val saved = pinnedPlaces.firstOrNull { it.slotId == slot.slotId }
+                val slotIcon = when (slot.slotId) {
+                    QUICK_SLOT_HOME -> Icons.Rounded.Home
+                    QUICK_SLOT_WORK -> Icons.Rounded.Work
+                    QUICK_SLOT_SCHOOL -> Icons.Rounded.School
+                    else -> Icons.Rounded.LocationOn
+                }
+                val isOtherCity = saved != null &&
+                    saved.city.isNotBlank() &&
+                    normalizeCityKey(saved.city) != currentCityKey
+                val labelText = when {
+                    saved == null -> "设${slot.label}"
+                    isOtherCity -> "${slot.label}(${normalizeCityKey(saved.city)})"
+                    else -> "${slot.label}·${compactQuickPlaceName(saved.name, currentCity)}"
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .combinedClickable(
+                            onClick = { onQuickPlaceClick(slot, saved) },
+                            onLongClick = {
+                                if (saved != null) onQuickPlaceManage(slot, saved)
+                            },
+                        ),
+                    shape = RoundedCornerShape(10.dp),
+                    color = BgSubtle,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                    ) {
+                        Icon(
+                            imageVector = slotIcon,
+                            contentDescription = null,
+                            tint = when {
+                                saved == null || isOtherCity -> TextMuted
+                                else -> TextSecondary
+                            },
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = labelText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (saved != null && !isOtherCity) {
+                                    FontWeight.SemiBold
+                                } else {
+                                    FontWeight.Medium
+                                },
+                            ),
+                            color = when {
+                                saved == null || isOtherCity -> TextMuted
+                                else -> TextPrimary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -2277,11 +2116,13 @@ private fun RecommendedCommuteCard(
                     style = MaterialTheme.typography.titleMedium.tabularNums(),
                     color = BrandPrimary,
                 )
-                Text(
-                    text = option.costDisplay,
-                    style = MaterialTheme.typography.bodySmall.tabularNums(),
-                    color = TextSecondary,
-                )
+                cleanCostDisplay(option.costDisplay)?.let { cost ->
+                    Text(
+                        text = cost,
+                        style = MaterialTheme.typography.bodySmall.tabularNums(),
+                        color = TextSecondary,
+                    )
+                }
             }
         }
 
@@ -2389,13 +2230,15 @@ private fun CompactAlternativeRow(
                         style = MaterialTheme.typography.bodyMedium.tabularNums(),
                         color = TextPrimary,
                     )
-                    Text(
-                        text = option.costDisplay,
-                        style = MaterialTheme.typography.bodySmall.tabularNums(),
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    cleanCostDisplay(option.costDisplay)?.let { cost ->
+                        Text(
+                            text = cost,
+                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Text(
                     text = option.summary,
@@ -2408,7 +2251,7 @@ private fun CompactAlternativeRow(
 
             Surface(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onNavigate),
                 color = BgSubtle,
@@ -2416,7 +2259,7 @@ private fun CompactAlternativeRow(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Text(
                         text = "导航",
@@ -2431,6 +2274,7 @@ private fun CompactAlternativeRow(
 
 @Composable
 private fun NearbyAmenitiesSection(
+    city: String,
     anchorType: NearbyAnchorType,
     destinationPlace: GeoCandidate?,
     originPlace: GeoCandidate?,
@@ -2446,275 +2290,214 @@ private fun NearbyAmenitiesSection(
     onToggleShowAll: () -> Unit,
     onNavigateToFacility: (NearbyFacilityItem) -> Unit,
 ) {
-    val activePlace = when (anchorType) {
+    val hasDestination = destinationPlace != null
+    val effectiveAnchor = if (hasDestination) anchorType else NearbyAnchorType.CURRENT_LOCATION
+    val activePlace = when (effectiveAnchor) {
         NearbyAnchorType.DESTINATION -> destinationPlace
         NearbyAnchorType.CURRENT_LOCATION -> originPlace
     }
+    val anchorLabel = remember(activePlace, city, effectiveAnchor) {
+        readableNearbyAnchorLabel(activePlace, city, effectiveAnchor)
+    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = "周边便民",
-            style = MaterialTheme.typography.titleMedium,
-            color = TextPrimary,
-        )
-
-        PorcelainCard(
-            contentPadding = PaddingValues(14.dp),
+    PorcelainCard(
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        // Title row: only show anchor switch when a destination is actually chosen
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Explicit 2-way segmented toggle
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(BgSubtle)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                SegmentedAnchorTab(
-                    label = "目的地周边",
-                    selected = anchorType == NearbyAnchorType.DESTINATION,
-                    onClick = { onSelectAnchor(NearbyAnchorType.DESTINATION) },
-                    modifier = Modifier.weight(1f),
-                )
-                SegmentedAnchorTab(
-                    label = "我当前附近",
-                    selected = anchorType == NearbyAnchorType.CURRENT_LOCATION,
-                    onClick = { onSelectAnchor(NearbyAnchorType.CURRENT_LOCATION) },
-                    modifier = Modifier.weight(1f),
+            Text(
+                text = "周边便民",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+            )
+            if (hasDestination) {
+                GpSegmentedSwitch(
+                    options = listOf("出发地附近", "目的地附近"),
+                    selectedIndex = if (effectiveAnchor == NearbyAnchorType.CURRENT_LOCATION) 0 else 1,
+                    onSelect = { idx ->
+                        onSelectAnchor(
+                            if (idx == 0) NearbyAnchorType.CURRENT_LOCATION else NearbyAnchorType.DESTINATION,
+                        )
+                    },
+                    compact = true,
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.height(8.dp))
+        if (anchorLabel.isNotBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = if (effectiveAnchor == NearbyAnchorType.DESTINATION) {
+                        Icons.Rounded.LocationOn
+                    } else {
+                        Icons.Rounded.MyLocation
+                    },
+                    contentDescription = null,
+                    tint = TextMuted,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = anchorLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
 
-            // Explicit anchor subtitle line
-            if (activePlace != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // 4-column equal-width grid — never scrolls or clips "公厕"
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            NEARBY_CATEGORIES.forEach { meta ->
+                val isSelected = selectedCategory == meta.category
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 64.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelectCategory(meta.category) },
+                    color = if (isSelected) BrandTint else BgSubtle,
+                    shape = RoundedCornerShape(12.dp),
+                    border = if (isSelected) BorderStroke(1.5.dp, BrandPrimary) else null,
                 ) {
-                    Icon(
-                        imageVector = if (anchorType == NearbyAnchorType.DESTINATION) {
-                            Icons.Rounded.LocationOn
-                        } else {
-                            Icons.Rounded.MyLocation
-                        },
-                        contentDescription = null,
-                        tint = BrandPrimary,
-                        modifier = Modifier.size(14.dp),
+                    Column(
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                    ) {
+                        Icon(
+                            imageVector = meta.icon,
+                            contentDescription = null,
+                            tint = if (isSelected) BrandPrimary else TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = meta.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (isSelected) BrandPressed else TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        when {
+            isLoading -> {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = BrandPrimary,
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "当前参考：${activePlace.name}",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "正在查找最近点位…",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            } else {
+            }
+            errorMessage != null -> {
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = if (anchorType == NearbyAnchorType.DESTINATION) {
-                            "先选择目的地，才能查周边便民"
-                        } else {
-                            "先选择当前位置，才能查附近便民"
-                        },
+                        text = errorMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
+                        color = DangerFg,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(
-                        onClick = { onPickMissingAnchor(anchorType) },
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    ) {
-                        Text(
-                            text = if (anchorType == NearbyAnchorType.DESTINATION) "选目的地" else "选位置",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = BrandPrimary,
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Horizontal filter chips (lazy on-tap fetch)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                NEARBY_CATEGORIES.forEach { meta ->
-                    val isSelected = selectedCategory == meta.category
-                    Surface(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSelectCategory(meta.category) },
-                        color = if (isSelected) BrandTint else BgSubtle,
-                        shape = RoundedCornerShape(12.dp),
-                        border = if (isSelected) {
-                            androidx.compose.foundation.BorderStroke(1.5.dp, BrandPrimary)
+                        onClick = if (activePlace == null) {
+                            { onPickMissingAnchor(anchorType) }
                         } else {
-                            null
+                            onRetry
                         },
+                        modifier = Modifier.defaultMinSize(minHeight = 40.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = meta.icon,
-                                contentDescription = null,
-                                tint = if (isSelected) BrandPrimary else TextSecondary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = meta.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isSelected) BrandPrimary else TextPrimary,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            when {
-                selectedCategory == null -> {
-                    Text(
-                        text = "点上方分类按需查询最近点位",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
-                    )
-                }
-                activePlace == null -> Unit
-                isLoading -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
+                        Text(
+                            text = if (activePlace == null) "去选位置" else "重试",
                             color = BrandPrimary,
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "正在查找最近点位…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
-                        )
                     }
                 }
-                errorMessage != null -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DangerFg,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = onRetry,
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        ) {
-                            Text("重试", color = BrandPrimary)
-                        }
-                    }
+            }
+            activePlace != null && nearbyResult != null && nearbyResult.items.isEmpty() -> {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "附近 1.5 公里内暂未找到相关点位",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+            }
+            activePlace != null && nearbyResult != null -> {
+                Spacer(modifier = Modifier.height(12.dp))
+                val itemsToShow = if (showAll) {
+                    nearbyResult.items.take(5)
+                } else {
+                    nearbyResult.items.take(3)
                 }
-                nearbyResult != null && nearbyResult.items.isEmpty() -> {
-                    Text(
-                        text = "附近 1.5 公里内暂未查到相关设施",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                    )
-                }
-                nearbyResult != null -> {
-                    val itemsToShow = if (showAll) {
-                        nearbyResult.items.take(5)
-                    } else {
-                        nearbyResult.items.take(1)
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        itemsToShow.forEachIndexed { idx, item ->
-                            if (idx > 0) {
-                                HorizontalDivider(
-                                    color = GatherPointThemeTokens.extendedColors.dividerSubtle,
-                                    thickness = 1.dp,
-                                )
-                            }
-                            NearbyFacilityRow(
-                                item = item,
-                                onNavigate = { onNavigateToFacility(item) },
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsToShow.forEachIndexed { idx, item ->
+                        if (idx > 0) {
+                            HorizontalDivider(
+                                color = GatherPointThemeTokens.extendedColors.dividerSubtle,
+                                thickness = 1.dp,
                             )
                         }
-                        if (nearbyResult.items.size > 1) {
-                            TextButton(
-                                onClick = onToggleShowAll,
-                                modifier = Modifier
-                                    .align(Alignment.CenterHorizontally)
-                                    .defaultMinSize(minHeight = 48.dp),
-                            ) {
-                                Text(
-                                    text = if (showAll) {
-                                        "收起其余结果"
-                                    } else {
-                                        "查看另外 ${nearbyResult.items.size - 1} 处"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = BrandPrimary,
-                                )
-                            }
+                        NearbyFacilityRow(
+                            item = item,
+                            onNavigate = { onNavigateToFacility(item) },
+                        )
+                    }
+                    if (nearbyResult.items.size > 3) {
+                        TextButton(
+                            onClick = onToggleShowAll,
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .defaultMinSize(minHeight = 40.dp),
+                        ) {
+                            Text(
+                                text = if (showAll) {
+                                    "收起其余结果"
+                                } else {
+                                    "查看另外 ${nearbyResult.items.size - 3} 处"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = BrandPrimary,
+                            )
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SegmentedAnchorTab(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
-        color = if (selected) BgSurface else Color.Transparent,
-        shadowElevation = if (selected) 1.dp else 0.dp,
-        shape = RoundedCornerShape(999.dp),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) TextPrimary else TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
@@ -2756,42 +2539,52 @@ private fun NearbyFacilityRow(
                     )
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Schedule,
-                    contentDescription = null,
-                    tint = TextMuted,
-                    modifier = Modifier.size(13.dp),
-                )
-                Text(
-                    text = item.opentimeDisplay.ifBlank { "营业时间建议致电确认" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            val openTime = item.opentimeDisplay.trim()
+            if (openTime.isNotEmpty() && !openTime.contains("建议致电确认")) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = TextMuted,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = openTime,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
         Surface(
             modifier = Modifier
-                .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
+                .defaultMinSize(minWidth = 52.dp, minHeight = 40.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onNavigate),
-            color = BrandPrimary,
+            color = BrandTint,
             shape = RoundedCornerShape(10.dp),
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.Navigation,
+                    contentDescription = null,
+                    tint = BrandPrimary,
+                    modifier = Modifier.size(14.dp),
+                )
                 Text(
                     text = "导航",
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
+                    color = BrandPrimary,
                 )
             }
         }
@@ -2835,146 +2628,31 @@ private fun InlineNoticeCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CityPickerDialog(
-    currentCity: String,
-    onDismiss: () -> Unit,
-    onSelectCity: (String) -> Unit,
-) {
-    var customCity by remember { mutableStateOf("") }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = BgSurface,
-            shadowElevation = 6.dp,
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "切换城市",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                    )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭",
-                            tint = TextSecondary,
-                        )
-                    }
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    COMMON_CITIES.forEach { option ->
-                        val isSelected = option == currentCity
-                        Surface(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSelectCity(option) },
-                            color = if (isSelected) BrandTint else BgSubtle,
-                            shape = RoundedCornerShape(12.dp),
-                            border = if (isSelected) {
-                                androidx.compose.foundation.BorderStroke(1.5.dp, BrandPrimary)
-                            } else {
-                                null
-                            },
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            ) {
-                                Text(
-                                    text = option,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (isSelected) BrandPrimary else TextPrimary,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = customCity,
-                        onValueChange = { customCity = it },
-                        placeholder = { Text("其他城市名，如宁波市") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BrandPrimary,
-                            unfocusedBorderColor = WarmOutlineVariant,
-                            focusedContainerColor = BgSurface,
-                            unfocusedContainerColor = BgSubtle.copy(alpha = 0.5f),
-                        ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                val normalized = normalizeCityInput(customCity)
-                                if (normalized != null) onSelectCity(normalized)
-                            },
-                        ),
-                    )
-                    PrimaryActionButton(
-                        text = "确定",
-                        enabled = customCity.trim().length >= 2,
-                        onClick = {
-                            val normalized = normalizeCityInput(customCity)
-                            if (normalized != null) onSelectCity(normalized)
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
 private fun LandmarkSearchDialog(
     city: String,
     title: String,
     placeholder: String,
     container: AppContainer,
     recentPlaces: List<SavedQuickPlace> = emptyList(),
-    initialKeyword: String = "",
-    autoSearchOnOpen: Boolean = false,
     onDismiss: () -> Unit,
     onSelect: (GeoCandidate) -> Unit,
     onOpenMapPicker: () -> Unit,
     onUseCurrentLocation: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    var keyword by remember(initialKeyword) { mutableStateOf(initialKeyword) }
+    var keyword by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
     var hasSearched by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var candidates by remember { mutableStateOf<List<GeoCandidate>>(emptyList()) }
     val hotKeywords = remember(city) { hotKeywordsForCity(city) }
+    val focusRequester = remember { FocusRequester() }
+    var isInputFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        delay(100)
+        runCatching { focusRequester.requestFocus() }
+    }
 
     fun executeSearch(explicitKeyword: String = keyword) {
         val kw = explicitKeyword.trim()
@@ -2993,18 +2671,12 @@ private fun LandmarkSearchDialog(
                 candidates = resp.candidates
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
+            } catch (err: Throwable) {
                 candidates = emptyList()
-                errorMessage = "地点搜索暂不可用，请稍后重试"
+                errorMessage = readableTravelError(err, "地点搜索暂不可用，请重试")
             } finally {
                 isSearching = false
             }
-        }
-    }
-
-    LaunchedEffect(initialKeyword, autoSearchOnOpen) {
-        if (autoSearchOnOpen && initialKeyword.isNotBlank()) {
-            executeSearch(initialKeyword)
         }
     }
 
@@ -3037,7 +2709,7 @@ private fun LandmarkSearchDialog(
                     )
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -3053,35 +2725,86 @@ private fun LandmarkSearchDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedTextField(
-                        value = keyword,
-                        onValueChange = { next ->
-                            keyword = next
-                            if (next.isBlank()) {
-                                hasSearched = false
-                                errorMessage = null
-                                candidates = emptyList()
-                            }
-                        },
-                        placeholder = {
-                            Text(
-                                text = placeholder,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(12.dp)),
                         shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BrandPrimary,
-                            unfocusedBorderColor = WarmOutlineVariant,
-                            focusedContainerColor = BgSurface,
-                            unfocusedContainerColor = BgSubtle.copy(alpha = 0.5f),
-                        ),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { executeSearch() }),
-                    )
+                        color = BgSubtle,
+                        border = if (isInputFocused) BorderStroke(1.5.dp, BrandPrimary) else null,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = if (isInputFocused) BrandPrimary else TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (keyword.isEmpty()) {
+                                    Text(
+                                        text = placeholder,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = keyword,
+                                    onValueChange = { next ->
+                                        keyword = next
+                                        if (next.isBlank()) {
+                                            hasSearched = false
+                                            errorMessage = null
+                                            candidates = emptyList()
+                                        }
+                                    },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary),
+                                    cursorBrush = SolidColor(BrandPrimary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { executeSearch() }),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(focusRequester)
+                                        .onFocusChanged { isInputFocused = it.isFocused },
+                                )
+                            }
+                            if (keyword.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        keyword = ""
+                                        hasSearched = false
+                                        errorMessage = null
+                                        candidates = emptyList()
+                                    },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "清除",
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                     PrimaryActionButton(
                         text = "搜索",
                         enabled = keyword.trim().isNotEmpty() && !isSearching,
@@ -3089,24 +2812,24 @@ private fun LandmarkSearchDialog(
                     )
                 }
 
-                // Quick actions: real GPS location (origin only) & visual map picker
+                // Subtle inline shortcuts inside the search modal
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (onUseCurrentLocation != null) {
-                        QuickActionChip(
-                            label = "定位当前位置",
-                            icon = Icons.Rounded.MyLocation,
-                            isLoading = false,
+                        GpChoiceChip(
+                            text = "用当前定位",
+                            selected = false,
+                            leadingIcon = Icons.Rounded.MyLocation,
                             onClick = onUseCurrentLocation,
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    QuickActionChip(
-                        label = "地图选点",
-                        icon = Icons.Rounded.Map,
-                        isLoading = false,
+                    GpChoiceChip(
+                        text = "地图选点",
+                        selected = false,
+                        leadingIcon = Icons.Rounded.Map,
                         onClick = onOpenMapPicker,
                         modifier = Modifier.weight(1f),
                     )
@@ -3163,7 +2886,7 @@ private fun LandmarkSearchDialog(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 56.dp)
+                                        .defaultMinSize(minHeight = 52.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable { onSelect(candidate) }
                                         .padding(horizontal = 8.dp, vertical = 10.dp),
@@ -3221,7 +2944,7 @@ private fun LandmarkSearchDialog(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 48.dp)
+                                            .defaultMinSize(minHeight = 46.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                             .clickable { onSelect(recent.toGeoCandidate()) }
                                             .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -3264,7 +2987,7 @@ private fun LandmarkSearchDialog(
                             item(key = "hot_keywords") {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
-                                        text = "热门商圈快选",
+                                        text = "热门商圈",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = TextSecondary,
                                     )
@@ -3273,33 +2996,13 @@ private fun LandmarkSearchDialog(
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         hotKeywords.forEach { kw ->
-                                            Surface(
-                                                modifier = Modifier
-                                                    .defaultMinSize(minHeight = 48.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .clickable { executeSearch(kw) },
-                                                color = BgSubtle,
-                                                shape = RoundedCornerShape(12.dp),
-                                            ) {
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                                ) {
-                                                    Text(
-                                                        text = kw,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        color = TextPrimary,
-                                                        maxLines = 1,
-                                                    )
-                                                }
-                                            }
+                                            GpChoiceChip(
+                                                text = kw,
+                                                selected = false,
+                                                onClick = { executeSearch(kw) },
+                                            )
                                         }
                                     }
-                                    Text(
-                                        text = "点击热门词或输入关键词后点击搜索",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextMuted,
-                                    )
                                 }
                             }
                         }
@@ -3336,95 +3039,12 @@ private fun formatDistance(meters: Int): String {
 
 private fun formatCoordKey(value: Double): String = String.format(Locale.US, "%.4f", value)
 
-private enum class TravelInspirationMood {
-    RAINY,
-    COLD,
-    HOT,
-    SUNNY,
-    DEFAULT,
-}
-
-private data class TodayTravelInspiration(
-    val mood: TravelInspirationMood,
-    val headline: String,
-    val subtitle: String,
-    val searchChipLabel: String,
-    val searchKeyword: String,
-    val inviteChipLabel: String,
-)
-
 internal fun hotKeywordsForCity(city: String): List<String> {
     return when (normalizeCityKey(city)) {
         "杭州" -> listOf("湖滨银泰", "武林广场", "城西银泰", "滨江天街")
         "上海" -> listOf("人民广场", "陆家嘴", "静安寺", "徐家汇")
         "北京" -> listOf("三里屯", "国贸", "中关村", "西单")
         else -> listOf("市中心", "万达广场", "火车站", "地铁站")
-    }
-}
-
-private fun resolveTodayTravelInspiration(
-    city: String,
-    briefing: TravelBriefingResponse?,
-): TodayTravelInspiration {
-    val shortCity = normalizeCityKey(city).ifBlank { city.trim().ifBlank { "同城" } }
-    val current = briefing?.current
-    val weatherText = current?.text.orEmpty()
-    val headlineText = briefing?.actionHeadline.orEmpty()
-    val hasRain = (current?.precipMm ?: 0.0) > 0.0 ||
-        weatherText.contains("雨") ||
-        weatherText.contains("雷") ||
-        weatherText.contains("雪") ||
-        briefing?.minutelyBars?.any { it.precipMm > 0.0 } == true ||
-        briefing?.alerts?.any { it.title.contains("雨") || it.title.contains("暴雨") || it.title.contains("雷电") } == true
-    val isCold = (current?.tempC != null && current.tempC <= 10.0) ||
-        headlineText.contains("降温") ||
-        headlineText.contains("偏冷")
-    val isHot = current?.tempC != null && current.tempC >= 32.0
-    val isSunny = weatherText.contains("晴") || weatherText.contains("多云")
-    val primaryHotKeyword = hotKeywordsForCity(city).firstOrNull() ?: "市中心"
-
-    return when {
-        hasRain -> TodayTravelInspiration(
-            mood = TravelInspirationMood.RAINY,
-            headline = "${shortCity}有降水，适合室内逛吃",
-            subtitle = briefing?.minutelySummary?.takeIf { it.isNotBlank() }
-                ?: "减少户外久留，选个地铁直达的室内商圈更舒适",
-            searchChipLabel = "查室内商场商圈",
-            searchKeyword = "商场",
-            inviteChipLabel = "约朋友去室内小聚",
-        )
-        isCold -> TodayTravelInspiration(
-            mood = TravelInspirationMood.COLD,
-            headline = "${shortCity}偏凉降温，注意保暖",
-            subtitle = "优先挑室内商圈或热门聚餐点，出门更省心",
-            searchChipLabel = "逛热门商圈",
-            searchKeyword = primaryHotKeyword,
-            inviteChipLabel = "约人去这聚餐",
-        )
-        isHot -> TodayTravelInspiration(
-            mood = TravelInspirationMood.HOT,
-            headline = "${shortCity}气温偏高，室内避暑更舒服",
-            subtitle = "避开午后暴晒，直奔空调商圈逛吃聊聊天",
-            searchChipLabel = "查室内商场商圈",
-            searchKeyword = "商场",
-            inviteChipLabel = "约朋友去室内小聚",
-        )
-        isSunny -> TodayTravelInspiration(
-            mood = TravelInspirationMood.SUNNY,
-            headline = "${shortCity}${weatherText}，适合出门逛逛",
-            subtitle = "点选热门商圈实时搜地点，或叫上熟人开一局",
-            searchChipLabel = "逛热门商圈",
-            searchKeyword = primaryHotKeyword,
-            inviteChipLabel = "约人去这聚餐",
-        )
-        else -> TodayTravelInspiration(
-            mood = TravelInspirationMood.DEFAULT,
-            headline = "探索${shortCity}今日好去处",
-            subtitle = "一键搜索热门商圈，或直接叫上朋友约一顿",
-            searchChipLabel = "逛热门商圈",
-            searchKeyword = primaryHotKeyword,
-            inviteChipLabel = "约人去这聚餐",
-        )
     }
 }
 
@@ -3436,13 +3056,77 @@ private fun normalizeCityKey(raw: String): String {
         .trim()
 }
 
-private fun normalizeCityInput(raw: String): String? {
+private fun isNoteworthyHolidayBadge(text: String?): Boolean {
+    val trimmed = text?.trim().orEmpty()
+    if (trimmed.isEmpty()) return false
+    return !trimmed.contains("正常上班") && !trimmed.contains("常规工作日")
+}
+
+private fun cleanCostDisplay(raw: String): String? {
     val trimmed = raw.trim()
-    if (trimmed.length < 2) return null
-    return if (trimmed.endsWith("市") || trimmed.endsWith("州") || trimmed.endsWith("盟")) {
-        trimmed
-    } else {
-        "${trimmed}市"
+    if (trimmed.isEmpty()) return null
+    if (trimmed.contains("待定") || trimmed.contains("未知")) return null
+    return trimmed
+}
+
+private fun compactQuickPlaceName(name: String, currentCity: String): String {
+    val trimmed = name.trim()
+    val cityFull = currentCity.trim()
+    val cityShort = normalizeCityKey(currentCity)
+    return when {
+        cityFull.isNotEmpty() && trimmed.startsWith(cityFull) && trimmed.length > cityFull.length ->
+            trimmed.removePrefix(cityFull).trim()
+        cityShort.isNotEmpty() && trimmed.startsWith(cityShort) && trimmed.length > cityShort.length ->
+            trimmed.removePrefix(cityShort).trim()
+        else -> trimmed
+    }.ifEmpty { trimmed }
+}
+
+private fun readableNearbyAnchorLabel(
+    place: GeoCandidate?,
+    city: String,
+    anchorType: NearbyAnchorType,
+): String {
+    if (place == null) return ""
+    val name = place.name.trim()
+    if (anchorType == NearbyAnchorType.DESTINATION && name.isNotEmpty()) {
+        return "${name}附近"
+    }
+    if (name.isNotEmpty() && name != "当前位置") {
+        return "${name}附近"
+    }
+    val district = place.district.trim()
+    val cityKey = normalizeCityKey(city)
+    if (district.isNotEmpty() && normalizeCityKey(district) != cityKey) {
+        return "${district}附近"
+    }
+    return if (cityKey.isNotEmpty()) "${cityKey}已定位点附近" else "已定位点附近"
+}
+
+private fun isNoRainSummary(text: String): Boolean {
+    return text.contains("无降水") || text.contains("无雨")
+}
+
+private fun isDuplicateAlertHeadline(headline: String, alertTitle: String?): Boolean {
+    if (alertTitle.isNullOrBlank()) return false
+    val normHeadline = headline.replace(Regex("[\\s，。；、！!.,;()（）]"), "")
+    val normAlert = alertTitle.replace(Regex("[\\s，。；、！!.,;()（）]"), "")
+    if (normHeadline.isEmpty() || normAlert.isEmpty()) return false
+    return normHeadline == normAlert ||
+        normHeadline.contains(normAlert) ||
+        normAlert.contains(normHeadline)
+}
+
+private fun readableTravelError(err: Throwable, fallback: String): String {
+    return when (err) {
+        is SocketTimeoutException -> "请求超时，请检查网络后重试"
+        is UnknownHostException, is ConnectException -> "暂无法连接网络，请稍后重试"
+        is HttpException -> when (err.code()) {
+            429 -> "操作太频繁，请稍后再试"
+            in 500..599 -> "服务暂时繁忙，请稍后重试"
+            else -> fallback
+        }
+        else -> fallback
     }
 }
 
@@ -3467,7 +3151,7 @@ private fun formatHourMinute(iso: String?): String {
 
 private fun formatCommuteDegradation(codes: List<DegradationCode>): String? {
     return when {
-        DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN in codes -> "路线查询额度受限，部分方式暂不可用"
+        DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN in codes -> "部分出行方式暂不可用，已展示其余方案"
         DegradationCode.AMAP_TRANSIT_UNAVAILABLE in codes -> "公交线路暂不可用，已展示其他出行方式"
         DegradationCode.AMAP_BICYCLING_UNAVAILABLE in codes -> "骑行路线暂不可用，已展示其他出行方式"
         else -> null

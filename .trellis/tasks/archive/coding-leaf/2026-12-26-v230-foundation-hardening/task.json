@@ -1,0 +1,14 @@
+{
+  "slug": "v230-foundation-hardening",
+  "dirName": "2026-12-26-v230-foundation-hardening",
+  "title": "v230-foundation-hardening",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-26T04:01:13.045Z",
+  "instanceId": "tsk_bb5283d23d7b877e",
+  "baseCommit": "43cbf71762034cd298ee2f8c3c18fdad3213ecec",
+  "approvedGovernancePaths": [],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-26T04:03:51.484Z",
+  "archivedAt": "2026-12-26T04:52:05.110Z"
+}

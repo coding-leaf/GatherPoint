@@ -73,6 +73,29 @@ def _mock_transport(
 
         # QWeather mocks
         if host == "test-qw.example.invalid":
+            if path == "/geo/v2/city/lookup":
+                loc = params.get("location", "")
+                if loc in ("安吉县", "安吉"):
+                    return httpx.Response(
+                        200,
+                        json={
+                            "code": "200",
+                            "location": [
+                                {"name": "安吉", "id": "101210202", "lat": "30.63197", "lon": "119.68789"}
+                            ],
+                        },
+                    )
+                if loc in ("柳州市", "柳州"):
+                    return httpx.Response(
+                        200,
+                        json={
+                            "code": "200",
+                            "location": [
+                                {"name": "柳州", "id": "101300301", "lat": "24.32546", "lon": "109.41595"}
+                            ],
+                        },
+                    )
+                return httpx.Response(200, json={"code": "404"})
             if path == "/v7/weather/now":
                 return httpx.Response(
                     200,
@@ -811,3 +834,114 @@ def test_menu_analyze_solo_and_session_modes(tmp_path: Path) -> None:
         assert ms["session_id"] == session_id
         assert ms["guest_count"] == 2
         assert set(ms["applied_hard_avoid_tags"]) == {"NO_SPICY", "NO_SEAFOOD"}
+
+
+def test_travel_briefing_any_county_uses_qweather_geo_and_zero_amap(tmp_path: Path) -> None:
+    recorded: list[tuple[str, str, dict[str, str]]] = []
+    settings = _make_settings(tmp_path)
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=_mock_transport(recorded)))
+
+    with TestClient(app) as client:
+        resp = client.get(
+            "/api/v1/travel/briefing",
+            params={"city": "安吉县"},
+            headers={"X-Device-Id": _DEVICE_A},
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["city"] == "安吉县"
+        assert data["current"] is not None
+        assert data["current"]["text"] == "小雨"
+        assert len(data["minutely_bars"]) == 24
+        assert any("/geo/v2/city/lookup" in url for _, url, _ in recorded)
+        assert not any("restapi.amap.com" in url for _, url, _ in recorded)
+
+
+@pytest.mark.asyncio
+async def test_ai_poi_search_filters_non_dining_and_no_jargon(tmp_path: Path) -> None:
+    from app.agent.tools import build_session_draft_card, tool_fetch_weather, tool_search_real_pois
+    from app.db.database import Database
+    from app.gateways.amap import AmapGateway
+    from app.gateways.qweather import QWeatherGateway
+
+    amap_calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        if "restapi.amap.com" in request.url.host and request.url.path == "/v5/place/text":
+            amap_calls.append(params)
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "pois": [
+                        {
+                            "id": "B0CAR4S001",
+                            "name": "冠松丰田汽车销售服务有限公司",
+                            "location": "121.520100,31.260200",
+                            "typecode": "020100",
+                            "address": "罗山路1589号",
+                            "adname": "浦东新区",
+                        },
+                        {
+                            "id": "B0DINING01",
+                            "name": "老吉士酒家(天平路店)",
+                            "location": "121.441200,31.204100",
+                            "typecode": "050100",
+                            "address": "天平路41号",
+                            "adname": "徐汇区",
+                            "business": {"rating": "4.8", "cost": "138"},
+                        },
+                    ],
+                },
+            )
+        if request.url.host == "test-qw.example.invalid":
+            if request.url.path == "/geo/v2/city/lookup":
+                return httpx.Response(
+                    200,
+                    json={
+                        "code": "200",
+                        "location": [{"name": "柳州", "lat": "24.32546", "lon": "109.41595"}],
+                    },
+                )
+            if request.url.path == "/v7/weather/now":
+                return httpx.Response(
+                    200,
+                    json={
+                        "code": "200",
+                        "updateTime": "2026-12-25T10:00:00+08:00",
+                        "now": {"temp": "20", "text": "晴", "icon": "100", "precip": "0.0", "windScale": "2"},
+                    },
+                )
+            if "/weatheralert/v1/current/" in request.url.path:
+                return httpx.Response(200, json={"alerts": []})
+        return httpx.Response(404, json={"status": "0"})
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        amap = AmapGateway(settings, db, client=client)
+        qw = QWeatherGateway(settings, db, client=client)
+
+        pois, degs = await tool_search_real_pois(amap, "上海市", "今天去哪吃", limit=5)
+        assert degs == []
+        assert len(amap_calls) == 1
+        assert amap_calls[0].get("types") == "050000|050500"
+        assert amap_calls[0].get("keywords") == "美食"
+        assert [p.name for p in pois] == ["老吉士酒家(天平路店)"]
+        assert all(p.typecode.startswith("05") for p in pois)
+        assert not any("丰田" in p.name for p in pois)
+
+        weather_res, weather_degs = await tool_fetch_weather(qw, "柳州市")
+        assert weather_degs == []
+        assert weather_res["available"] is True
+        assert "三联业态" not in weather_res["summary"]
+
+        draft = build_session_draft_card(city="上海市", title="周五晚饭", participants=[])
+        assert "聚会局" not in draft.summary
+        assert "聚会提议" in draft.summary
+    finally:
+        await client.aclose()
+        await db.close()

@@ -16,3 +16,6 @@
 | 2026-12-24 | android-gates-and-hardening | Slice 1 — 定位、地图选点与常聚搭子真坐标（android-gates-and-hardening） | [plan.md](2026-12-24-android-gates-and-hardening/plan.md) |
 | 2026-12-24 | slice2-camera-escort-ux | Slice 2 — 拍菜单真机拍照、赴约通知/定时/地图闭环与聚点交互补齐（slice2-camera-escort-ux） | [plan.md](2026-12-24-slice2-camera-escort-ux/plan.md) |
 | 2026-12-24 | slice3-rich-local-discovery | Slice 3 — 充实 4 Tab 高频体验与顺手打磨细节（slice3-rich-local-discovery） | [plan.md](2026-12-24-slice3-rich-local-discovery/plan.md) |
+| 2026-12-25 | android-ui-redesign | android-ui-redesign | [plan.md](2026-12-25-android-ui-redesign/plan.md) |
+| 2026-12-25 | server-weather-h5-poi-fixes | server-weather-h5-poi-fixes | [plan.md](2026-12-25-server-weather-h5-poi-fixes/plan.md) |
+| 2026-12-26 | v230-foundation-hardening | v230-foundation-hardening | [plan.md](2026-12-26-v230-foundation-hardening/plan.md) |

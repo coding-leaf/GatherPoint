@@ -85,30 +85,92 @@ object CoordinateTransform {
 object LocationHelper {
     private const val LOG_TAG = "GatherPointLocation"
     private const val LOCATION_TIMEOUT_MS = 3500L
-    private const val CITY_MATCH_MAX_KM = 60.0
+    private const val CITY_MATCH_MAX_KM = 80.0
     private const val EARTH_RADIUS_KM = 6371.0
 
     private val SUPPORTED_CITY_CENTERS: List<Pair<String, Pair<Double, Double>>> = listOf(
-        "杭州市" to (30.2741 to 120.1551),
+        // 直辖市 & 港澳
         "北京市" to (39.9042 to 116.4074),
         "上海市" to (31.2304 to 121.4737),
-        "广州市" to (23.1291 to 113.2644),
-        "深圳市" to (22.5431 to 114.0579),
-        "成都市" to (30.5728 to 104.0668),
+        "天津市" to (39.3434 to 117.3616),
+        "重庆市" to (29.5630 to 106.5516),
+        "香港特别行政区" to (22.3193 to 114.1694),
+        "澳门特别行政区" to (22.1987 to 113.5439),
+        // 福建省（全 9 地级市）
+        "福州市" to (26.0745 to 119.2965),
+        "厦门市" to (24.4798 to 118.0894),
+        "泉州市" to (24.8741 to 118.6757),
+        "漳州市" to (24.5130 to 117.6471),
+        "莆田市" to (25.4541 to 119.0078),
+        "宁德市" to (26.6657 to 119.5479),
+        "龙岩市" to (25.0751 to 117.0174),
+        "三明市" to (26.2634 to 117.6387),
+        "南平市" to (26.6418 to 118.1777),
+        // 浙江省
+        "杭州市" to (30.2741 to 120.1551),
+        "宁波市" to (29.8683 to 121.5440),
+        "温州市" to (27.9938 to 120.6994),
+        "嘉兴市" to (30.7461 to 120.7555),
+        "湖州市" to (30.8943 to 120.0868),
+        "绍兴市" to (30.0302 to 120.5802),
+        "金华市" to (29.0791 to 119.6474),
+        "衢州市" to (28.9701 to 118.8595),
+        "舟山市" to (29.9853 to 122.2072),
+        "台州市" to (28.6564 to 121.4208),
+        "丽水市" to (28.4676 to 119.9228),
+        // 江苏省
         "南京市" to (32.0603 to 118.7969),
         "苏州市" to (31.2989 to 120.5853),
+        "无锡市" to (31.4912 to 120.3119),
+        "常州市" to (31.8112 to 119.9741),
+        "南通市" to (31.9802 to 120.8943),
+        "扬州市" to (32.3942 to 119.4129),
+        "徐州市" to (34.2044 to 117.2858),
+        // 广东省
+        "广州市" to (23.1291 to 113.2644),
+        "深圳市" to (22.5431 to 114.0579),
+        "珠海市" to (22.2710 to 113.5767),
+        "佛山市" to (23.0215 to 113.1214),
+        "东莞市" to (23.0207 to 113.7518),
+        "中山市" to (22.5176 to 113.3928),
+        "惠州市" to (23.1118 to 114.4162),
+        "汕头市" to (23.3541 to 116.6820),
+        "潮州市" to (23.6570 to 116.6226),
+        // 全国其余省会 / 首府 / 重点旅游城市
+        "成都市" to (30.5728 to 104.0668),
         "武汉市" to (30.5928 to 114.3055),
         "西安市" to (34.3416 to 108.9398),
-        "重庆市" to (29.5630 to 106.5516),
-        "天津市" to (39.3434 to 117.3616),
         "长沙市" to (28.2282 to 112.9388),
-        "厦门市" to (24.4798 to 118.0894),
         "青岛市" to (36.0671 to 120.3826),
-        "宁波市" to (29.8683 to 121.5440),
+        "济南市" to (36.6512 to 117.1201),
+        "烟台市" to (37.4638 to 121.4479),
+        "威海市" to (37.5131 to 122.1204),
         "郑州市" to (34.7466 to 113.6254),
+        "洛阳市" to (34.6197 to 112.4540),
         "合肥市" to (31.8206 to 117.2272),
-        "福州市" to (26.0745 to 119.2965),
+        "黄山市" to (29.7147 to 118.3375),
+        "南昌市" to (28.6820 to 115.8579),
+        "景德镇市" to (29.2688 to 117.1784),
         "昆明市" to (25.0389 to 102.7183),
+        "大理州" to (25.6065 to 100.2676),
+        "丽江市" to (26.8550 to 100.2278),
+        "贵阳市" to (26.6470 to 106.6302),
+        "南宁市" to (22.8170 to 108.3665),
+        "桂林市" to (25.2736 to 110.2902),
+        "海口市" to (20.0440 to 110.1999),
+        "三亚市" to (18.2528 to 109.5120),
+        "沈阳市" to (41.8057 to 123.4315),
+        "大连市" to (38.9140 to 121.6147),
+        "长春市" to (43.8171 to 125.3235),
+        "哈尔滨市" to (45.8038 to 126.5350),
+        "石家庄市" to (38.0428 to 114.5149),
+        "太原市" to (37.8706 to 112.5489),
+        "呼和浩特市" to (40.8426 to 111.7492),
+        "兰州市" to (36.0611 to 103.8343),
+        "西宁市" to (36.6171 to 101.7782),
+        "银川市" to (38.4872 to 106.2309),
+        "乌鲁木齐市" to (43.8256 to 87.6168),
+        "拉萨市" to (29.6525 to 91.1721),
     )
 
     private val DEFAULT_VIEWPORT_CENTER: Pair<Double, Double> = 30.2741 to 120.1551
@@ -285,8 +347,22 @@ object LocationHelper {
     private suspend fun finalizeRealLocation(
         context: Context,
         rawLocation: Location,
-        fallbackCity: String,
+        @Suppress("UNUSED_PARAMETER") fallbackCity: String,
     ): LocationFetchResult {
+        if (CoordinateTransform.isOutOfChina(rawLocation.latitude, rawLocation.longitude)) {
+            Log.w(
+                LOG_TAG,
+                "out_of_china_location lat=${rawLocation.latitude} lng=${rawLocation.longitude}",
+            )
+            return LocationFetchResult(
+                gcj02Lat = null,
+                gcj02Lng = null,
+                displayName = "",
+                detectedCity = null,
+                isFromRealLocation = false,
+                fallbackReason = "当前无法获取真实位置，请手动选择城市或检查模拟定位",
+            )
+        }
         val (gcjLat, gcjLng) = CoordinateTransform.wgs84ToGcj02(
             wgsLat = rawLocation.latitude,
             wgsLng = rawLocation.longitude,
@@ -295,7 +371,6 @@ object LocationHelper {
         val detectedCity = geocodedCity
             ?.takeIf { it.isNotBlank() }
             ?: inferNearestSupportedCity(gcjLat, gcjLng)
-            ?: fallbackCity
         val displayName = geocodedName?.takeIf { it.isNotBlank() } ?: "当前位置"
         Log.i(
             LOG_TAG,
@@ -307,7 +382,7 @@ object LocationHelper {
             displayName = displayName,
             detectedCity = detectedCity,
             isFromRealLocation = true,
-            fallbackReason = null,
+            fallbackReason = if (detectedCity == null) "当前无法识别所在城市，请手动选择" else null,
         )
     }
 
@@ -448,6 +523,13 @@ object LocationHelper {
         return trimmed.isNotEmpty() && !isPureNumericOrCoords(trimmed) && !isGooglePlusCode(trimmed)
     }
 
+    private val AUTONOMOUS_PREFECTURE_SHORT_NAMES = setOf(
+        "阿坝州", "凉山州", "甘孜州", "恩施州", "湘西州", "大理州", "楚雄州", "红河州",
+        "文山州", "西双版纳州", "德宏州", "怒江州", "迪庆州", "延边州", "临夏州", "甘南州",
+        "海北州", "黄南州", "海南州", "果洛州", "玉树州", "海西州", "昌吉州", "博州",
+        "巴州", "克州", "伊犁州", "黔西南州", "黔东南州", "黔南州",
+    )
+
     internal fun ensureCitySuffix(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return trimmed
@@ -457,7 +539,8 @@ object LocationHelper {
         if (!containsChinese) return trimmed
         return if (
             trimmed.endsWith("市") ||
-            trimmed.endsWith("州") ||
+            trimmed.endsWith("自治州") ||
+            trimmed in AUTONOMOUS_PREFECTURE_SHORT_NAMES ||
             trimmed.endsWith("盟") ||
             trimmed.endsWith("区") ||
             trimmed.endsWith("县") ||

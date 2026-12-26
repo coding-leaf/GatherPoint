@@ -48,7 +48,7 @@
 
   function getShareCodeFromPath() {
     var path = (global.location && global.location.pathname) || '';
-    var match = path.match(/\/s\/([A-Za-z0-9]+)\/?$/);
+    var match = path.match(/\/(?:s|join)\/([A-Za-z0-9]+)\/?$/);
     if (match && match[1]) {
       return match[1].toUpperCase();
     }
