@@ -1,0 +1,16 @@
+{
+  "slug": "v230-holiday-packing-wheel",
+  "dirName": "2026-12-26-v230-holiday-packing-wheel",
+  "title": "v230-holiday-packing-wheel",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-26T05:24:43.792Z",
+  "instanceId": "tsk_842d6a63487ea3a7",
+  "baseCommit": "1d4394a7fa848faec9cfaf6d5d1bd65665e4a972",
+  "approvedGovernancePaths": [
+    ".trellis/spec/server-contracts.md"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-26T05:30:09.024Z",
+  "archivedAt": "2026-12-26T06:49:33.616Z"
+}

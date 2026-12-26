@@ -211,6 +211,9 @@ fun TravelScreen(
     container: AppContainer,
     onInviteToParty: (city: String, destName: String) -> Unit,
     onOpenActiveParty: (sessionId: String) -> Unit = {},
+    onInviteForDate: (city: String, isoDate: String, label: String) -> Unit = { c, _, l ->
+        onInviteToParty(c, l)
+    },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -237,8 +240,9 @@ fun TravelScreen(
     var isIndicesExpanded by remember { mutableStateOf(false) }
     var activeAlertDialog by remember { mutableStateOf<WeatherAlertItem?>(null) }
 
-    // Shared national city picker sheet
+    // Shared national city picker sheet & 14-day holiday window sheet
     var showCityPicker by remember { mutableStateOf(false) }
+    var showHolidaySheet by remember { mutableStateOf(false) }
 
     // Origin / destination commute comparison state
     var originPlace by remember { mutableStateOf<GeoCandidate?>(null) }
@@ -718,8 +722,10 @@ fun TravelScreen(
             TravelTopBar(
                 city = city,
                 holidayBadgeText = briefing?.holiday?.badgeText,
+                hasUpcomingWindows = briefing?.upcomingWindows?.isNotEmpty() == true,
                 isRefreshing = isBriefingLoading,
                 onCityClick = { showCityPicker = true },
+                onHolidayClick = { showHolidaySheet = true },
                 onRefreshClick = { refreshTrigger += 1 },
             )
         }
@@ -971,6 +977,17 @@ fun TravelScreen(
         )
     }
 
+    if (showHolidaySheet) {
+        UpcomingHolidaySheet(
+            city = city,
+            windows = briefing?.upcomingWindows.orEmpty(),
+            onSelectDateForParty = { isoDate, label ->
+                onInviteForDate(city, isoDate, label)
+            },
+            onDismiss = { showHolidaySheet = false },
+        )
+    }
+
     // Click-to-Search Landmark Dialog (NO typeahead on every keystroke)
     activeLandmarkTarget?.let { target ->
         val cityRecentPlaces = remember(recentPlaces, city) {
@@ -1209,8 +1226,10 @@ fun TravelScreen(
 private fun TravelTopBar(
     city: String,
     holidayBadgeText: String?,
+    hasUpcomingWindows: Boolean,
     isRefreshing: Boolean,
     onCityClick: () -> Unit,
+    onHolidayClick: () -> Unit,
     onRefreshClick: () -> Unit,
 ) {
     Row(
@@ -1259,12 +1278,34 @@ private fun TravelTopBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.weight(1f, fill = false),
         ) {
-            if (isNoteworthyHolidayBadge(holidayBadgeText)) {
-                WarmPill(
-                    text = holidayBadgeText!!.trim(),
-                    tone = WarmPillTone.Subtle,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
+            val holidayChipText = when {
+                isNoteworthyHolidayBadge(holidayBadgeText) -> holidayBadgeText!!.trim()
+                hasUpcomingWindows -> "近14天休假"
+                else -> null
+            }
+            if (holidayChipText != null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = BgSubtle,
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onHolidayClick),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = "$holidayChipText ▾",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
             IconButton(
                 onClick = onRefreshClick,
@@ -1502,6 +1543,9 @@ private fun OutingDecisionCard(
                 }
             }
         }
+
+        // Real-data outing/packing advice chips (never depends on hardcoded-null aqi)
+        PackingAdviceBar(briefing = briefing)
 
         // Collapsible single-line footer: living indices & sunset
         val hasFooterData = briefing.indices.isNotEmpty() || !briefing.sunsetTime.isNullOrBlank()

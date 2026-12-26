@@ -932,15 +932,37 @@ data class LifeIndexItem(
 )
 
 @Serializable
+data class UpcomingWindowItem(
+    @SerialName("date") val date: String,
+    @SerialName("weekday_label") val weekdayLabel: String,
+    @SerialName("label") val label: String,
+    @SerialName("is_holiday") val isHoliday: Boolean,
+    @SerialName("is_makeup_workday") val isMakeupWorkday: Boolean,
+    @SerialName("days_from_today") val daysFromToday: Int,
+)
+
+@Serializable
+data class HourlyWeatherSummary(
+    @SerialName("min_temp_c") val minTempC: Double,
+    @SerialName("max_temp_c") val maxTempC: Double,
+    @SerialName("temp_swing_c") val tempSwingC: Double,
+    @SerialName("rain_hours_count") val rainHoursCount: Int,
+    @SerialName("first_rain_time") val firstRainTime: String? = null,
+    @SerialName("summary_text") val summaryText: String,
+)
+
+@Serializable
 data class TravelBriefingResponse(
     @SerialName("city") val city: String,
     @SerialName("query_date") val queryDate: String,
     @SerialName("holiday") val holiday: HolidayInfo? = null,
+    @SerialName("upcoming_windows") val upcomingWindows: List<UpcomingWindowItem> = emptyList(),
     @SerialName("alerts") val alerts: List<WeatherAlertItem> = emptyList(),
     @SerialName("current") val current: TravelCurrentWeather? = null,
     @SerialName("action_headline") val actionHeadline: String? = null,
     @SerialName("minutely_summary") val minutelySummary: String? = null,
     @SerialName("minutely_bars") val minutelyBars: List<MinutelyPrecipBar> = emptyList(),
+    @SerialName("hourly_summary") val hourlySummary: HourlyWeatherSummary? = null,
     @SerialName("aqi") val aqi: AirQualitySummary? = null,
     @SerialName("sunset_time") val sunsetTime: String? = null,
     @SerialName("indices") val indices: List<LifeIndexItem> = emptyList(),

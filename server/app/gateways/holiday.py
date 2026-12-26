@@ -101,3 +101,65 @@ def get_holiday_status(
         )
     except Exception:
         return None, ["HOLIDAY_DATA_UNAVAILABLE"]
+
+
+def get_upcoming_14d_windows(
+    start_date: date | None = None,
+    days: int = 14,
+) -> list[dict[str, Any]]:
+    """Return noteworthy upcoming days (holidays, weekends, makeup workdays) within [0, days).
+
+    100% local offline calculation backed by chinesecalendar (0 external API quota).
+    """
+    base = start_date or date.today()
+    horizon = max(1, min(days, 31))
+    try:
+        import chinese_calendar  # type: ignore[import-untyped]
+    except Exception:
+        chinese_calendar = None
+
+    windows: list[dict[str, Any]] = []
+    for offset in range(horizon):
+        day = base + timedelta(days=offset)
+        weekday_label = _WEEKDAY_LABELS[day.weekday()]
+        if chinese_calendar is not None:
+            try:
+                is_hol = bool(chinese_calendar.is_holiday(day))
+                is_work = bool(chinese_calendar.is_workday(day))
+                is_lieu = bool(
+                    hasattr(chinese_calendar, "is_in_lieu") and chinese_calendar.is_in_lieu(day)
+                )
+                _, raw_name = chinese_calendar.get_holiday_detail(day)
+                holiday_name = _localize_holiday_name(raw_name)
+            except Exception:
+                is_hol = day.weekday() >= 5
+                is_work = not is_hol
+                is_lieu = False
+                holiday_name = None
+        else:
+            is_hol = day.weekday() >= 5
+            is_work = not is_hol
+            is_lieu = False
+            holiday_name = None
+
+        # Note: chinesecalendar.is_in_lieu(day) is True for swapped-in HOLIDAYS (e.g. 2026-01-02),
+        # NOT weekend makeup workdays (which have weekday >= 5, is_holiday=False, is_workday=True).
+        is_makeup = bool((not is_hol) and day.weekday() >= 5 and is_work)
+        if is_hol:
+            label = f"{holiday_name}假期" if holiday_name else "周末正常休"
+        elif is_makeup:
+            label = "调休上班"
+        else:
+            continue
+
+        windows.append(
+            {
+                "date": day.isoformat(),
+                "weekday_label": weekday_label,
+                "label": label,
+                "is_holiday": is_hol,
+                "is_makeup_workday": is_makeup,
+                "days_from_today": offset,
+            }
+        )
+    return windows

@@ -53,6 +53,8 @@ __all__ = [
     "AiStreamEventType",
     # Tab 1 Travel models
     "HolidayInfo",
+    "UpcomingWindowItem",
+    "HourlyWeatherSummary",
     "WeatherAlertItem",
     "TravelCurrentWeather",
     "MinutelyPrecipBar",
@@ -221,15 +223,35 @@ class LifeIndexItem(BaseModel):
     text: str | None = None
 
 
+class UpcomingWindowItem(BaseModel):
+    date: date
+    weekday_label: str
+    label: str
+    is_holiday: bool
+    is_makeup_workday: bool
+    days_from_today: int = Field(..., ge=0, le=31)
+
+
+class HourlyWeatherSummary(BaseModel):
+    min_temp_c: float
+    max_temp_c: float
+    temp_swing_c: float = Field(..., ge=0.0)
+    rain_hours_count: int = Field(..., ge=0)
+    first_rain_time: str | None = None
+    summary_text: str
+
+
 class TravelBriefingResponse(BaseModel):
     city: str
     query_date: date
     holiday: HolidayInfo | None = None
+    upcoming_windows: list[UpcomingWindowItem] = Field(default_factory=list)
     alerts: list[WeatherAlertItem]
     current: TravelCurrentWeather | None = None
     action_headline: str | None = None
     minutely_summary: str | None = None
     minutely_bars: list[MinutelyPrecipBar] = Field(..., max_length=24)
+    hourly_summary: HourlyWeatherSummary | None = None
     aqi: AirQualitySummary | None = None
     sunset_time: str | None = None
     indices: list[LifeIndexItem]

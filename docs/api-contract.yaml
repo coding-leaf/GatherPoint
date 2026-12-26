@@ -2886,6 +2886,49 @@ components:
         text:
           type: [string, 'null']
 
+    UpcomingWindowItem:
+      type: object
+      required: [date, weekday_label, label, is_holiday, is_makeup_workday, days_from_today]
+      properties:
+        date:
+          type: string
+          format: date
+        weekday_label:
+          type: string
+          examples: ['周六']
+        label:
+          type: string
+          examples: ['周末正常休', '元旦假期', '调休上班']
+        is_holiday:
+          type: boolean
+        is_makeup_workday:
+          type: boolean
+        days_from_today:
+          type: integer
+          minimum: 0
+          maximum: 31
+
+    HourlyWeatherSummary:
+      type: object
+      required: [min_temp_c, max_temp_c, temp_swing_c, rain_hours_count, summary_text]
+      properties:
+        min_temp_c:
+          type: number
+        max_temp_c:
+          type: number
+        temp_swing_c:
+          type: number
+          minimum: 0
+        rain_hours_count:
+          type: integer
+          minimum: 0
+        first_rain_time:
+          type: [string, 'null']
+          examples: ['19:00']
+        summary_text:
+          type: string
+          examples: ['未来12小时 9~17°C · 19:00起有降水']
+
     TravelBriefingResponse:
       type: object
       required:
@@ -2907,6 +2950,12 @@ components:
             - $ref: '#/components/schemas/HolidayInfo'
             - type: 'null'
           description: 和风熔断时仍保持本地 holiday 完整可用；仅异常时置 null 并附 HOLIDAY_DATA_UNAVAILABLE
+        upcoming_windows:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/UpcomingWindowItem'
+          description: 离线 chinesecalendar 计算的未来 14 天休假/调休补班窗口（0 外部配额）
         alerts:
           type: array
           items:
@@ -2926,6 +2975,11 @@ components:
           maxItems: 24
           items:
             $ref: '#/components/schemas/MinutelyPrecipBar'
+        hourly_summary:
+          anyOf:
+            - $ref: '#/components/schemas/HourlyWeatherSummary'
+            - type: 'null'
+          description: 基于 2h 缓存逐小时预报提炼的未来 12 小时温差与降水摘要；熔断时置 null
         aqi:
           anyOf:
             - $ref: '#/components/schemas/AirQualitySummary'

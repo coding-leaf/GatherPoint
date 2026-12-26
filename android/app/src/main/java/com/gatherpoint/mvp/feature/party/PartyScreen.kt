@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -209,9 +210,13 @@ fun PartyScreen(
     container: AppContainer,
     isTabActive: Boolean = true,
     pendingDestination: Pair<String, String>?,
+    pendingTargetDateIso: String? = null,
     onConsumePendingDestination: () -> Unit,
     pendingOpenParty: Pair<String?, Int>? = null,
     onConsumePendingOpenParty: () -> Unit = {},
+    pendingOpenWheel: Int? = null,
+    onConsumePendingOpenWheel: () -> Unit = {},
+    onAskAiForCuisine: (prompt: String) -> Unit = {},
     onNavigateToMenuScanner: () -> Unit,
     onNavigateToFootprint: () -> Unit,
 ) {
@@ -250,6 +255,7 @@ fun PartyScreen(
     var editingParticipant by remember { mutableStateOf<ParticipantItem?>(null) }
     var showImportDrawer by remember { mutableStateOf(false) }
     var showQrModal by remember { mutableStateOf(false) }
+    var showDecisionWheel by remember { mutableStateOf(false) }
 
     // Pre-filled create form values (also receives pendingDestination from Tab 1)
     var createTitle by remember { mutableStateOf("周五小聚") }
@@ -264,16 +270,30 @@ fun PartyScreen(
     var isParsingPreSessionImage by remember { mutableStateOf(false) }
     var preSessionImport by remember { mutableStateOf<PendingPreSessionImport?>(null) }
 
-    LaunchedEffect(pendingDestination) {
+    LaunchedEffect(pendingDestination, pendingTargetDateIso) {
         if (pendingDestination != null) {
             val (destCity, destName) = pendingDestination
             if (destCity.isNotBlank()) createCity = destCity
-            if (destName.isNotBlank()) createTitle = "去${destName}小聚"
+            if (destName.isNotBlank()) {
+                createTitle = if (destName.contains("·")) destName else "去${destName}小聚"
+            }
+            if (!pendingTargetDateIso.isNullOrBlank()) {
+                val offsetStr = OffsetDateTime.now().offset.toString()
+                createTimePresetIndex = -1
+                createCustomDateTime = "${pendingTargetDateIso.trim()}T18:30:00$offsetStr"
+            }
             statusError = null
             conflictPayload = null
             isCreatingNew = true
             uiStage = PartyUiStage.LOBBY
             onConsumePendingDestination()
+        }
+    }
+
+    LaunchedEffect(pendingOpenWheel) {
+        if (pendingOpenWheel != null) {
+            showDecisionWheel = true
+            onConsumePendingOpenWheel()
         }
     }
 
@@ -680,6 +700,7 @@ fun PartyScreen(
                     uiStage = PartyUiStage.LOBBY
                 },
                 onRefresh = if (!effectiveShowCreate) ::refreshSession else null,
+                onOpenDecisionWheel = { showDecisionWheel = true },
             )
         }
 
@@ -768,19 +789,26 @@ fun PartyScreen(
                     onRecalculate = { triggerPlanGeneration(forceRecalculate = true) },
                     onSwapPoi = ::swapPlan,
                     onConfirmPlan = ::confirmPlan,
-                    onTogglePreference = { poiId, poiName, categoryGroup, verdict ->
+                    onOpenDecisionWheel = { showDecisionWheel = true },
+                    onTogglePreference = { poi, verdict ->
                         scope.launch(Dispatchers.IO) {
-                            val existing = merchantPrefs.firstOrNull { it.poiId == poiId }
+                            val existing = merchantPrefs.firstOrNull { it.poiId == poi.poiId }
                             if (existing?.verdict == verdict) {
-                                container.dao.deleteMerchantPreference(poiId)
+                                container.dao.deleteMerchantPreference(poi.poiId)
                             } else {
+                                val resolvedCity = sessionDetail?.session?.city
+                                    ?: activeLocalSession.city
                                 container.dao.upsertMerchantPreference(
                                     com.gatherpoint.mvp.core.database.MerchantPreferenceEntity(
-                                        poiId = poiId,
-                                        poiName = poiName,
-                                        categoryGroup = categoryGroup.name,
+                                        poiId = poi.poiId,
+                                        poiName = poi.name,
+                                        categoryGroup = poi.categoryGroup.name,
                                         verdict = verdict,
                                         updatedAt = OffsetDateTime.now().toString(),
+                                        city = resolvedCity,
+                                        address = poi.address.takeIf { it.isNotBlank() },
+                                        gcj02Lat = poi.gcj02Lat,
+                                        gcj02Lng = poi.gcj02Lng,
                                     ),
                                 )
                             }
@@ -897,6 +925,33 @@ fun PartyScreen(
     }
 
     // Manual add / edit member bottom sheet
+    if (showDecisionWheel) {
+        DecisionWheelSheet(
+            defaultCity = sessionDetail?.session?.city
+                ?: activeLocalSession?.city
+                ?: lastCity.ifBlank { "杭州市" },
+            plans = plansBundle?.plans.orEmpty(),
+            merchantPreferences = merchantPrefs,
+            onDismiss = { showDecisionWheel = false },
+            onSelectPlan = { pickedPlanId ->
+                selectedPlanId = pickedPlanId
+                if (plansBundle != null) {
+                    isCreatingNew = false
+                    uiStage = PartyUiStage.PLANS
+                }
+            },
+            onCreatePartyWithTopic = { topicCity, topic ->
+                if (topicCity.isNotBlank()) createCity = topicCity
+                createTitle = "去${topic}小聚"
+                statusError = null
+                conflictPayload = null
+                isCreatingNew = true
+                uiStage = PartyUiStage.LOBBY
+            },
+            onAskAiForCuisine = onAskAiForCuisine,
+        )
+    }
+
     if (showManualMemberDialog && activeLocalSession != null) {
         val cityForSearch = sessionDetail?.session?.city ?: activeLocalSession.city
         MemberEditorSheet(
@@ -1154,6 +1209,7 @@ private fun PartyTopSwitcherBar(
     onSelectSession: (LocalSessionEntity) -> Unit,
     onCreateNew: () -> Unit,
     onRefresh: (() -> Unit)?,
+    onOpenDecisionWheel: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -1243,16 +1299,49 @@ private fun PartyTopSwitcherBar(
             }
         }
 
-        if (onRefresh != null) {
-            IconButton(
-                onClick = onRefresh,
-                modifier = Modifier.size(48.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = BrandTint,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 40.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onOpenDecisionWheel),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "刷新",
-                    tint = TextSecondary,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Casino,
+                        contentDescription = null,
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "今天吃什么",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = BrandPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            if (onRefresh != null) {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "刷新",
+                        tint = TextSecondary,
+                    )
+                }
             }
         }
     }

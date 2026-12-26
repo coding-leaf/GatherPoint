@@ -44,7 +44,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Favorite
@@ -230,7 +233,8 @@ internal fun PartyMapAndPlanStage(
     onRecalculate: () -> Unit,
     onSwapPoi: (RecommendationPlan, SwapTarget) -> Unit,
     onConfirmPlan: (RecommendationPlan) -> Unit,
-    onTogglePreference: (String, String, CategoryGroup, String) -> Unit,
+    onOpenDecisionWheel: () -> Unit = {},
+    onTogglePreference: (PoiDetail, String) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -687,6 +691,24 @@ internal fun PartyMapAndPlanStage(
                                     color = if (selected) TextPrimary else TextSecondary,
                                 )
                             }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = BrandTint,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onOpenDecisionWheel),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Casino,
+                                contentDescription = "盲盒帮我抽一家",
+                                tint = BrandPrimary,
+                                modifier = Modifier.size(22.dp),
+                            )
                         }
                     }
 
@@ -1164,7 +1186,7 @@ private fun PlanDetailBottomSheet(
     onDismiss: () -> Unit,
     onSwapAfter: () -> Unit,
     onConfirm: () -> Unit,
-    onTogglePreference: (String, String, CategoryGroup, String) -> Unit,
+    onTogglePreference: (PoiDetail, String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1278,12 +1300,46 @@ private fun PlanDetailBottomSheet(
                 }
             }
 
-            // Local favorite / blacklist preference toggle with clear active feedback
+            // Local wishlist / favorite / blacklist preference toggles with full coordinate persistence
             val ext = GatherPointThemeTokens.extendedColors
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val isWish = diningPref == "WISHLIST"
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isWish) BrandTint else BgSubtle,
+                    border = if (isWish) BorderStroke(1.5.dp, BrandPrimary) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            onTogglePreference(plan.diningPoi, "WISHLIST")
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = if (isWish) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = null,
+                            tint = if (isWish) BrandPrimary else TextPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isWish) "已想去" else "存想去",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isWish) BrandPrimary else TextPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
                 val isFav = diningPref == "WHITELIST"
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -1294,16 +1350,11 @@ private fun PlanDetailBottomSheet(
                         .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            onTogglePreference(
-                                plan.diningPoi.poiId,
-                                plan.diningPoi.name,
-                                plan.diningPoi.categoryGroup,
-                                "WHITELIST",
-                            )
+                            onTogglePreference(plan.diningPoi, "WHITELIST")
                         },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1311,11 +1362,11 @@ private fun PlanDetailBottomSheet(
                             imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = null,
                             tint = if (isFav) ext.safeFg else TextPrimary,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (isFav) "已收藏常去" else "标为常去",
+                            text = if (isFav) "已常去" else "常去",
                             style = MaterialTheme.typography.labelLarge,
                             color = if (isFav) ext.safeFg else TextPrimary,
                             maxLines = 1,
@@ -1333,16 +1384,11 @@ private fun PlanDetailBottomSheet(
                         .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            onTogglePreference(
-                                plan.diningPoi.poiId,
-                                plan.diningPoi.name,
-                                plan.diningPoi.categoryGroup,
-                                "BLACKLIST",
-                            )
+                            onTogglePreference(plan.diningPoi, "BLACKLIST")
                         },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1350,9 +1396,9 @@ private fun PlanDetailBottomSheet(
                             imageVector = Icons.Rounded.Block,
                             contentDescription = null,
                             tint = if (isBlack) ext.dangerFg else TextPrimary,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = if (isBlack) "已避雷" else "避雷",
                             style = MaterialTheme.typography.labelLarge,

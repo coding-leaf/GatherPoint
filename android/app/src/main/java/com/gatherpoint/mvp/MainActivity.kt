@@ -188,11 +188,15 @@ private fun GatherPointShell(
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.TRAVEL) }
     var visitedTabs by remember { mutableStateOf(setOf(MainTab.TRAVEL)) }
 
-    // Cross-tab handoff state
+    // Cross-tab handoff state (all one-shot signals use null / incrementing seq sentinels)
     var pendingDestination by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingTargetDateIso by remember { mutableStateOf<String?>(null) }
     var pendingPartyJump by remember { mutableStateOf<Pair<String?, Int>?>(null) }
     var partyJumpSeq by rememberSaveable { mutableIntStateOf(0) }
+    var pendingOpenWheelSeq by remember { mutableStateOf<Int?>(null) }
+    var wheelJumpSeq by rememberSaveable { mutableIntStateOf(0) }
     var assistantInitialSubTab by rememberSaveable { mutableStateOf<Int?>(null) }
+    var assistantPrefillPrompt by remember { mutableStateOf<String?>(null) }
 
     fun openPartyTab(sessionId: String? = null) {
         partyJumpSeq += 1
@@ -232,6 +236,11 @@ private fun GatherPointShell(
                 }
                 assistantInitialSubTab = 1
                 selectedTab = MainTab.ASSISTANT
+            }
+            ShortcutTargetTab.DECISION_WHEEL -> {
+                wheelJumpSeq += 1
+                pendingOpenWheelSeq = wheelJumpSeq
+                selectedTab = MainTab.PARTY
             }
         }
     }
@@ -412,6 +421,7 @@ private fun GatherPointShell(
                             TravelScreen(
                                 container = container,
                                 onInviteToParty = { city, destName ->
+                                    pendingTargetDateIso = null
                                     pendingDestination = city to destName
                                     selectedTab = MainTab.PARTY
                                 },
@@ -420,6 +430,11 @@ private fun GatherPointShell(
                                         container.setActiveSession(sessionId)
                                         openPartyTab(sessionId)
                                     }
+                                },
+                                onInviteForDate = { city, isoDate, label ->
+                                    pendingTargetDateIso = isoDate
+                                    pendingDestination = city to label
+                                    selectedTab = MainTab.PARTY
                                 },
                             )
                         }
@@ -434,9 +449,20 @@ private fun GatherPointShell(
                                 container = container,
                                 isTabActive = isPartyActive,
                                 pendingDestination = pendingDestination,
-                                onConsumePendingDestination = { pendingDestination = null },
+                                pendingTargetDateIso = pendingTargetDateIso,
+                                onConsumePendingDestination = {
+                                    pendingDestination = null
+                                    pendingTargetDateIso = null
+                                },
                                 pendingOpenParty = pendingPartyJump,
                                 onConsumePendingOpenParty = { pendingPartyJump = null },
+                                pendingOpenWheel = pendingOpenWheelSeq,
+                                onConsumePendingOpenWheel = { pendingOpenWheelSeq = null },
+                                onAskAiForCuisine = { prompt ->
+                                    assistantPrefillPrompt = prompt
+                                    assistantInitialSubTab = 0
+                                    selectedTab = MainTab.ASSISTANT
+                                },
                                 onNavigateToMenuScanner = {
                                     assistantInitialSubTab = 1
                                     selectedTab = MainTab.ASSISTANT
@@ -456,6 +482,8 @@ private fun GatherPointShell(
                                 container = container,
                                 initialSubTab = assistantInitialSubTab,
                                 onSubTabConsumed = { assistantInitialSubTab = null },
+                                prefillPrompt = assistantPrefillPrompt,
+                                onPrefillPromptConsumed = { assistantPrefillPrompt = null },
                                 onJumpToPartySession = { sessionId ->
                                     scope.launch {
                                         container.setActiveSession(sessionId)

@@ -11,6 +11,8 @@
     <string name="shortcut_menu_long">拍菜单避雷与服务员忌口卡</string>
     <string name="shortcut_party_short">查看聚会</string>
     <string name="shortcut_party_long">进入当前活跃聚会局</string>
+    <string name="shortcut_wheel_short">今天吃什么</string>
+    <string name="shortcut_wheel_long">打开盲盒转盘快速抽一家</string>
     <string name="widget_gatherpoint_label">聚点 · 赴约与出行卡</string>
     <string name="widget_gatherpoint_desc">有聚会时展示建议出发时刻与导航，平时展示今日天气与带伞建议</string>
 </resources>

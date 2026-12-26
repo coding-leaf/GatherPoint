@@ -43,6 +43,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -102,6 +104,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import com.gatherpoint.mvp.core.database.LocalSessionEntity
+import com.gatherpoint.mvp.core.database.MerchantPreferenceEntity
 import com.gatherpoint.mvp.core.network.AiSessionDraftCard
 import com.gatherpoint.mvp.core.network.AiStreamEvent
 import com.gatherpoint.mvp.core.network.BatchParticipantsRequest
@@ -195,6 +198,8 @@ fun AssistantScreen(
     container: AppContainer,
     initialSubTab: Int?,
     onSubTabConsumed: () -> Unit,
+    prefillPrompt: String? = null,
+    onPrefillPromptConsumed: () -> Unit = {},
     onJumpToPartySession: (sessionId: String) -> Unit,
 ) {
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) }
@@ -228,6 +233,8 @@ fun AssistantScreen(
         when (selectedSubTab) {
             0 -> LifeChatSubTab(
                 container = container,
+                prefillPrompt = prefillPrompt,
+                onPrefillPromptConsumed = onPrefillPromptConsumed,
                 onSwitchToMenuScanner = { selectedSubTab = 1 },
                 onJumpToPartySession = onJumpToPartySession,
             )
@@ -240,6 +247,8 @@ fun AssistantScreen(
 @Composable
 private fun LifeChatSubTab(
     container: AppContainer,
+    prefillPrompt: String?,
+    onPrefillPromptConsumed: () -> Unit,
     onSwitchToMenuScanner: () -> Unit,
     onJumpToPartySession: (sessionId: String) -> Unit,
 ) {
@@ -252,10 +261,23 @@ private fun LifeChatSubTab(
 
     val lastCity by container.lastCity.collectAsState()
     val activeSessionId by container.activeSessionId.collectAsState()
+    val merchantPrefs by container.dao.observeMerchantPreferences().collectAsState(initial = emptyList())
+    val wishlistPoiIds = remember(merchantPrefs) {
+        merchantPrefs
+            .filter { it.verdict.equals("WISHLIST", ignoreCase = true) }
+            .map { it.poiId }
+            .toSet()
+    }
 
     var threadId by remember { mutableStateOf(prefs.getString(KEY_THREAD_ID, null)) }
     val messages = remember { mutableStateListOf<ChatBubbleState>() }
     var inputText by remember { mutableStateOf("") }
+
+    LaunchedEffect(prefillPrompt) {
+        val text = prefillPrompt?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        inputText = text
+        onPrefillPromptConsumed()
+    }
     var attachedImageBytes by remember { mutableStateOf<ByteArray?>(null) }
     var attachedImageBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var isEncodingImage by remember { mutableStateOf(false) }
@@ -984,6 +1006,29 @@ private fun LifeChatSubTab(
                         msg = msg,
                         busyDraftId = busyDraftId,
                         busyPoiId = busyPoiId,
+                        wishlistPoiIds = wishlistPoiIds,
+                        onToggleWishlistPoi = { poi ->
+                            scope.launch(Dispatchers.IO) {
+                                val existing = merchantPrefs.firstOrNull { it.poiId == poi.poiId }
+                                if (existing?.verdict.equals("WISHLIST", ignoreCase = true)) {
+                                    container.dao.deleteMerchantPreference(poi.poiId)
+                                } else {
+                                    container.dao.upsertMerchantPreference(
+                                        MerchantPreferenceEntity(
+                                            poiId = poi.poiId,
+                                            poiName = poi.name,
+                                            categoryGroup = poi.categoryGroup.name,
+                                            verdict = "WISHLIST",
+                                            updatedAt = OffsetDateTime.now().toString(),
+                                            city = lastCity.ifBlank { null },
+                                            address = poi.address.takeIf { it.isNotBlank() },
+                                            gcj02Lat = poi.gcj02Lat,
+                                            gcj02Lng = poi.gcj02Lng,
+                                        ),
+                                    )
+                                }
+                            }
+                        },
                         onToggleSteps = {
                             updateMessage(msg.localId) { it.copy(stepsExpanded = !it.stepsExpanded) }
                         },
@@ -1624,6 +1669,8 @@ private fun AssistantChatCard(
     msg: ChatBubbleState,
     busyDraftId: String?,
     busyPoiId: String?,
+    wishlistPoiIds: Set<String>,
+    onToggleWishlistPoi: (PoiDetail) -> Unit,
     onToggleSteps: () -> Unit,
     onToggleTextExpand: () -> Unit,
     onNavigatePoi: (PoiDetail) -> Unit,
@@ -1894,6 +1941,8 @@ private fun AssistantChatCard(
                         AssistantPoiRow(
                             poi = poi,
                             isCreatingParty = busyPoiId == poi.poiId,
+                            isWishlisted = poi.poiId in wishlistPoiIds,
+                            onToggleWishlist = { onToggleWishlistPoi(poi) },
                             onNavigate = { onNavigatePoi(poi) },
                             onStartParty = { onStartPartyFromPoi(poi) },
                         )
@@ -1920,6 +1969,8 @@ private fun AssistantChatCard(
 private fun AssistantPoiRow(
     poi: PoiDetail,
     isCreatingParty: Boolean,
+    isWishlisted: Boolean,
+    onToggleWishlist: () -> Unit,
     onNavigate: () -> Unit,
     onStartParty: () -> Unit,
 ) {
@@ -2013,6 +2064,35 @@ private fun AssistantPoiRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (isWishlisted) BrandTint else BgSurface,
+                border = if (isWishlisted) BorderStroke(1.dp, BrandPrimary) else BorderStroke(0.8.dp, Color(0xFFE2DBD0)),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 32.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(role = Role.Button, onClick = onToggleWishlist),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isWishlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = null,
+                        tint = if (isWishlisted) BrandPrimary else TextSecondary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (isWishlisted) "已想去" else "存想去",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isWishlisted) BrandPrimary else TextPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = BgSurface,

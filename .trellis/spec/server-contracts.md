@@ -20,7 +20,7 @@ watch:
   - `HardAvoidTag` 为 6 项闭合枚举（`NO_SPICY` / `NO_SEAFOOD` / `HALAL` / `NO_BEEF_LAMB` / `VEGETARIAN` / `NO_ALCOHOL`）；自由文本忌口备注如需入库，应以独立可选字段向后兼容扩展。
   - `PreferCategory` 为 16 项闭合枚举（8 项正餐菜系 + 8 项饭后去处），已接入 `fairness.py` 推荐打分。
   - `TravelMode` 为 4 项闭合枚举（`TRANSIT` / `TAXI` / `DRIVING` / `WALKING`）。
-- **数值与空值契约**：`budget_max` 有效区间为 `10..5000`；`score_breakdown.bonus_score` 满分为 `5`；天气简报 `aqi` 接入真实数据源后再下发非空值，端侧按空值自动隐藏。
+- **数值与空值契约**：`budget_max` 有效区间为 `10..5000`；`score_breakdown.bonus_score` 满分为 `5`；天气简报 `aqi` 接入真实数据源后再下发非空值，端侧按空值自动隐藏；`TravelBriefingResponse` 附加可选字段 `upcoming_windows`（离线 `chinesecalendar` 未来 14 天休假/补班日，0 外部配额；**注意 `chinesecalendar.is_in_lieu(day)` 表示调休放假日而非周末补班日，补班日须判 `(not is_holiday) and weekday >= 5 and is_workday`**）与 `hourly_summary`（复用 2h Geohash5 缓存的 `qweather.get_hourly(24h)` 提炼未来 12 小时温差与降水摘要，配额熔断时跳过置 `null`）。
 - **城市缓存键规范**：`travel.py` 与 `amap.py` 直接以 `city.strip()` 作为缓存键，保持双端统一使用带「市」后缀的标准城市名以最大化缓存命中率。
 - **全国市县天气坐标解析**：缺省坐标查天气时，统一走 `qweather.lookup_city_center(city)`（14 城快表 → 复用 `geo_search_cache` 的 `city_center:{normalized}` 键 30 天缓存 + stale 降级 → 和风 `/geo/v2/city/lookup?range=cn`，404 时去行政区后缀重试一次），共享 `qweather:weather` 配额桶；严禁走高德搜索，避免消耗 5,000 次/月高德免费配额。
 

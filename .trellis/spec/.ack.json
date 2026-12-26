@@ -9,11 +9,11 @@
     }
   },
   ".trellis/spec/server-contracts.md": {
-    "specHash": "18bfdd019754cc5268820c549fde7b67",
+    "specHash": "57d469c624fc098710d4511250e16249",
     "files": {
       "server/app/gateways/qweather.py": "8d59d9066d8a1bfe4417335ab677fe21",
       "server/app/main.py": "80a5cf07acfe4b9c6df5bab1a54d9d32",
-      "server/app/routers/travel.py": "1478b4bd524b596fd6f51b1ccbccf837",
+      "server/app/routers/travel.py": "647182454c5561d930f876de6d853cd7",
       "server/app/schemas/party.py": "88fb683eac3960ba907cd11b6350c767",
       "server/app/services/lifecycle.py": "e7a16fdbe692766f5c513a25788e4948"
     }

@@ -96,6 +96,22 @@ def _mock_transport(
                         },
                     )
                 return httpx.Response(200, json={"code": "404"})
+            if path == "/v7/weather/24h":
+                base = datetime(2026, 12, 24, 13, 0, tzinfo=timezone(timedelta(hours=8)))
+                hourly = []
+                for idx in range(12):
+                    fx = (base + timedelta(hours=idx)).isoformat()
+                    temp = 17 - idx if idx < 8 else 9
+                    is_rain = idx in (6, 7)
+                    hourly.append(
+                        {
+                            "fxTime": fx,
+                            "temp": str(temp),
+                            "text": "小雨" if is_rain else "多云",
+                            "precip": "0.6" if is_rain else "0.0",
+                        }
+                    )
+                return httpx.Response(200, json={"code": "200", "hourly": hourly})
             if path == "/v7/weather/now":
                 return httpx.Response(
                     200,
@@ -945,3 +961,62 @@ async def test_ai_poi_search_filters_non_dining_and_no_jargon(tmp_path: Path) ->
     finally:
         await client.aclose()
         await db.close()
+
+
+def test_travel_briefing_upcoming_14d_windows_and_hourly_summary_with_fuse(tmp_path: Path) -> None:
+    from datetime import date as date_cls
+    from app.gateways.holiday import get_upcoming_14d_windows
+
+    windows_2026 = get_upcoming_14d_windows(date_cls(2026, 1, 1), days=14)
+    assert len(windows_2026) >= 4
+    assert all(0 <= w["days_from_today"] < 14 for w in windows_2026)
+    assert all(w["is_holiday"] or w["is_makeup_workday"] for w in windows_2026)
+    assert all(not (w["is_holiday"] and w["is_makeup_workday"]) for w in windows_2026)
+    by_date = {w["date"]: w for w in windows_2026}
+    # 2026-01-02 is a swapped-in New Year holiday (is_in_lieu=True in chinesecalendar, NOT a makeup workday)
+    assert by_date["2026-01-02"]["is_holiday"] is True
+    assert by_date["2026-01-02"]["is_makeup_workday"] is False
+    # 2026-01-04 (Sunday) is a genuine makeup workday
+    assert by_date["2026-01-04"]["is_holiday"] is False
+    assert by_date["2026-01-04"]["is_makeup_workday"] is True
+
+    recorded: list[tuple[str, str, dict[str, str]]] = []
+    settings = _make_settings(tmp_path, qweather_daily_limit=50, qweather_monthly_limit=50)
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=_mock_transport(recorded)))
+    with TestClient(app) as client:
+        resp = client.get(
+            "/api/v1/travel/briefing",
+            params={"city": "杭州市", "gcj02_lat": 30.208, "gcj02_lng": 120.212},
+            headers={"X-Device-Id": _DEVICE_A},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["upcoming_windows"]) >= 2
+        hourly = body["hourly_summary"]
+        assert hourly is not None
+        assert hourly["min_temp_c"] == 9.0
+        assert hourly["max_temp_c"] == 17.0
+        assert hourly["temp_swing_c"] == 8.0
+        assert hourly["rain_hours_count"] == 2
+        assert hourly["first_rain_time"] == "19:00"
+        assert "19:00" in hourly["summary_text"]
+
+    # Quota circuit open: offline upcoming_windows still populated, hourly_summary gracefully None
+    recorded_fused: list[tuple[str, str, dict[str, str]]] = []
+    fused_settings = _make_settings(tmp_path / "fused", qweather_daily_limit=0, qweather_monthly_limit=0)
+    fused_app = create_app(
+        fused_settings,
+        http_client=httpx.AsyncClient(transport=_mock_transport(recorded_fused)),
+    )
+    with TestClient(fused_app) as client:
+        resp = client.get(
+            "/api/v1/travel/briefing",
+            params={"city": "杭州市", "gcj02_lat": 30.208, "gcj02_lng": 120.212},
+            headers={"X-Device-Id": _DEVICE_A},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["upcoming_windows"]) >= 2
+        assert body["hourly_summary"] is None
+        assert "WEATHER_QUOTA_CIRCUIT_OPEN" in body["degradations"]
+        assert len(recorded_fused) == 0

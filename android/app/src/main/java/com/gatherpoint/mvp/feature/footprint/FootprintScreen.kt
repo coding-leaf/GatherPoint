@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Schedule
@@ -1427,6 +1428,49 @@ private fun MerchantListArchiveCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val hasCoords = pref.gcj02Lat != null &&
+                            pref.gcj02Lng != null &&
+                            pref.gcj02Lat.isFinite() &&
+                            pref.gcj02Lng.isFinite() &&
+                            (pref.gcj02Lat != 0.0 || pref.gcj02Lng != 0.0)
+                        if (!pref.verdict.equals(VERDICT_BLACKLIST, ignoreCase = true) && hasCoords) {
+                            val navContext = LocalContext.current
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = BgSubtle,
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 36.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(role = Role.Button) {
+                                        NativeHelpers.openAmapNavigation(
+                                            context = navContext,
+                                            navUri = null,
+                                            name = pref.poiName,
+                                            lat = pref.gcj02Lat,
+                                            lng = pref.gcj02Lng,
+                                        )
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Navigation,
+                                        contentDescription = null,
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "导航",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
                         if (!pref.verdict.equals(VERDICT_BLACKLIST, ignoreCase = true)) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),

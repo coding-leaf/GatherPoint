@@ -18,13 +18,14 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.db.database import Database, encode_geohash
 from app.gateways import GatewayError
 from app.gateways.amap import AmapGateway
-from app.gateways.holiday import get_holiday_status
+from app.gateways.holiday import get_holiday_status, get_upcoming_14d_windows
 from app.gateways.qweather import CITY_CENTERS_FAST_TABLE, QWeatherGateway, resolve_fast_city_center
 from app.schemas.foundation import CacheMeta, DegradationCode, ErrorCode, ErrorResponse, Gcj02Point
 from app.schemas.party import TravelMode
 from app.schemas.travel_ai import (
     CommuteMode,
     HolidayInfo,
+    HourlyWeatherSummary,
     LifeIndexItem,
     MinutelyPrecipBar,
     NearbyCategory,
@@ -36,6 +37,7 @@ from app.schemas.travel_ai import (
     TravelCurrentWeather,
     TravelNearbyRequest,
     TravelNearbyResponse,
+    UpcomingWindowItem,
     WeatherAlertItem,
     WeatherAlertSeverity,
 )
@@ -259,6 +261,9 @@ async def get_travel_briefing(
     holiday_dict, holiday_degs = get_holiday_status(today)
     degradations.extend(holiday_degs)
     holiday = HolidayInfo.model_validate(holiday_dict) if holiday_dict else None
+    upcoming_windows = [
+        UpcomingWindowItem.model_validate(item) for item in get_upcoming_14d_windows(today)
+    ]
 
     qweather: QWeatherGateway = request.app.state.qweather_gateway
     coords: tuple[float, float] | None
@@ -272,6 +277,7 @@ async def get_travel_briefing(
     current: TravelCurrentWeather | None = None
     minutely_summary: str | None = None
     minutely_bars: list[MinutelyPrecipBar] = []
+    hourly_summary: HourlyWeatherSummary | None = None
     indices: list[LifeIndexItem] = []
     metas: list[dict[str, Any]] = []
 
@@ -388,6 +394,13 @@ async def get_travel_briefing(
                         )
                     )
 
+            hourly_payload, hourly_meta, hourly_degs = await qweather.get_hourly(
+                lat=lat, lng=lng, hours=24, city=city
+            )
+            metas.append(hourly_meta)
+            degradations.extend(hourly_degs)
+            hourly_summary = _summarize_next_12h_hourly(hourly_payload)
+
     action_headline: str | None = None
     if alerts:
         action_headline = alerts[0].title
@@ -400,16 +413,69 @@ async def get_travel_briefing(
         city=city.strip(),
         query_date=today,
         holiday=holiday,
+        upcoming_windows=upcoming_windows,
         alerts=alerts,
         current=current,
         action_headline=action_headline,
         minutely_summary=minutely_summary,
         minutely_bars=minutely_bars,
+        hourly_summary=hourly_summary,
         aqi=None,
         sunset_time=None,
         indices=indices,
         cache=_merge_cache_meta(metas, default_bucket="geohash5"),
         degradations=_coerce_degradations(degradations),
+    )
+
+
+def _summarize_next_12h_hourly(payload: dict[str, Any] | None) -> HourlyWeatherSummary | None:
+    if not isinstance(payload, dict):
+        return None
+    raw_hours = payload.get("hourly")
+    if not isinstance(raw_hours, list) or not raw_hours:
+        return None
+
+    temps: list[float] = []
+    rain_hours = 0
+    first_rain_time: str | None = None
+    for entry in raw_hours[:12]:
+        if not isinstance(entry, dict):
+            continue
+        temp_val = _safe_float(entry.get("temp"))
+        if temp_val is not None:
+            temps.append(temp_val)
+        precip_val = _safe_float(entry.get("precip")) or 0.0
+        text_val = str(entry.get("text") or "")
+        is_rainy = precip_val > 0.0 or ("雨" in text_val) or ("雪" in text_val)
+        if is_rainy:
+            rain_hours += 1
+            if first_rain_time is None:
+                fx_raw = str(entry.get("fxTime") or "").strip()
+                m = re.search(r"T(\d{2}:\d{2})", fx_raw)
+                if m:
+                    first_rain_time = m.group(1)
+
+    if not temps:
+        return None
+
+    min_t = min(temps)
+    max_t = max(temps)
+    swing = round(max(0.0, max_t - min_t), 1)
+    parts = [f"未来12小时 {min_t:g}~{max_t:g}°C"]
+    if rain_hours > 0:
+        if first_rain_time:
+            parts.append(f"{first_rain_time}起有降水")
+        else:
+            parts.append("局部有降水")
+    elif swing >= 6.0:
+        parts.append(f"温差约{swing:g}°C")
+    return HourlyWeatherSummary(
+        min_temp_c=min_t,
+        max_temp_c=max_t,
+        temp_swing_c=swing,
+        rain_hours_count=rain_hours,
+        first_rain_time=first_rain_time,
+        summary_text=" · ".join(parts),
     )
 
 

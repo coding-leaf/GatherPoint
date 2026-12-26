@@ -41,4 +41,18 @@
             <extra android:name="gp_shortcut_target" android:value="party" />
         </intent>
     </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_wheel"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_compass"
+        android:shortcutShortLabel="@string/shortcut_wheel_short"
+        android:shortcutLongLabel="@string/shortcut_wheel_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.gatherpoint.mvp"
+            android:targetClass="com.gatherpoint.mvp.MainActivity">
+            <extra android:name="gp_shortcut_target" android:value="decision_wheel" />
+        </intent>
+    </shortcut>
 </shortcuts>

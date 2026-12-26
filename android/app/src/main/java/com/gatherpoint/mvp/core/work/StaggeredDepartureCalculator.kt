@@ -45,6 +45,7 @@ enum class ShortcutTargetTab {
     TRAVEL,
     PARTY,
     MENU_SCANNER,
+    DECISION_WHEEL,
 }
 
 data class ShortcutRoute(
@@ -64,6 +65,7 @@ fun parseShortcutTarget(
         "travel" -> ShortcutRoute(ShortcutTargetTab.TRAVEL, null)
         "party" -> ShortcutRoute(ShortcutTargetTab.PARTY, cleanSessionId)
         "menu_scanner" -> ShortcutRoute(ShortcutTargetTab.MENU_SCANNER, cleanSessionId)
+        "decision_wheel" -> ShortcutRoute(ShortcutTargetTab.DECISION_WHEEL, cleanSessionId)
         else -> null
     }
 }
