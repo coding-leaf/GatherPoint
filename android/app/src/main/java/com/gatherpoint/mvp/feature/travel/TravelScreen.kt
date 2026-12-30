@@ -201,7 +201,7 @@ private data class NearbyCategoryMeta(
 
 private val NEARBY_CATEGORIES = listOf(
     NearbyCategoryMeta(NearbyCategory.PARKING, "停车场", Icons.Rounded.LocalParking),
-    NearbyCategoryMeta(NearbyCategory.PHARMACY_24H, "24h 药店", Icons.Rounded.LocalPharmacy),
+    NearbyCategoryMeta(NearbyCategory.PHARMACY_24H, "24h药店", Icons.Rounded.LocalPharmacy),
     NearbyCategoryMeta(NearbyCategory.EV_CHARGER, "充电桩", Icons.Rounded.EvStation),
     NearbyCategoryMeta(NearbyCategory.RESTROOM, "公厕", Icons.Rounded.Wc),
 )
@@ -419,6 +419,17 @@ fun TravelScreen(
             if (detectedCity != null) {
                 lastGpsCity = detectedCity
             }
+            val resolvedName = fetched.displayName.ifBlank { "当前位置" }
+            val resolvedOrigin = GeoCandidate(
+                poiId = null,
+                name = resolvedName,
+                address = detectedCity ?: city,
+                district = detectedCity.orEmpty(),
+                gcj02Lat = lat,
+                gcj02Lng = lng,
+            )
+            container.updateLastKnownLocation(resolvedOrigin)
+
             val isDifferentCity = detectedCity != null && normalizeCityKey(detectedCity) != normalizeCityKey(city)
             if (isDifferentCity && !allowSwitchCity) {
                 val pendingNearby = pendingNearbyCategory
@@ -429,15 +440,6 @@ fun TravelScreen(
                 return
             }
 
-            val resolvedName = fetched.displayName.ifBlank { "当前位置" }
-            val resolvedOrigin = GeoCandidate(
-                poiId = null,
-                name = resolvedName,
-                address = detectedCity ?: city,
-                district = detectedCity.orEmpty(),
-                gcj02Lat = lat,
-                gcj02Lng = lng,
-            )
             originPlace = resolvedOrigin
             commuteResult = null
             commuteError = null
@@ -1971,19 +1973,19 @@ private fun RouteEndpointRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 46.dp),
+            .defaultMinSize(minHeight = 42.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
-                .defaultMinSize(minHeight = 44.dp)
+                .defaultMinSize(minHeight = 42.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = onRowClick)
-                .padding(vertical = 10.dp, horizontal = 2.dp),
+                .padding(vertical = 8.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -2021,7 +2023,7 @@ private fun RouteEndpointRow(
             shape = RoundedCornerShape(8.dp),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -2430,14 +2432,14 @@ private fun NearbyAmenitiesSection(
         // 4-column equal-width grid — never scrolls or clips "公厕"
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             NEARBY_CATEGORIES.forEach { meta ->
                 val isSelected = selectedCategory == meta.category
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .defaultMinSize(minHeight = 64.dp)
+                        .defaultMinSize(minHeight = 56.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { onSelectCategory(meta.category) },
                     color = if (isSelected) BrandTint else BgSubtle,
@@ -2445,15 +2447,15 @@ private fun NearbyAmenitiesSection(
                     border = if (isSelected) BorderStroke(1.5.dp, BrandPrimary) else null,
                 ) {
                     Column(
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                     ) {
                         Icon(
                             imageVector = meta.icon,
                             contentDescription = null,
                             tint = if (isSelected) BrandPrimary else TextSecondary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                         Text(
                             text = meta.label,

@@ -84,7 +84,9 @@ import com.gatherpoint.mvp.core.ui.BrandPressed
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.CustomAvoidNotesStore
+import com.gatherpoint.mvp.core.ui.DEFAULT_ORGANIZER_NICKNAME
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.isValidGcj02Coord
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
 import com.gatherpoint.mvp.core.ui.GpInputField
 import com.gatherpoint.mvp.core.ui.GpSheetActionBar
@@ -129,6 +131,7 @@ internal fun MemberEditorSheet(
     container: AppContainer,
     city: String,
     existing: ParticipantItem?,
+    isSelfMode: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (ParticipantUpsertRequest) -> Unit,
 ) {
@@ -140,8 +143,15 @@ internal fun MemberEditorSheet(
     var nickname by remember(existing?.id) { mutableStateOf(existing?.nickname.orEmpty()) }
     var originName by remember(existing?.id) { mutableStateOf(existing?.originName.orEmpty()) }
     var originAddress by remember(existing?.id) { mutableStateOf("") }
-    var originLat by remember(existing?.id) { mutableStateOf(existing?.originGcj02Lat) }
-    var originLng by remember(existing?.id) { mutableStateOf(existing?.originGcj02Lng) }
+    val hasValidInitialOrigin = existing != null &&
+        existing.originName.isNotBlank() &&
+        isValidGcj02Coord(existing.originGcj02Lat, existing.originGcj02Lng)
+    var originLat by remember(existing?.id) {
+        mutableStateOf(if (hasValidInitialOrigin) existing?.originGcj02Lat else null)
+    }
+    var originLng by remember(existing?.id) {
+        mutableStateOf(if (hasValidInitialOrigin) existing?.originGcj02Lng else null)
+    }
     var travelMode by remember(existing?.id) { mutableStateOf(existing?.travelMode ?: TravelMode.TRANSIT) }
 
     val initialBudget = existing?.budgetMax ?: 150
@@ -184,8 +194,16 @@ internal fun MemberEditorSheet(
                 .imePadding(),
         ) {
             GpSheetHeader(
-                title = if (existing == null) "添加同伴" else "编辑同伴",
-                subtitle = "出发地、预算和忌口都会用于挑选对大家都公平的去处",
+                title = when {
+                    isSelfMode -> "我的出行资料"
+                    existing == null -> "添加同伴"
+                    else -> "编辑同伴"
+                },
+                subtitle = if (isSelfMode) {
+                    "同伴在网页里会看到你的昵称，改一次后永久记住"
+                } else {
+                    "出发地、预算和忌口都会用于挑选对大家都公平的去处"
+                },
                 onDismiss = onDismiss,
             )
 
@@ -202,7 +220,11 @@ internal fun MemberEditorSheet(
                     value = nickname,
                     onValueChange = { nickname = it.take(16) },
                     label = "昵称",
-                    placeholder = "例如：阿杰、小敏",
+                    placeholder = if (isSelfMode) {
+                        "建议填你的微信常用昵称（默认：$DEFAULT_ORGANIZER_NICKNAME）"
+                    } else {
+                        "例如：阿杰、小敏"
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
@@ -581,9 +603,17 @@ internal fun MemberEditorSheet(
             GpSheetActionBar(
                 secondaryText = "取消",
                 onSecondaryClick = onDismiss,
-                primaryText = if (existing == null) "保存同伴" else "保存修改",
+                primaryText = when {
+                    isSelfMode -> "保存我的资料"
+                    existing == null -> "保存同伴"
+                    else -> "保存修改"
+                },
                 onPrimaryClick = {
-                    val cleanName = nickname.trim()
+                    val cleanName = if (isSelfMode) {
+                        nickname.trim().ifBlank { DEFAULT_ORGANIZER_NICKNAME }
+                    } else {
+                        nickname.trim()
+                    }
                     val lat = originLat
                     val lng = originLng
                     val budget = parsedBudget

@@ -273,6 +273,7 @@ def _mock_transport(
         # DeepSeek LLM mocks
         if host == "llm.example.invalid" and path == "/v1/chat/completions":
             body = json.loads(request.content.decode("utf-8"))
+            is_stream = bool(body.get("stream"))
             is_vision = False
             for msg in body.get("messages", []):
                 content = msg.get("content")
@@ -281,6 +282,106 @@ def _mock_transport(
                 ):
                     is_vision = True
                     break
+
+            if is_stream:
+                assert body.get("thinking") == {"type": "disabled"}
+                assert body.get("stream_options") == {"include_usage": True}
+                messages = body.get("messages", [])
+                has_tool_msg = any(m.get("role") == "tool" for m in messages)
+                if not has_tool_msg and not is_vision:
+                    # Round 0: emit parallel read-only tool calls (weather + parking search)
+                    sse_lines = [
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "id": "call_w_1",
+                                                "type": "function",
+                                                "function": {"name": "get_weather", "arguments": '{"city":'},
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        },
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "function": {"arguments": '"杭州市"}'},
+                                            },
+                                            {
+                                                "index": 1,
+                                                "id": "call_p_1",
+                                                "type": "function",
+                                                "function": {
+                                                    "name": "search_places",
+                                                    "arguments": '{"city":"杭州市","keyword":"停车场"}',
+                                                },
+                                            },
+                                        ]
+                                    },
+                                    "finish_reason": "tool_calls",
+                                }
+                            ],
+                            "usage": {"prompt_tokens": 300, "completion_tokens": 40, "prompt_cache_hit_tokens": 200},
+                        },
+                    ]
+                elif is_vision and not has_tool_msg:
+                    # Vision turn: emit terminal propose_gathering_draft
+                    draft_args = json.dumps(
+                        {
+                            "title": "周六滨江火锅局",
+                            "city": "杭州市",
+                            "mode": "COMBO",
+                            "time_slot": "DINNER",
+                            "participants": [
+                                {
+                                    "nickname": "阿杰",
+                                    "origin_text": "文泽路地铁站",
+                                    "travel_mode": "TRANSIT",
+                                    "budget_max": 120,
+                                    "hard_avoid_tags": ["NO_SPICY"],
+                                    "prefer_categories": ["HOTPOT"],
+                                }
+                            ],
+                            "reply_text": "从图片来看，阿杰建议周六晚上吃清淡火锅，人均预算120元，请确认后发起聚会。",
+                        },
+                        ensure_ascii=False,
+                    )
+                    sse_lines = [
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "id": "call_draft_1",
+                                                "type": "function",
+                                                "function": {"name": "propose_gathering_draft", "arguments": draft_args},
+                                            }
+                                        ]
+                                    },
+                                    "finish_reason": "tool_calls",
+                                }
+                            ]
+                        }
+                    ]
+                else:
+                    sse_lines = [
+                        {"choices": [{"delta": {"content": "已为你查询杭州滨江"}}]},
+                        {"choices": [{"delta": {"content": "实时天气与周边真实停车地点。"}, "finish_reason": "stop"}]},
+                    ]
+                sse_body = "".join(f"data: {json.dumps(item, ensure_ascii=False)}\n\n" for item in sse_lines) + "data: [DONE]\n\n"
+                return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=sse_body)
+
             if is_vision:
                 payload = llm_vision_reply or {
                     "title_suggestion": "周六滨江火锅局",
@@ -301,20 +402,6 @@ def _mock_transport(
             else:
                 payload = llm_chat_reply or {
                     "answer": "已为你查询杭州滨江实时天气与周边真实店铺。",
-                    "tool_calls": [
-                        {"name": "get_weather_briefing", "args": {"city": "杭州市"}},
-                        {"name": "search_amap_poi", "args": {"city": "杭州市", "keyword": "停车场"}},
-                    ],
-                    "session_draft": {
-                        "action_type": "CREATE_SESSION",
-                        "title": "滨江周六小聚",
-                        "city": "杭州市",
-                        "target_time": None,
-                        "time_slot": "DINNER",
-                        "mode": "COMBO",
-                        "participants": [],
-                        "summary": "建议新建滨江周六晚餐+续摊局（需点击确认才会创建）",
-                    },
                 }
             return httpx.Response(
                 200,
@@ -1097,3 +1184,662 @@ def test_footprint_recap_auth_llm_and_deterministic_fallback(tmp_path: Path) -> 
             assert "潮汕牛肉锅" in body["recap_text"]
             assert "118" in body["recap_text"]
             assert expected_phrase in body["recap_text"]
+
+
+# =========================================================================
+# Slice 4: 4-Layer ReAct Engine, History Window, Caching, Cancellation & UTC
+# =========================================================================
+
+
+def _sse_resp(items: list[dict[str, Any]]) -> httpx.Response:
+    body = "".join(f"data: {json.dumps(item, ensure_ascii=False)}\n\n" for item in items) + "data: [DONE]\n\n"
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body)
+
+
+def test_history_window_complete_pair_trimming_and_layer2_not_persisted(tmp_path: Path) -> None:
+    from app.agent.graph import estimate_tokens, select_history_turns
+
+    # 35 complete turns -> capped strictly to newest 30 complete pairs
+    turns = [(f"问题{i}", f"回答{i}") for i in range(35)]
+    kept_turns = select_history_turns(turns, max_turns=30, max_tokens=16384)
+    assert len(kept_turns) == 30
+    assert kept_turns[0] == ("问题5", "回答5")
+    assert kept_turns[-1] == ("问题34", "回答34")
+
+    # Token cap drops oldest COMPLETE pairs without ever truncating a single message
+    long_u = "用户长消息" * 10
+    long_a = "助手长回复" * 10
+    per_turn = estimate_tokens(long_u) + estimate_tokens(long_a) + 8
+    kept_tok = select_history_turns(
+        [(f"OLD_{long_u}", f"OLD_{long_a}"), (f"NEW_{long_u}", f"NEW_{long_a}")],
+        max_turns=30,
+        max_tokens=per_turn + 5,
+    )
+    assert len(kept_tok) == 1
+    assert kept_tok[0][0].startswith("NEW_")
+    assert kept_tok[0][1].startswith("NEW_")
+    assert kept_tok[0][0].endswith(long_u)
+
+    # End-to-end check: Layer 2 dynamic system block is NEVER persisted in assistant_messages
+    recorded: list[tuple[str, str, dict[str, str]]] = []
+    settings = _make_settings(tmp_path)
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=_mock_transport(recorded)))
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/v1/ai/chat/stream",
+            headers={"X-Device-Id": _DEVICE_A},
+            files={"message": (None, "帮我查杭州天气和附近停车场"), "city": (None, "杭州市")},
+        )
+        assert r.status_code == 200
+        events = _parse_sse_events(r.text)
+        ev_names = [n for n, _ in events]
+        # Verify exact SSE ordering: meta -> step_start/step_done -> poi_cards -> text_delta -> done
+        assert ev_names[0] == "meta"
+        assert ev_names[-1] == "done"
+        assert ev_names.index("poi_cards") > max(i for i, n in enumerate(ev_names) if n == "step_done")
+        assert ev_names.index("text_delta") > ev_names.index("poi_cards")
+
+        thread_id = next(d["thread_id"] for n, d in events if n == "meta")
+        thread_resp = client.get(f"/api/v1/ai/threads/{thread_id}", headers={"X-Device-Id": _DEVICE_A}).json()
+        for msg in thread_resp["messages"]:
+            assert "当前时间：" not in msg["content"]
+            assert "节假日状态：" not in msg["content"]
+            assert "role\":\"tool" not in msg["content"]
+
+
+def test_terminal_draft_single_llm_call_and_mixed_batch_priority(tmp_path: Path) -> None:
+    # 1. Pure propose_gathering_draft -> LLM called ONCE (no second round-trip!)
+    llm_calls_pure = 0
+
+    def _pure_draft_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal llm_calls_pure
+        if request.url.host == "llm.example.invalid":
+            llm_calls_pure += 1
+            args = json.dumps(
+                {
+                    "title": "周五火锅小聚",
+                    "city": "杭州市",
+                    "mode": "DINING_ONLY",
+                    "time_slot": "DINNER",
+                    "update_linked_session": True,
+                    "participants": [],
+                    "reply_text": "已整理好周五火锅小聚提议，请确认后创建。",
+                },
+                ensure_ascii=False,
+            )
+            return _sse_resp(
+                [
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": "call_d1",
+                                            "type": "function",
+                                            "function": {"name": "propose_gathering_draft", "arguments": args},
+                                        }
+                                    ]
+                                },
+                                "finish_reason": "tool_calls",
+                            }
+                        ]
+                    }
+                ]
+            )
+        return httpx.Response(404)
+
+    app_pure = create_app(
+        _make_settings(tmp_path / "pure"),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_pure_draft_handler)),
+    )
+    with TestClient(app_pure) as client:
+        # Also test locked session protection: CONFIRMED session must emit CREATE_SESSION
+        sess = client.post(
+            "/api/v1/sessions",
+            json={
+                "title": "已锁定聚会",
+                "city": "杭州市",
+                "target_time": (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(),
+                "time_slot": "DINNER",
+                "mode": "DINING_ONLY",
+            },
+        ).json()
+        sid = sess["session"]["session_id"]
+        tok = sess["organizer_token"]
+
+        async def _lock_session() -> None:
+            async with app_pure.state.db.immediate_transaction() as conn:
+                await conn.execute("UPDATE party_sessions SET status = 'CONFIRMED' WHERE session_id = ?;", (sid,))
+
+        client.portal.call(_lock_session)
+
+        r = client.post(
+            "/api/v1/ai/chat/stream",
+            headers={"X-Device-Id": _DEVICE_A, "X-Organizer-Token": tok},
+            files={
+                "message": (None, "帮我把聚会改成周五火锅"),
+                "city": (None, "杭州市"),
+                "session_id": (None, sid),
+            },
+        )
+        assert r.status_code == 200
+        events = _parse_sse_events(r.text)
+        assert llm_calls_pure == 1
+        draft = next(d for n, d in events if n == "session_draft")
+        assert draft["action_type"] == "CREATE_SESSION"
+        assert draft["target_session_id"] is None
+
+    # 2. Mixed batch (search_places + propose_gathering_draft): runs read-only tool THEN direct terminal draft (LLM called ONCE!)
+    llm_calls_mixed = 0
+    amap_search_calls = 0
+
+    def _mixed_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal llm_calls_mixed, amap_search_calls
+        if request.url.host == "llm.example.invalid":
+            llm_calls_mixed += 1
+            draft_args = json.dumps(
+                {"title": "滨江晚饭局", "city": "杭州市", "reply_text": "先帮你查好附近门店并生成了聚会提议。"},
+                ensure_ascii=False,
+            )
+            return _sse_resp(
+                [
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": "call_s1",
+                                            "type": "function",
+                                            "function": {
+                                                "name": "search_places",
+                                                "arguments": '{"city":"杭州市","keyword":"火锅"}',
+                                            },
+                                        },
+                                        {
+                                            "index": 1,
+                                            "id": "call_d2",
+                                            "type": "function",
+                                            "function": {"name": "propose_gathering_draft", "arguments": draft_args},
+                                        },
+                                    ]
+                                },
+                                "finish_reason": "tool_calls",
+                            }
+                        ]
+                    }
+                ]
+            )
+        if "restapi.amap.com" in request.url.host and request.url.path == "/v5/place/text":
+            amap_search_calls += 1
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "pois": [
+                        {
+                            "id": "B0HOTPOT01",
+                            "name": "潮汕牛肉火锅(滨江店)",
+                            "location": "120.212,30.208",
+                            "typecode": "050100",
+                            "address": "滨江区江南大道1号",
+                            "adname": "滨江区",
+                            "business": {"cost": "110"},
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    app_mixed = create_app(
+        _make_settings(tmp_path / "mixed"),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_mixed_handler)),
+    )
+    with TestClient(app_mixed) as client:
+        r = client.post(
+            "/api/v1/ai/chat/stream",
+            headers={"X-Device-Id": _DEVICE_A},
+            files={"message": (None, "找家火锅顺便帮我组局"), "city": (None, "杭州市")},
+        )
+        assert r.status_code == 200
+        events = _parse_sse_events(r.text)
+        ev_names = [n for n, _ in events]
+        assert llm_calls_mixed == 1
+        assert amap_search_calls == 1
+        assert "poi_cards" in ev_names
+        assert "session_draft" in ev_names
+        assert ev_names.index("poi_cards") < ev_names.index("session_draft")
+
+
+def test_react_budget_exhaustion_invalid_args_and_length_truncation(tmp_path: Path) -> None:
+    # 1. Persistent read-only tool caller -> strictly capped at 2 tool rounds + 1 forced tool_choice="none"
+    seen_tool_choices: list[Any] = []
+    call_idx = 0
+
+    def _loop_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_idx
+        if request.url.host == "llm.example.invalid":
+            body = json.loads(request.content.decode("utf-8"))
+            seen_tool_choices.append(body.get("tool_choice"))
+            call_idx += 1
+            if body.get("tool_choice") == "none":
+                return _sse_resp([{"choices": [{"delta": {"content": "已达到核查上限，直接给你总结。"}, "finish_reason": "stop"}]}])
+            # Always emit invalid JSON on round 1, unknown tool on round 2, and another read-only call on round 3
+            if call_idx == 1:
+                tc_name, tc_args = "search_places", "{NOT_VALID_JSON"
+            elif call_idx == 2:
+                tc_name, tc_args = "unknown_fake_tool", "{}"
+            else:
+                tc_name, tc_args = "get_weather", '{"city":"杭州市"}'
+            return _sse_resp(
+                [
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {"index": 0, "id": f"c{call_idx}", "type": "function", "function": {"name": tc_name, "arguments": tc_args}}
+                                    ]
+                                },
+                                "finish_reason": "tool_calls",
+                            }
+                        ]
+                    }
+                ]
+            )
+        return httpx.Response(404)
+
+    app_loop = create_app(
+        _make_settings(tmp_path / "loop"),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_loop_handler)),
+    )
+    with TestClient(app_loop) as client:
+        r = client.post(
+            "/api/v1/ai/chat/stream",
+            headers={"X-Device-Id": _DEVICE_A},
+            files={"message": (None, "帮我反复查一下"), "city": (None, "杭州市")},
+        )
+        assert r.status_code == 200
+        events = _parse_sse_events(r.text)
+        assert any(n == "done" for n, _ in events)
+        assert call_idx == 4  # 2 rounds + 1 budget-exhausted auto + 1 forced tool_choice="none"
+        assert seen_tool_choices[-1] == "none"
+        full_text = "".join(d["delta"] for n, d in events if n == "text_delta")
+        assert "核查上限" in full_text
+
+    # 2. finish_reason == "length" mid-tool-call -> discards partial call cleanly without crashing
+    def _trunc_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "llm.example.invalid":
+            return _sse_resp(
+                [
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {"index": 0, "id": "ct", "type": "function", "function": {"name": "search_places", "arguments": '{"keyword":"火'}}
+                                    ]
+                                },
+                                "finish_reason": "length",
+                            }
+                        ]
+                    }
+                ]
+            )
+        return httpx.Response(404)
+
+    app_trunc = create_app(
+        _make_settings(tmp_path / "trunc"),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_trunc_handler)),
+    )
+    with TestClient(app_trunc) as client:
+        r = client.post(
+            "/api/v1/ai/chat/stream",
+            headers={"X-Device-Id": _DEVICE_A},
+            files={"message": (None, "帮我搜"), "city": (None, "杭州市")},
+        )
+        assert r.status_code == 200
+        events = _parse_sse_events(r.text)
+        assert any(n == "done" for n, _ in events)
+        assert not any(n == "step_start" for n, _ in events)
+        full_text = "".join(d["delta"] for n, d in events if n == "text_delta")
+        assert "截断" in full_text
+
+
+@pytest.mark.asyncio
+async def test_stream_chat_cancellation_cleans_task_buffer_and_semaphore(tmp_path: Path) -> None:
+    import asyncio
+    from app.agent.graph import AssistantService
+    from app.db.checkpoint import CheckpointStore
+    from app.db.database import Database
+    from app.gateways.amap import AmapGateway
+    from app.gateways.deepseek import DeepSeekGateway
+    from app.gateways.qweather import QWeatherGateway
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    cp = CheckpointStore(settings.resolved_checkpoint_db_path)
+    await cp.init_db()
+
+    started = asyncio.Event()
+    task_cancelled = False
+
+    async def _hanging_stream(*args: Any, **kwargs: Any):
+        nonlocal task_cancelled
+        started.set()
+        try:
+            await asyncio.sleep(10.0)
+            yield  # pragma: no cover
+        except asyncio.CancelledError:
+            task_cancelled = True
+            raise
+
+    client = httpx.AsyncClient()
+    amap = AmapGateway(settings, db, client=client)
+    qw = QWeatherGateway(settings, db, client=client)
+    ds = DeepSeekGateway(settings, db, client=client)
+    ds.stream_chat_with_tools = _hanging_stream  # type: ignore[method-assign]
+    service = AssistantService(settings, db, cp, amap, qw, ds)
+    await service.init()
+
+    img_buf = bytearray(_VALID_PNG_HEADER + b"SECRET_IMAGE_BYTES")
+    await service.image_semaphore.acquire()
+    assert service.image_semaphore._value == 1
+
+    try:
+        gen = service.stream_chat(
+            device_id=_DEVICE_A,
+            message="看这张图",
+            city="杭州市",
+            image_bytes=img_buf,
+            image_mime="image/png",
+            preacquired_image_semaphore=True,
+        )
+        first_frame = await gen.__anext__()
+        assert "event: meta" in first_frame
+        # Advance generator so graph_task starts and enters the hanging LLM stream.
+        next_task = asyncio.create_task(gen.__anext__())
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+
+        # Cancel mid-flight and wait for cancellation/cleanup to complete.
+        next_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await next_task
+        await gen.aclose()
+
+        assert task_cancelled is True
+        assert len(img_buf) == 0  # wiped & cleared
+        assert service.image_semaphore._value == 2  # released cleanly
+        assert service._chat_semaphore._value == 3  # released cleanly
+    finally:
+        await service.close()
+        await client.aclose()
+        await cp.close()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_store_utc_legacy_offset_and_cancel_rollback(tmp_path: Path) -> None:
+    from app.db.checkpoint import CheckpointStore
+
+    cp = CheckpointStore(tmp_path / "cp.db")
+    await cp.init_db()
+    try:
+        conn, _lock = cp.get_shared_connection_and_lock()
+        # Insert a legacy +08:00 row that expires at 2026-12-30T18:00:00+08:00 (= 2026-12-30T10:00:00Z).
+        # At 2026-12-30T09:00:00Z it is NOT expired (1h remaining)!
+        await conn.execute(
+            """
+            INSERT INTO assistant_threads (
+                thread_id, device_id, session_id, title, message_count, created_at, updated_at, expires_at
+            ) VALUES (?, ?, NULL, '旧时区对话', 2, ?, ?, ?);
+            """,
+            (
+                "thr_legacy_plus8",
+                _DEVICE_A,
+                "2026-12-23T18:00:00+08:00",
+                "2026-12-23T18:00:00+08:00",
+                "2026-12-30T18:00:00+08:00",
+            ),
+        )
+        not_expired_now = datetime(2026, 12, 30, 9, 0, tzinfo=timezone.utc)
+        assert await cp.get_thread_for_device("thr_legacy_plus8", _DEVICE_A, now=not_expired_now) is not None
+        assert await cp.purge_expired_threads(ttl_days=7, now=not_expired_now) == 0
+
+        # At 2026-12-30T10:05:00Z it IS expired and gets purged cleanly!
+        expired_now = datetime(2026, 12, 30, 10, 5, tzinfo=timezone.utc)
+        assert await cp.purge_expired_threads(ttl_days=7, now=expired_now) == 1
+
+        # Verify rollback safety leaves no dangling open transaction on shared connection
+        with pytest.raises(PermissionError):
+            await cp.upsert_thread("thr_owner", _DEVICE_A, title="a")
+            await cp.upsert_thread("thr_owner", _DEVICE_B, title="hijack")
+        assert conn._connection is not None
+        assert not conn._connection.in_transaction
+    finally:
+        await cp.close()
+
+
+@pytest.mark.asyncio
+async def test_search_around_grid_cache_commute_no_fake_offset_and_category_group(tmp_path: Path) -> None:
+    from app.agent.tools import _infer_category_group, tool_compare_commute
+    from app.db.database import Database
+    from app.gateways.amap import AmapGateway
+    from app.schemas.party import CategoryGroup
+
+    # Fixed dead-code bug: 0505/0506 -> LIGHT_SOCIAL before 05 -> DINING
+    assert _infer_category_group("050500") == CategoryGroup.LIGHT_SOCIAL
+    assert _infer_category_group("050600") == CategoryGroup.LIGHT_SOCIAL
+    assert _infer_category_group("050100") == CategoryGroup.DINING
+
+    upstream_calls = 0
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal upstream_calls
+        upstream_calls += 1
+        if request.url.path == "/v5/place/around":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "pois": [
+                        {
+                            "id": "B0CAFE01",
+                            "name": "山池咖啡",
+                            "location": "120.212,30.208",
+                            "typecode": "050500",
+                            "address": "滨江区1号",
+                            "adname": "滨江区",
+                            "business": {"cost": "45"},
+                        }
+                    ],
+                },
+            )
+        if request.url.path == "/v5/place/text":
+            return httpx.Response(200, json={"status": "1", "pois": []})
+        return httpx.Response(500)
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    try:
+        amap = AmapGateway(settings, db, client=client)
+
+        # search_around grid cache hit skips amap:search quota increment
+        r1 = await amap.search_around("杭州市", 30.2081, 120.2121, "050500", radius=2000, page_size=10)
+        r2 = await amap.search_around("杭州市", 30.2084, 120.2124, "050500", radius=2000, page_size=10)
+        assert len(r1) == 1 and len(r2) == 1
+        assert upstream_calls == 1
+        quotas = await db.get_quota_snapshot(settings.default_quota_limits())
+        search_q = next(q for q in quotas if q["quota_bucket"] == "amap:search")
+        assert search_q["day_call_count"] == 1
+
+        # compare_commute NEVER fabricates (+0.015, +0.015) fake offset when destination missing
+        before_calls = upstream_calls
+        res, _degs = await tool_compare_commute(amap, "杭州市", origin=(30.208, 120.212), destination=None)
+        assert res["available"] is False
+        assert res["options"] == []
+        assert "缺少" in res["summary"]
+        assert upstream_calls == before_calls
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+def test_transitional_text_not_leaked_and_invalid_draft_json_rejected(tmp_path: Path) -> None:
+    # 1. Transitional text before propose_gathering_draft MUST NOT leak before session_draft
+    #    and MUST NOT suppress reply_text.
+    def _transitional_draft_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "llm.example.invalid":
+            draft_args = json.dumps(
+                {
+                    "title": "周日桌游小聚",
+                    "city": "杭州市",
+                    "reply_text": "已整理好周日桌游小聚提议，请核对后点击确认创建。",
+                },
+                ensure_ascii=False,
+            )
+            return _sse_resp(
+                [
+                    {"choices": [{"delta": {"content": "我先帮你整理一下。"}}]},
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": "call_td1",
+                                            "type": "function",
+                                            "function": {"name": "propose_gathering_draft", "arguments": draft_args},
+                                        }
+                                    ]
+                                },
+                                "finish_reason": "tool_calls",
+                            }
+                        ]
+                    },
+                ]
+            )
+        return httpx.Response(404)
+
+    app_td = create_app(
+        _make_settings(tmp_path / "td"),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_transitional_draft_handler)),
+    )
+    with TestClient(app_td) as client:
+        r = client.post(
+            "/api/v1/ai/chat/stream",
+            headers={"X-Device-Id": _DEVICE_A},
+            files={"message": (None, "帮我组周日桌游局"), "city": (None, "杭州市")},
+        )
+        assert r.status_code == 200
+        events = _parse_sse_events(r.text)
+        ev_names = [n for n, _ in events]
+        assert ev_names.index("session_draft") < ev_names.index("text_delta")
+        full_text = "".join(d["delta"] for n, d in events if n == "text_delta")
+        assert "我先帮你整理一下。" not in full_text
+        assert "周日桌游小聚" in full_text
+
+    # 2. Invalid JSON in propose_gathering_draft MUST NOT emit a bogus empty "周末小聚" card
+    draft_retry_calls = 0
+
+    def _invalid_draft_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal draft_retry_calls
+        if request.url.host == "llm.example.invalid":
+            draft_retry_calls += 1
+            if draft_retry_calls == 1:
+                return _sse_resp(
+                    [
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "id": "call_bad_d1",
+                                                "type": "function",
+                                                "function": {"name": "propose_gathering_draft", "arguments": "{BROKEN_JSON"},
+                                            }
+                                        ]
+                                    },
+                                    "finish_reason": "tool_calls",
+                                }
+                            ]
+                        }
+                    ]
+                )
+            return _sse_resp(
+                [
+                    {"choices": [{"delta": {"content": "参数异常，请补充标题和成员后再试。"}, "finish_reason": "stop"}]}
+                ]
+            )
+        return httpx.Response(404)
+
+    app_bad = create_app(
+        _make_settings(tmp_path / "bad_draft"),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_invalid_draft_handler)),
+    )
+    with TestClient(app_bad) as client:
+        r = client.post(
+            "/api/v1/ai/chat/stream",
+            headers={"X-Device-Id": _DEVICE_A},
+            files={"message": (None, "帮我组个局"), "city": (None, "杭州市")},
+        )
+        assert r.status_code == 200
+        events = _parse_sse_events(r.text)
+        ev_names = [n for n, _ in events]
+        assert "session_draft" not in ev_names
+        assert draft_retry_calls == 2
+        assert any(n == "done" for n, _ in events)
+        full_text = "".join(d["delta"] for n, d in events if n == "text_delta")
+        assert "参数异常" in full_text
+
+    # 3. Transitional text before truncated tool_call MUST NOT suppress truncation notice
+    def _trans_trunc_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "llm.example.invalid":
+            return _sse_resp(
+                [
+                    {"choices": [{"delta": {"content": "我先帮你查。"}}]},
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": "ct2",
+                                            "type": "function",
+                                            "function": {"name": "search_places", "arguments": '{"keyword":"火'},
+                                        }
+                                    ]
+                                },
+                                "finish_reason": "length",
+                            }
+                        ]
+                    },
+                ]
+            )
+        return httpx.Response(404)
+
+    app_tt = create_app(
+        _make_settings(tmp_path / "tt"),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_trans_trunc_handler)),
+    )
+    with TestClient(app_tt) as client:
+        r = client.post(
+            "/api/v1/ai/chat/stream",
+            headers={"X-Device-Id": _DEVICE_A},
+            files={"message": (None, "帮我搜"), "city": (None, "杭州市")},
+        )
+        assert r.status_code == 200
+        events = _parse_sse_events(r.text)
+        full_text = "".join(d["delta"] for n, d in events if n == "text_delta")
+        assert "我先帮你查。" not in full_text
+        assert "截断" in full_text

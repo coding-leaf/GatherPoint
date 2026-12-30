@@ -2,7 +2,12 @@ package com.gatherpoint.mvp
 
 import android.app.Application
 import com.amap.api.maps.MapsInitializer
+import com.gatherpoint.mvp.core.ui.purgeStaleCameraTempFiles
 import com.gatherpoint.mvp.di.AppContainer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Application entry point.
@@ -20,5 +25,8 @@ class GatherPointApp : Application() {
         MapsInitializer.updatePrivacyShow(this, true, true)
         MapsInitializer.updatePrivacyAgree(this, true)
         container = AppContainer(this)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            purgeStaleCameraTempFiles(this@GatherPointApp)
+        }
     }
 }

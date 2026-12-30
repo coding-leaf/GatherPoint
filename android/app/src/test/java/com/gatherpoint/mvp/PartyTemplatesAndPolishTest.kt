@@ -91,15 +91,15 @@ class PartyTemplatesAndPolishTest {
         assertTrue(canStartPlanGeneration(8))
 
         assertEquals(
-            "还差 3 位同伴才能算公平方案（当前 0/3）",
+            "再邀 3 人可算公平方案（0/3）",
             startPlanButtonLabel(activeCount = 0, isGenerating = false),
         )
         assertEquals(
-            "还差 2 位同伴才能算公平方案（当前 1/3）",
+            "再邀 2 人可算公平方案（1/3）",
             startPlanButtonLabel(activeCount = 1, isGenerating = false),
         )
         assertEquals(
-            "还差 1 位同伴才能算公平方案（当前 2/3）",
+            "再邀 1 人可算公平方案（2/3）",
             startPlanButtonLabel(activeCount = 2, isGenerating = false),
         )
         assertEquals(

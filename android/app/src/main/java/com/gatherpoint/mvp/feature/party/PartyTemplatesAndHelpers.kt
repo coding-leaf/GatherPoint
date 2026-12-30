@@ -93,7 +93,7 @@ fun startPlanButtonLabel(activeCount: Int, isGenerating: Boolean): String {
     val safeCount = activeCount.coerceAtLeast(0)
     return if (safeCount < MIN_PARTICIPANTS_FOR_PLANNING) {
         val missing = MIN_PARTICIPANTS_FOR_PLANNING - safeCount
-        "还差 $missing 位同伴才能算公平方案（当前 $safeCount/$MIN_PARTICIPANTS_FOR_PLANNING）"
+        "再邀 $missing 人可算公平方案（$safeCount/$MIN_PARTICIPANTS_FOR_PLANNING）"
     } else {
         "开始算公平方案（${safeCount}人）"
     }

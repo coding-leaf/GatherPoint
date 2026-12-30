@@ -23,8 +23,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -97,8 +95,8 @@ object NativeHelpers {
     }
 
     /**
-     * Opens Amap navigation using the provided [navUri] (forcing `dev=0` for GCJ-02 coordinates
-     * on `androidamap://` URIs) and falls back cleanly to the Amap web marker URL.
+     * Opens native map navigation chooser (Amap / Baidu / Tencent) using GCJ-02 coordinates,
+     * falling back cleanly to the Amap web URL only when none of the three maps are installed.
      */
     fun openAmapNavigation(
         context: Context,
@@ -107,43 +105,13 @@ object NativeHelpers {
         lat: Double,
         lng: Double,
     ) {
-        val safeName = name.ifBlank { "目的地" }
-        val encodedName = URLEncoder.encode(safeName, StandardCharsets.UTF_8.name())
-        val fallbackWebUrl = "https://uri.amap.com/marker?position=${lng},${lat}&name=${encodedName}&coordinate=gaode&callnative=1"
-
-        val candidates = buildList {
-            val trimmed = navUri?.trim().orEmpty()
-            if (trimmed.isNotEmpty()) {
-                add(normalizeAmapDevZero(trimmed))
-            }
-            if (lat != 0.0 || lng != 0.0) {
-                add("androidamap://navi?sourceApplication=GatherPoint&poiname=${encodedName}&lat=${lat}&lon=${lng}&dev=0&style=2")
-                add(fallbackWebUrl)
-            }
-        }.distinct()
-
-        if (candidates.isEmpty()) {
-            Toast.makeText(context, "暂无可用导航坐标", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        for (candidate in candidates) {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(candidate)).apply {
-                if (context !is Activity) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            }
-            try {
-                context.startActivity(intent)
-                return
-            } catch (_: ActivityNotFoundException) {
-                // Try next fallback candidate
-            } catch (_: SecurityException) {
-                // Try next fallback candidate
-            }
-        }
-
-        Toast.makeText(context, "未找到可用的地图或浏览器应用", Toast.LENGTH_SHORT).show()
+        MapNavigationHelper.openMapNavigation(
+            context = context,
+            navUri = navUri,
+            name = name,
+            lat = lat,
+            lng = lng,
+        )
     }
 
     /**
@@ -298,19 +266,14 @@ object NativeHelpers {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val targetNavUrl = navUri?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let(::normalizeAmapDevZero)
-            ?: if (lat != null && lng != null && lat.isFinite() && lng.isFinite() && (lat != 0.0 || lng.toDouble() != 0.0)) {
-                val safeName = placeName?.trim().orEmpty().ifBlank { "目的地" }
-                val encoded = URLEncoder.encode(safeName, StandardCharsets.UTF_8.name())
-                "https://uri.amap.com/marker?position=${lng},${lat}&name=${encoded}&coordinate=gaode&callnative=1"
-            } else {
-                null
-            }
-        val navPendingIntent = targetNavUrl?.let { url ->
-            val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
+        val navPendingIntent = MapNavigationHelper.buildMapNavigationLaunchIntent(
+            context = context,
+            navUri = navUri,
+            name = placeName.orEmpty(),
+            lat = lat,
+            lng = lng,
+            forNewTask = true,
+        )?.let { navIntent ->
             PendingIntent.getActivity(
                 context,
                 escortPendingIntentRequestCode(notificationId, 2),
@@ -365,29 +328,6 @@ object NativeHelpers {
         }.getOrElse {
             raw.take(16).replace('T', ' ')
         }
-    }
-
-    private fun normalizeAmapDevZero(uriString: String): String {
-        val parsed = Uri.parse(uriString)
-        val scheme = parsed.scheme?.lowercase().orEmpty()
-        if (scheme != "androidamap" && scheme != "iosamap") {
-            return uriString
-        }
-        val queryNames = runCatching { parsed.queryParameterNames }.getOrNull().orEmpty()
-        if ("dev" in queryNames) {
-            val builder = parsed.buildUpon().clearQuery()
-            for (key in queryNames) {
-                if (key == "dev") {
-                    builder.appendQueryParameter("dev", "0")
-                } else {
-                    parsed.getQueryParameters(key).forEach { value ->
-                        builder.appendQueryParameter(key, value)
-                    }
-                }
-            }
-            return builder.build().toString()
-        }
-        return parsed.buildUpon().appendQueryParameter("dev", "0").build().toString()
     }
 
     private fun ensureEscortChannel(context: Context) {

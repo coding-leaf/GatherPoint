@@ -1,0 +1,16 @@
+{
+  "slug": "native-map-navigation",
+  "dirName": "2026-12-30-native-map-navigation",
+  "title": "native-map-navigation",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-30T10:46:24.593Z",
+  "instanceId": "tsk_33565618aeb5c112",
+  "baseCommit": "63297c313c56cad14585ba17ccc038168b6cb7f7",
+  "approvedGovernancePaths": [
+    ".trellis/spec/android-client-ux.md"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T10:56:50.759Z",
+  "archivedAt": "2026-12-30T11:04:02.998Z"
+}

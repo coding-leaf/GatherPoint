@@ -33,6 +33,8 @@ sealed interface GatherPointWidgetState {
         val departHint: String,
         val weatherSummary: String?,
         val navUrl: String?,
+        val diningLat: Double? = null,
+        val diningLng: Double? = null,
     ) : GatherPointWidgetState
 
     data class DailyTravel(
@@ -93,10 +95,12 @@ fun buildWidgetSnapshotState(
         } else {
             "约定 $targetClock · ${activeParty.snapshot.hubName}"
         }
+        val diningLat = dining?.gcj02Lat ?: activeParty.snapshot.hubGcj02Lat
+        val diningLng = dining?.gcj02Lng ?: activeParty.snapshot.hubGcj02Lng
         val navUrl = buildWidgetAmapNavUrl(
             rawNavUri = dining?.amapNavUri,
-            lat = dining?.gcj02Lat ?: activeParty.snapshot.hubGcj02Lat,
-            lng = dining?.gcj02Lng ?: activeParty.snapshot.hubGcj02Lng,
+            lat = diningLat,
+            lng = diningLng,
             name = diningName,
         )
         return GatherPointWidgetState.PartyEscort(
@@ -109,6 +113,8 @@ fun buildWidgetSnapshotState(
             departHint = departHint,
             weatherSummary = activeParty.snapshot.weatherSummary?.takeIf { it.isNotBlank() },
             navUrl = navUrl,
+            diningLat = diningLat,
+            diningLng = diningLng,
         )
     }
 

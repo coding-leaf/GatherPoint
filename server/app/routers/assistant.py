@@ -484,12 +484,36 @@ async def stream_assistant_chat(request: Request) -> StreamingResponse:
     device_id = _require_device_id(request)
     assistant: AssistantService = request.app.state.assistant_service
 
-    multipart = await parse_ephemeral_multipart(
-        request,
-        require_image=False,
-        max_image_bytes=DEFAULT_MAX_IMAGE_BYTES,
-    )
+    raw_content_length = request.headers.get("content-length")
+    may_have_image = True
+    if raw_content_length is not None:
+        try:
+            may_have_image = int(raw_content_length.strip()) > 64 * 1024
+        except ValueError:
+            may_have_image = True
+
+    img_sem_held = False
+    multipart = None
     try:
+        if may_have_image:
+            await assistant.image_semaphore.acquire()
+            img_sem_held = True
+
+        multipart = await parse_ephemeral_multipart(
+            request,
+            require_image=False,
+            max_image_bytes=DEFAULT_MAX_IMAGE_BYTES,
+        )
+        has_image = bool(
+            multipart.image_bytes is not None
+            and len(multipart.image_bytes) > 0
+            and multipart.image_mime
+        )
+        # Immediately release image semaphore for text-only requests so they never block vision slots.
+        if img_sem_held and not has_image:
+            assistant.image_semaphore.release()
+            img_sem_held = False
+
         message = _opt_str(multipart.fields, "message", min_len=1, max_len=2000)
         if message is None:
             raise GatewayError(
@@ -517,8 +541,15 @@ async def stream_assistant_chat(request: Request) -> StreamingResponse:
         if thread_id is not None:
             await assistant.verify_thread_owner(thread_id, device_id)
     except BaseException:
-        multipart.clear()
+        if multipart is not None:
+            multipart.clear()
+        if img_sem_held:
+            assistant.image_semaphore.release()
         raise
+
+    preacquired = img_sem_held
+    img_sem_held = False  # Ownership transferred to _event_generator / stream_chat.
+    assert multipart is not None
 
     async def _event_generator() -> AsyncIterator[str]:
         try:
@@ -532,6 +563,7 @@ async def stream_assistant_chat(request: Request) -> StreamingResponse:
                 session_id=session_id,
                 image_bytes=multipart.image_bytes,
                 image_mime=multipart.image_mime,
+                preacquired_image_semaphore=preacquired,
             ):
                 yield frame
         finally:

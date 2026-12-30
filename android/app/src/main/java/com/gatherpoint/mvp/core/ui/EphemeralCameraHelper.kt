@@ -1,7 +1,10 @@
 package com.gatherpoint.mvp.core.ui
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.FileProvider
 import com.gatherpoint.mvp.core.network.EphemeralImageEncoder
 import com.gatherpoint.mvp.core.network.MenuAnalyzeMode
@@ -9,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import kotlin.math.max
 
 /**
  * Generates a unique temporary JPEG path inside [cacheDir] for system camera capture.
@@ -45,6 +49,47 @@ fun purgeTempFile(file: File?) {
         }
     }
 }
+
+/**
+ * Deletes any orphaned `gp_cam_*.jpg` files left inside [cacheDir] (e.g. after a process kill
+ * during camera capture). Returns the number of deleted files.
+ */
+fun purgeStaleCameraTempFiles(cacheDir: File): Int = runCatching {
+    val entries = cacheDir.listFiles() ?: return@runCatching 0
+    var deleted = 0
+    for (entry in entries) {
+        if (entry.isFile && entry.name.startsWith("gp_cam_") && entry.name.endsWith(".jpg")) {
+            if (runCatching { entry.delete() }.getOrDefault(false)) {
+                deleted++
+            }
+        }
+    }
+    deleted
+}.getOrDefault(0)
+
+/**
+ * Deletes any orphaned `gp_cam_*.jpg` files left in `context.cacheDir`.
+ */
+fun purgeStaleCameraTempFiles(context: Context): Int = runCatching {
+    purgeStaleCameraTempFiles(context.cacheDir)
+}.getOrDefault(0)
+
+/**
+ * Decodes an in-memory image preview downsampled to at most [maxSizePx] on the longest edge
+ * so small chat/menu thumbnails never allocate full-resolution bitmaps on the heap.
+ */
+fun decodeDownsampledPreviewBitmap(bytes: ByteArray, maxSizePx: Int = 256): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    var longest = max(bounds.outWidth, bounds.outHeight)
+    while (longest / 2 >= maxSizePx) {
+        longest /= 2
+        sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+}.getOrNull()
 
 /**
  * Pure JVM helper ensuring [file] is deleted whether [reader] succeeds or throws.

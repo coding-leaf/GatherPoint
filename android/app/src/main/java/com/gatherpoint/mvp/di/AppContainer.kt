@@ -15,6 +15,7 @@ import com.gatherpoint.mvp.core.database.LocalSessionEntity
 import com.gatherpoint.mvp.core.database.PartyFootprintEntity
 import com.gatherpoint.mvp.core.network.GatherPointApi
 import com.gatherpoint.mvp.core.network.GatherPointJson
+import com.gatherpoint.mvp.core.network.GeoCandidate
 import com.gatherpoint.mvp.core.network.HealthResponse
 import com.gatherpoint.mvp.core.network.PublicMemberCommute
 import com.gatherpoint.mvp.core.network.PublicPoiCard
@@ -75,6 +76,9 @@ class AppContainer(private val appContext: Context) {
 
     private val _lastCity = MutableStateFlow(DEFAULT_CITY)
     val lastCity: StateFlow<String> = _lastCity.asStateFlow()
+
+    private val _lastKnownLocation = MutableStateFlow<GeoCandidate?>(null)
+    val lastKnownLocation: StateFlow<GeoCandidate?> = _lastKnownLocation.asStateFlow()
 
     private val _prefsLoaded = MutableStateFlow(false)
     val prefsLoaded: StateFlow<Boolean> = _prefsLoaded.asStateFlow()
@@ -312,6 +316,10 @@ class AppContainer(private val appContext: Context) {
         val normalized = city.trim().ifBlank { DEFAULT_CITY }
         dataStore.edit { it[KEY_LAST_CITY] = normalized }
         _lastCity.value = normalized
+    }
+
+    fun updateLastKnownLocation(location: GeoCandidate?) {
+        _lastKnownLocation.value = location
     }
 
     /**

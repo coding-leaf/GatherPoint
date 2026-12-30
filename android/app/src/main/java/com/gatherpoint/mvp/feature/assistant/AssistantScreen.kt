@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.speech.RecognizerIntent
 import android.widget.Toast
@@ -32,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -94,7 +96,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -110,6 +111,7 @@ import com.gatherpoint.mvp.core.network.AiStreamEvent
 import com.gatherpoint.mvp.core.network.BatchParticipantsRequest
 import com.gatherpoint.mvp.core.network.CreateSessionRequest
 import com.gatherpoint.mvp.core.network.EphemeralImageEncoder
+import com.gatherpoint.mvp.core.network.GeoSearchRequest
 import com.gatherpoint.mvp.core.network.HardAvoidTag
 import com.gatherpoint.mvp.core.network.ParticipantDraft
 import com.gatherpoint.mvp.core.network.ParticipantSource
@@ -133,6 +135,12 @@ import com.gatherpoint.mvp.core.ui.GpInputField
 import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.NativeHelpers
+import com.gatherpoint.mvp.core.ui.OrganizerAutoJoinResult
+import com.gatherpoint.mvp.core.ui.OrganizerProfileStore
+import com.gatherpoint.mvp.core.ui.QuickPlacesStore
+import com.gatherpoint.mvp.core.ui.isOrganizerInParticipants
+import com.gatherpoint.mvp.core.ui.resolveOrganizerOriginForCity
+import com.gatherpoint.mvp.core.ui.tryAutoJoinOrganizer
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
 import com.gatherpoint.mvp.core.ui.SafeBg
@@ -144,6 +152,7 @@ import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.createCameraCaptureTarget
+import com.gatherpoint.mvp.core.ui.decodeDownsampledPreviewBitmap
 import com.gatherpoint.mvp.core.ui.encodeCapturedPhotoAndPurge
 import com.gatherpoint.mvp.core.ui.purgeTempFile
 import com.gatherpoint.mvp.core.ui.tabularNums
@@ -164,6 +173,7 @@ import kotlin.math.max
 
 private const val ASSISTANT_PREFS_NAME = "gatherpoint_assistant_prefs"
 private const val KEY_THREAD_ID = "thread_id"
+private const val KEY_THREAD_HISTORY_JSON = "thread_history_index_json"
 
 private data class LiveCheckStep(
     val stepId: String,
@@ -220,7 +230,7 @@ fun AssistantScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
         ) {
             GpSegmentedSwitch(
                 options = listOf("生活对话", "拍菜单"),
@@ -260,7 +270,8 @@ private fun LifeChatSubTab(
     }
 
     val lastCity by container.lastCity.collectAsState()
-    val activeSessionId by container.activeSessionId.collectAsState()
+    val lastKnownLocation by container.lastKnownLocation.collectAsState()
+    val localSessions by container.dao.observeLocalSessions().collectAsState(initial = emptyList())
     val merchantPrefs by container.dao.observeMerchantPreferences().collectAsState(initial = emptyList())
     val wishlistPoiIds = remember(merchantPrefs) {
         merchantPrefs
@@ -269,7 +280,16 @@ private fun LifeChatSubTab(
             .toSet()
     }
 
+    // Explicit linked session (default null / unlinked — never implicitly bind activeSessionId)
+    var linkedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val linkedSession = remember(localSessions, linkedSessionId) {
+        linkedSessionId?.let { id -> localSessions.firstOrNull { it.sessionId == id } }
+    }
+
     var threadId by remember { mutableStateOf(prefs.getString(KEY_THREAD_ID, null)) }
+    var threadHistory by remember {
+        mutableStateOf(decodeThreadHistoryIndex(prefs.getString(KEY_THREAD_HISTORY_JSON, null)))
+    }
     val messages = remember { mutableStateListOf<ChatBubbleState>() }
     var inputText by remember { mutableStateOf("") }
 
@@ -286,6 +306,10 @@ private fun LifeChatSubTab(
     var isLoadingHistory by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var showLinkSessionSheet by remember { mutableStateOf(false) }
+    var pendingOriginConfirm by remember { mutableStateOf<Pair<String, AiSessionDraftCard>?>(null) }
+    var pendingOriginFromImage by remember { mutableStateOf(false) }
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingScreenshotAutoSend by rememberSaveable { mutableStateOf(false) }
@@ -300,14 +324,40 @@ private fun LifeChatSubTab(
         }.apply()
     }
 
+    fun persistThreadHistory(updated: List<AssistantThreadRecord>) {
+        threadHistory = updated
+        prefs.edit().putString(KEY_THREAD_HISTORY_JSON, encodeThreadHistoryIndex(updated)).apply()
+    }
+
+    fun recordThreadInIndex(targetId: String, titleHint: String) {
+        if (targetId.isBlank()) return
+        val nowIso = OffsetDateTime.now(ZoneId.of("Asia/Shanghai")).toString()
+        val updated = upsertThreadHistoryIndex(
+            existing = threadHistory,
+            record = AssistantThreadRecord(
+                threadId = targetId,
+                title = formatDraftPromptTitle(titleHint),
+                city = lastCity,
+                updatedAt = nowIso,
+            ),
+        )
+        persistThreadHistory(updated)
+    }
+
     fun clearAttachment() {
         attachedImageBytes = null
         attachedImageBitmap = null
     }
 
-    fun decodePreviewInMemory(bytes: ByteArray): ImageBitmap? = runCatching {
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-    }.getOrNull()
+    fun releaseAllRetryImages() {
+        for (i in messages.indices) {
+            if (messages[i].retryImageBytes != null) {
+                messages[i] = messages[i].copy(retryImageBytes = null)
+            }
+        }
+    }
+
+    fun decodePreviewInMemory(bytes: ByteArray): ImageBitmap? = decodeDownsampledPreviewBitmap(bytes)
 
     fun updateMessage(localId: String, transform: (ChatBubbleState) -> ChatBubbleState) {
         val idx = messages.indexOfFirst { it.localId == localId }
@@ -316,13 +366,32 @@ private fun LifeChatSubTab(
         }
     }
 
-    fun loadThreadHistory(showEmptyFeedback: Boolean) {
-        val targetThreadId = threadId?.takeIf { it.isNotBlank() }
+    fun startNewConversation() {
+        activeStreamJob?.cancel()
+        isStreaming = false
+        releaseAllRetryImages()
+        saveThreadId(null)
+        messages.clear()
+        clearAttachment()
+        historyNotice = "已开启新对话"
+    }
+
+    fun loadThreadHistory(
+        showEmptyFeedback: Boolean,
+        targetThreadIdOverride: String? = null,
+    ) {
+        val targetThreadId = (targetThreadIdOverride ?: threadId)?.takeIf { it.isNotBlank() }
         if (targetThreadId == null) {
             if (showEmptyFeedback) {
                 historyNotice = "暂无 7 天内对话记录"
             }
             return
+        }
+        if (targetThreadIdOverride != null && targetThreadIdOverride != threadId) {
+            activeStreamJob?.cancel()
+            isStreaming = false
+            releaseAllRetryImages()
+            saveThreadId(targetThreadId)
         }
         scope.launch {
             isLoadingHistory = true
@@ -348,16 +417,24 @@ private fun LifeChatSubTab(
                         ),
                     )
                 }
+                val firstUserTitle = resp.messages.firstOrNull { it.role == "user" }?.content.orEmpty()
+                if (firstUserTitle.isNotBlank() || threadHistory.none { it.threadId == targetThreadId }) {
+                    recordThreadInIndex(targetThreadId, firstUserTitle)
+                }
                 if (messages.isEmpty() && showEmptyFeedback) {
                     historyNotice = "暂无 7 天内对话记录"
                 } else if (showEmptyFeedback) {
-                    historyNotice = "已载入近 7 天对话（${messages.size} 条）"
+                    historyNotice = "已载入对话（${messages.size} 条）"
                 }
             }.onFailure { err ->
                 if (err is HttpException && err.code() == 404) {
-                    saveThreadId(null)
+                    persistThreadHistory(removeThreadFromIndex(threadHistory, targetThreadId))
+                    if (threadId == targetThreadId) {
+                        saveThreadId(null)
+                        messages.clear()
+                    }
                     if (showEmptyFeedback) {
-                        historyNotice = "近 7 天记录已过期或尚未开始对话"
+                        historyNotice = "该对话已过期或不存在"
                     }
                 } else if (showEmptyFeedback) {
                     historyNotice = friendlyErrorMessage(err)
@@ -367,18 +444,37 @@ private fun LifeChatSubTab(
         }
     }
 
-    fun clearThreadMemory() {
-        activeStreamJob?.cancel()
-        isStreaming = false
+    fun deleteThreadById(targetThreadId: String) {
+        if (targetThreadId == threadId) {
+            activeStreamJob?.cancel()
+            isStreaming = false
+            releaseAllRetryImages()
+        }
         scope.launch {
-            val targetThreadId = threadId
-            if (!targetThreadId.isNullOrBlank()) {
-                runCatching {
-                    val deviceId = container.getOrEnsureDeviceId()
-                    container.api.deleteAssistantThread(targetThreadId, deviceId)
-                }
+            runCatching {
+                val deviceId = container.getOrEnsureDeviceId()
+                container.api.deleteAssistantThread(targetThreadId, deviceId)
             }
-            saveThreadId(null)
+            persistThreadHistory(removeThreadFromIndex(threadHistory, targetThreadId))
+            if (targetThreadId == threadId) {
+                saveThreadId(null)
+                messages.clear()
+                clearAttachment()
+                historyNotice = "已删除当前对话"
+            } else {
+                historyNotice = "已删除一条历史对话"
+            }
+        }
+    }
+
+    fun clearThreadMemory() {
+        val targetThreadId = threadId
+        if (!targetThreadId.isNullOrBlank()) {
+            deleteThreadById(targetThreadId)
+        } else {
+            activeStreamJob?.cancel()
+            isStreaming = false
+            releaseAllRetryImages()
             messages.clear()
             clearAttachment()
             historyNotice = "已清空对话记忆"
@@ -431,11 +527,16 @@ private fun LifeChatSubTab(
 
         activeStreamJob = scope.launch {
             val deviceId = container.getOrEnsureDeviceId()
-            val organizerToken = activeSessionId?.let { sid ->
-                withContext(Dispatchers.IO) {
+            val requestLinkedSessionId = linkedSessionId
+            val organizerToken = requestLinkedSessionId?.let { sid ->
+                linkedSession?.organizerToken ?: withContext(Dispatchers.IO) {
                     container.dao.getLocalSession(sid)?.organizerToken
                 }
             }
+            val sameCityGps = resolveChatGpsForCity(lastCity, lastKnownLocation)
+            val threadTitleHint = messages.firstOrNull { it.role == "user" }?.content
+                ?.takeIf { it.isNotBlank() }
+                ?: finalPrompt
 
             var receivedTerminal = false
             container.sseClient.streamChat(
@@ -444,14 +545,28 @@ private fun LifeChatSubTab(
                 organizerToken = organizerToken,
                 threadId = threadId,
                 city = lastCity,
-                sessionId = activeSessionId,
+                currentGcj02Lat = sameCityGps?.first,
+                currentGcj02Lng = sameCityGps?.second,
+                sessionId = if (organizerToken != null) requestLinkedSessionId else null,
                 imageJpegBytes = imageBytes,
             ).catch { err ->
                 receivedTerminal = true
+                val messageText = if (
+                    err is SseHttpException &&
+                    (err.statusCode == 401 || err.statusCode == 404) &&
+                    requestLinkedSessionId != null
+                ) {
+                    linkedSessionId = null
+                    val notice = "原关联聚会已失效，已自动取消关联，可直接重发"
+                    Toast.makeText(context, notice, Toast.LENGTH_LONG).show()
+                    notice
+                } else {
+                    friendlyErrorMessage(err)
+                }
                 updateMessage(assistantId) { current ->
                     current.copy(
                         isStreaming = false,
-                        errorText = friendlyErrorMessage(err),
+                        errorText = messageText,
                     )
                 }
             }.collect { rawEvent ->
@@ -459,6 +574,7 @@ private fun LifeChatSubTab(
                 when (typed) {
                     is AiStreamEvent.Meta -> {
                         saveThreadId(typed.data.threadId)
+                        recordThreadInIndex(typed.data.threadId, threadTitleHint)
                     }
 
                     is AiStreamEvent.StepStart -> {
@@ -528,6 +644,7 @@ private fun LifeChatSubTab(
                     is AiStreamEvent.Done -> {
                         receivedTerminal = true
                         saveThreadId(typed.data.threadId)
+                        recordThreadInIndex(typed.data.threadId, threadTitleHint)
                         updateMessage(assistantId) { current ->
                             current.copy(
                                 isStreaming = false,
@@ -574,7 +691,13 @@ private fun LifeChatSubTab(
         }
     }
 
-    fun confirmSessionDraft(localMsgId: String, draft: AiSessionDraftCard, fromImage: Boolean) {
+    fun executeConfirmSessionDraft(
+        localMsgId: String,
+        draft: AiSessionDraftCard,
+        fromImage: Boolean,
+        resolvedParticipants: List<ParticipantDraft>,
+        skippedCount: Int,
+    ) {
         if (busyDraftId != null) return
         busyDraftId = draft.draftId
         scope.launch {
@@ -586,7 +709,7 @@ private fun LifeChatSubTab(
                 val resolvedTitle = draft.title.trim().ifBlank { "朋友小聚" }
 
                 val existingLocal = if (
-                    draft.actionType == "UPDATE_SESSION" && !draft.targetSessionId.isNullOrBlank()
+                    isUpdateDraft(draft) && !draft.targetSessionId.isNullOrBlank()
                 ) {
                     withContext(Dispatchers.IO) {
                         container.dao.getLocalSession(draft.targetSessionId)
@@ -595,6 +718,7 @@ private fun LifeChatSubTab(
                     null
                 }
 
+                val isActualUpdate = existingLocal != null
                 val sessionId: String
                 val organizerToken: String
 
@@ -661,14 +785,13 @@ private fun LifeChatSubTab(
                     }
                 }
 
-                // Only add participants with real coordinates; report missing ones honestly
-                val validParticipants = draft.participants.filter {
-                    it.originGcj02Lat != null && it.originGcj02Lng != null
-                }
-                val skippedCount = draft.participants.size - validParticipants.size
+                // Only add participants with real coordinates
+                val validParticipants = resolvedParticipants.filter(::hasValidOriginCoords)
+                val finalSkippedCount = (draft.participants.size - validParticipants.size).coerceAtLeast(skippedCount)
+                var addedCount = 0
                 if (validParticipants.isNotEmpty()) {
                     val source = if (fromImage) ParticipantSource.CHAT_IMAGE_AI else ParticipantSource.CHAT_AI
-                    container.api.batchAddParticipants(
+                    val batchResp = container.api.batchAddParticipants(
                         sessionId = sessionId,
                         organizerToken = organizerToken,
                         request = BatchParticipantsRequest(
@@ -689,24 +812,84 @@ private fun LifeChatSubTab(
                             },
                         ),
                     )
+                    addedCount = validParticipants.size
+
+                    // When creating a new session, auto-join organizer if not already in participants
+                    if (!isActualUpdate) {
+                        val profile = OrganizerProfileStore(context).loadProfile()
+                        if (!isOrganizerInParticipants(batchResp.participants, profile.nickname)) {
+                            val pinnedPlaces = QuickPlacesStore(context).loadPinnedPlaces()
+                            val origin = resolveOrganizerOriginForCity(
+                                targetCity = resolvedCity,
+                                lastKnownLocation = container.lastKnownLocation.value,
+                                profile = profile,
+                                pinnedQuickPlaces = pinnedPlaces,
+                            )
+                            tryAutoJoinOrganizer(
+                                container = container,
+                                sessionId = sessionId,
+                                organizerToken = organizerToken,
+                                profile = profile,
+                                origin = origin,
+                                existingParticipants = batchResp.participants,
+                            )
+                        }
+                    }
+                } else if (!isActualUpdate) {
+                    val profile = OrganizerProfileStore(context).loadProfile()
+                    val pinnedPlaces = QuickPlacesStore(context).loadPinnedPlaces()
+                    val origin = resolveOrganizerOriginForCity(
+                        targetCity = resolvedCity,
+                        lastKnownLocation = container.lastKnownLocation.value,
+                        profile = profile,
+                        pinnedQuickPlaces = pinnedPlaces,
+                    )
+                    tryAutoJoinOrganizer(
+                        container = container,
+                        sessionId = sessionId,
+                        organizerToken = organizerToken,
+                        profile = profile,
+                        origin = origin,
+                    )
                 }
 
                 container.setActiveSession(sessionId)
-                Triple(sessionId, validParticipants.size, skippedCount)
-            }.onSuccess { (sessionId, addedCount, skippedCount) ->
+                Triple(sessionId, isActualUpdate, addedCount to finalSkippedCount)
+            }.onSuccess { (sessionId, isActualUpdate, counts) ->
+                pendingOriginConfirm = null
                 updateMessage(localMsgId) { it.copy(confirmedSessionId = sessionId) }
-                val toastText = if (skippedCount > 0) {
-                    "已创建聚会（带入 $addedCount 人，$skippedCount 人需在聚点页补出发地）"
-                } else {
-                    "已创建聚会并带入名单"
-                }
-                Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    formatDraftConfirmedToast(
+                        isUpdate = isActualUpdate,
+                        addedCount = counts.first,
+                        skippedCount = counts.second,
+                    ),
+                    Toast.LENGTH_SHORT,
+                ).show()
                 onJumpToPartySession(sessionId)
             }.onFailure { err ->
                 Toast.makeText(context, friendlyErrorMessage(err), Toast.LENGTH_LONG).show()
             }
             busyDraftId = null
         }
+    }
+
+    fun confirmSessionDraft(localMsgId: String, draft: AiSessionDraftCard, fromImage: Boolean) {
+        if (busyDraftId != null) return
+        val hasMissingCoords = draft.participants.any { !hasValidOriginCoords(it) }
+        if (hasMissingCoords) {
+            pendingOriginFromImage = fromImage
+            pendingOriginConfirm = localMsgId to draft
+            return
+        }
+        executeConfirmSessionDraft(
+            localMsgId = localMsgId,
+            draft = draft,
+            fromImage = fromImage,
+            resolvedParticipants = draft.participants,
+            skippedCount = 0,
+        )
     }
 
     fun startPartyFromPoi(poi: PoiDetail) {
@@ -744,10 +927,30 @@ private fun LifeChatSubTab(
                         ),
                     )
                 }
+                val profile = OrganizerProfileStore(context).loadProfile()
+                val pinnedPlaces = QuickPlacesStore(context).loadPinnedPlaces()
+                val origin = resolveOrganizerOriginForCity(
+                    targetCity = created.session.city,
+                    lastKnownLocation = container.lastKnownLocation.value,
+                    profile = profile,
+                    pinnedQuickPlaces = pinnedPlaces,
+                )
+                val joinResult = tryAutoJoinOrganizer(
+                    container = container,
+                    sessionId = created.session.sessionId,
+                    organizerToken = created.organizerToken,
+                    profile = profile,
+                    origin = origin,
+                )
                 container.setActiveSession(created.session.sessionId)
-                created.session.sessionId
-            }.onSuccess { sessionId ->
-                Toast.makeText(context, "已发起聚会，正在打开", Toast.LENGTH_SHORT).show()
+                created.session.sessionId to joinResult
+            }.onSuccess { (sessionId, joinResult) ->
+                val message = if (joinResult is OrganizerAutoJoinResult.Failed) {
+                    "已发起聚会，请在大厅点击「把我加入名单」补填"
+                } else {
+                    "已发起聚会，正在打开"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                 onJumpToPartySession(sessionId)
             }.onFailure { err ->
                 Toast.makeText(context, friendlyErrorMessage(err), Toast.LENGTH_LONG).show()
@@ -899,7 +1102,7 @@ private fun LifeChatSubTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Compact utility strip: 7-day history & clear memory
+        // Compact utility strip: city + explicit linked session pill + new thread / history / delete
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -916,45 +1119,159 @@ private fun LifeChatSubTab(
                     text = lastCity,
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
+                    maxLines = 1,
                 )
-                if (isLoadingHistory) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 2.dp,
-                        color = BrandPrimary,
-                    )
-                } else if (!historyNotice.isNullOrBlank()) {
-                    Text(
-                        text = "· $historyNotice",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+
+                val currentLinked = linkedSession
+                if (currentLinked != null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = BrandTint,
+                        border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(role = Role.Button) { showLinkSessionSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "已关联：${currentLinked.title.take(8)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrandPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "取消关联聚会",
+                                tint = BrandPrimary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) {
+                                        linkedSessionId = null
+                                        historyNotice = "已取消关联聚会"
+                                    }
+                                    .padding(1.dp),
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = BgSurface,
+                        border = BorderStroke(0.8.dp, Color(0xFFE2DBD0)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(role = Role.Button) { showLinkSessionSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = TextSecondary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "关联聚会",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = BgSurface,
+                    border = BorderStroke(0.8.dp, Color(0xFFE2DBD0)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(role = Role.Button) { startNewConversation() },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "新对话",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "新对话",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
                 IconButton(
-                    onClick = { loadThreadHistory(showEmptyFeedback = true) },
-                    modifier = Modifier.size(48.dp),
+                    onClick = { showHistorySheet = true },
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.History,
-                        contentDescription = "刷新近 7 天对话",
+                        contentDescription = "最近对话",
                         tint = TextSecondary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
                 IconButton(
                     onClick = { showClearConfirm = true },
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "清空对话记忆",
                         tint = TextSecondary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+        }
+
+        if (isLoadingHistory || !historyNotice.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (isLoadingHistory) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 2.dp,
+                        color = BrandPrimary,
+                    )
+                    Text(
+                        text = "正在载入对话记录…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextMuted,
+                    )
+                } else {
+                    Text(
+                        text = historyNotice.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1137,10 +1454,10 @@ private fun LifeChatSubTab(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Left 48dp attachment icon opening explicit 3-way choice sheet
+                // Left 42dp attachment icon opening explicit 3-way choice sheet
                 Surface(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(42.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(role = Role.Button) { showAttachSheet = true },
                     shape = RoundedCornerShape(12.dp),
@@ -1151,7 +1468,7 @@ private fun LifeChatSubTab(
                             imageVector = Icons.Rounded.AddPhotoAlternate,
                             contentDescription = "拍照、选图或拍菜单",
                             tint = TextPrimary,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -1160,7 +1477,7 @@ private fun LifeChatSubTab(
                 GpInputField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = "问天气、找店或贴群聊…",
+                    placeholder = "问天气、找店或贴群聊",
                     singleLine = false,
                     maxLines = 3,
                     showClearButton = false,
@@ -1178,7 +1495,7 @@ private fun LifeChatSubTab(
                 if (hasContent) {
                     Surface(
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 60.dp, minHeight = 48.dp)
+                            .defaultMinSize(minWidth = 54.dp, minHeight = 42.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(
                                 enabled = !isStreaming && !isEncodingImage,
@@ -1188,7 +1505,7 @@ private fun LifeChatSubTab(
                         color = if (!isStreaming && !isEncodingImage) BrandPrimary else BgSubtle,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -1208,14 +1525,14 @@ private fun LifeChatSubTab(
                 } else {
                     Surface(
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 60.dp, minHeight = 48.dp)
+                            .defaultMinSize(minWidth = 54.dp, minHeight = 42.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(role = Role.Button) { launchSystemSpeech() },
                         shape = RoundedCornerShape(12.dp),
                         color = BgSubtle,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -1432,6 +1749,65 @@ private fun LifeChatSubTab(
             },
         )
     }
+
+    if (showHistorySheet) {
+        ThreadHistorySheet(
+            records = threadHistory,
+            activeThreadId = threadId,
+            onSelectThread = { selectedId ->
+                loadThreadHistory(showEmptyFeedback = true, targetThreadIdOverride = selectedId)
+            },
+            onDeleteThread = { deleteId -> deleteThreadById(deleteId) },
+            onNewThread = { startNewConversation() },
+            onRefreshCurrent = { loadThreadHistory(showEmptyFeedback = true) },
+            onDismiss = { showHistorySheet = false },
+        )
+    }
+
+    if (showLinkSessionSheet) {
+        LinkSessionSheet(
+            sessions = localSessions,
+            linkedSessionId = linkedSessionId,
+            onSelectSession = { selectedId ->
+                linkedSessionId = selectedId
+                historyNotice = if (selectedId == null) {
+                    "已取消关联聚会"
+                } else {
+                    val title = localSessions.firstOrNull { it.sessionId == selectedId }?.title.orEmpty()
+                    if (title.isNotBlank()) "已关联聚会：$title" else "已关联聚会"
+                }
+            },
+            onDismiss = { showLinkSessionSheet = false },
+        )
+    }
+
+    val pendingOrigin = pendingOriginConfirm
+    if (pendingOrigin != null) {
+        val (originLocalMsgId, originDraft) = pendingOrigin
+        val targetCity = originDraft.city.trim().ifBlank { lastCity }
+        DraftOriginConfirmSheet(
+            draft = originDraft,
+            resolvedCity = targetCity,
+            isSubmitting = busyDraftId == originDraft.draftId,
+            onSearchGeo = { city, keyword ->
+                val deviceId = container.getOrEnsureDeviceId()
+                container.api.searchGeoLandmarks(
+                    request = GeoSearchRequest(city = city, keyword = keyword),
+                    deviceId = deviceId,
+                ).candidates
+            },
+            onConfirm = { resolvedParticipants, skippedCount ->
+                executeConfirmSessionDraft(
+                    localMsgId = originLocalMsgId,
+                    draft = originDraft,
+                    fromImage = pendingOriginFromImage,
+                    resolvedParticipants = resolvedParticipants,
+                    skippedCount = skippedCount,
+                )
+            },
+            onDismiss = { pendingOriginConfirm = null },
+        )
+    }
 }
 
 @Composable
@@ -1441,16 +1817,18 @@ private fun EmptyChatCard(
     onPickChatScreenshot: () -> Unit,
 ) {
     val activeCity = city.trim().ifBlank { "附近" }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PorcelainCard {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PorcelainCard(
+            contentPadding = PaddingValues(10.dp),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MissingPhotoPlaceholder(
                     icon = Icons.Rounded.AutoAwesome,
-                    size = 48.dp,
-                    iconSize = 24.dp,
+                    size = 36.dp,
+                    iconSize = 18.dp,
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -1541,10 +1919,10 @@ private fun AssistantToolGridCard(
 ) {
     Surface(
         modifier = modifier
-            .defaultMinSize(minHeight = 112.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .defaultMinSize(minHeight = 88.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(role = Role.Button, onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (highlight) BrandTint else BgSurface,
         border = BorderStroke(
             width = 1.dp,
@@ -1553,13 +1931,13 @@ private fun AssistantToolGridCard(
         shadowElevation = if (highlight) 0.dp else 1.dp,
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(if (highlight) BgSurface else BrandTint),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1567,7 +1945,7 @@ private fun AssistantToolGridCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = BrandPrimary,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1641,10 +2019,10 @@ private fun UserChatBubble(msg: ChatBubbleState) {
                 bottomEnd = 16.dp,
             ),
             color = BrandTint,
-            modifier = Modifier.fillMaxWidth(0.84f),
+            modifier = Modifier.widthIn(max = 260.dp),
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (msg.hasImage) {
@@ -2178,7 +2556,12 @@ private fun SessionDraftConfirmCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 WarmPill(
-                    text = if (confirmedSessionId != null) "已发起聚会" else "聚会提议",
+                    text = when {
+                        confirmedSessionId != null && isUpdateDraft(draft) -> "已更新聚会"
+                        confirmedSessionId != null -> "已发起聚会"
+                        isUpdateDraft(draft) -> "更新提议"
+                        else -> "聚会提议"
+                    },
                     tone = if (confirmedSessionId != null) WarmPillTone.Safe else WarmPillTone.Warn,
                 )
                 Text(
@@ -2240,7 +2623,7 @@ private fun SessionDraftConfirmCard(
                 )
             } else {
                 PrimaryActionButton(
-                    text = if (isSubmitting) "正在发起聚会…" else "确认发起聚会",
+                    text = draftActionButtonLabel(draft, isSubmitting),
                     enabled = !isSubmitting,
                     onClick = onConfirm,
                     modifier = Modifier.fillMaxWidth(),

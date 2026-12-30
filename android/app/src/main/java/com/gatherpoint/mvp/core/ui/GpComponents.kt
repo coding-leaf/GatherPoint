@@ -109,7 +109,7 @@ fun GpInputField(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
+                .defaultMinSize(minHeight = 44.dp)
                 .clip(shape)
                 .let { base ->
                     if (onClick != null && enabled) {
@@ -130,7 +130,7 @@ fun GpInputField(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = if (singleLine) 0.dp else 10.dp),
+                    .padding(horizontal = 10.dp, vertical = if (singleLine) 0.dp else 8.dp),
                 verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -145,14 +145,14 @@ fun GpInputField(
                         },
                         modifier = Modifier
                             .padding(top = if (singleLine) 0.dp else 2.dp)
-                            .size(18.dp),
+                            .size(17.dp),
                     )
                 }
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .defaultMinSize(minHeight = if (singleLine) 48.dp else 24.dp),
+                        .defaultMinSize(minHeight = if (singleLine) 44.dp else 24.dp),
                     contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
                 ) {
                     if (value.isEmpty() && placeholder.isNotEmpty()) {
@@ -240,9 +240,9 @@ fun GpChoiceChip(
     selectedBorderColor: Color = BrandPrimary,
     selectedContentColor: Color = BrandPressed,
     unselectedContentColor: Color = TextPrimary,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-    minHeight: Dp = 40.dp,
-    cornerRadius: Dp = 12.dp,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+    minHeight: Dp = 36.dp,
+    cornerRadius: Dp = 10.dp,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val bgColor = when {
@@ -288,7 +288,7 @@ fun GpChoiceChip(
                     imageVector = leadingIcon,
                     contentDescription = null,
                     tint = fgColor,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(15.dp),
                 )
             }
             Text(
@@ -319,8 +319,8 @@ fun GpSegmentedSwitch(
     if (options.isEmpty()) return
     val outerShape = RoundedCornerShape(if (compact) 10.dp else 12.dp)
     val innerShape = RoundedCornerShape(if (compact) 8.dp else 10.dp)
-    val trackPadding = if (compact) 3.dp else 4.dp
-    val itemMinHeight = if (compact) 32.dp else 38.dp
+    val trackPadding = 3.dp
+    val itemMinHeight = if (compact) 30.dp else 34.dp
 
     Row(
         modifier = modifier
@@ -349,7 +349,7 @@ fun GpSegmentedSwitch(
                 tonalElevation = 0.dp,
             ) {
                 Box(
-                    modifier = Modifier.padding(horizontal = if (compact) 12.dp else 8.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = if (compact) 10.dp else 6.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -412,7 +412,7 @@ fun GpSheetHeader(
             }
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(40.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -461,7 +461,7 @@ fun GpSheetActionBar(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (topContent != null) {

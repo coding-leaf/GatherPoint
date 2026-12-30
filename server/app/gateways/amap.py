@@ -434,53 +434,72 @@ class AmapGateway:
         radius: int = 2000,
         page_size: int = 20,
     ) -> list[dict[str, Any]]:
-        """Nearby POI 2.0 search via Amap /v5/place/around protected by quota and token bucket."""
-        allowed, exceeded_period = await self._reserve_search_quota()
-        if not allowed:
-            raise QuotaExceededGatewayError(
-                code="AMAP_QUOTA_EXCEEDED",
-                message="高德周边搜索额度已达安全上限，请稍后再试",
-                http_status=503,
-                retryable=False,
-                details={
-                    "provider": "amap",
-                    "quota_bucket": "search",
-                    "exceeded_period": exceeded_period,
+        """Nearby POI 2.0 search via Amap /v5/place/around with grid cache, SingleFlight, quota fuse, and token bucket."""
+        clean_city = city.strip()
+        clean_types = types.strip()
+        clamped_radius = max(100, min(int(radius), 50000))
+        clamped_page_size = max(1, min(int(page_size), 25))
+        cache_key = f"around:{clean_city}:{gcj02_lat:.3f},{gcj02_lng:.3f}:{clean_types}:{clamped_radius}"
+        ttl_seconds = max(60, int(self.settings.poi_cache_days) * 86400)
+
+        cached = await self.db.get_geo_cache(cache_key, allow_stale=False)
+        if cached.hit and isinstance(cached.value, list):
+            return cached.value[:clamped_page_size]
+
+        async def _fetch() -> list[dict[str, Any]]:
+            recheck = await self.db.get_geo_cache(cache_key, allow_stale=False)
+            if recheck.hit and isinstance(recheck.value, list):
+                return recheck.value[:clamped_page_size]
+
+            allowed, exceeded_period = await self._reserve_search_quota()
+            if not allowed:
+                raise QuotaExceededGatewayError(
+                    code="AMAP_QUOTA_EXCEEDED",
+                    message="高德周边搜索额度已达安全上限，请稍后再试",
+                    http_status=503,
+                    retryable=False,
+                    details={
+                        "provider": "amap",
+                        "quota_bucket": "search",
+                        "exceeded_period": exceeded_period,
+                    },
+                )
+
+            payload = await self._get_json(
+                "/v5/place/around",
+                {
+                    "location": f"{gcj02_lng:.6f},{gcj02_lat:.6f}",
+                    "region": clean_city,
+                    "types": clean_types,
+                    "radius": str(clamped_radius),
+                    "page_size": "25",
+                    "show_fields": "business,indoor,photos",
                 },
             )
+            if str(payload.get("status")) != "1":
+                logger.warning(
+                    "Amap /v5/place/around non-success infocode=%s",
+                    _safe_str(payload.get("infocode")),
+                )
+                raise GatewayError(
+                    code="EXTERNAL_UPSTREAM_ERROR",
+                    message="周边地点搜索返回异常",
+                    http_status=502,
+                    retryable=True,
+                    details={"infocode": _safe_str(payload.get("infocode")) or None},
+                )
 
-        payload = await self._get_json(
-            "/v5/place/around",
-            {
-                "location": f"{gcj02_lng:.6f},{gcj02_lat:.6f}",
-                "region": city.strip(),
-                "types": types,
-                "radius": str(max(100, min(int(radius), 50000))),
-                "page_size": str(max(1, min(int(page_size), 25))),
-                "show_fields": "business,indoor,photos",
-            },
-        )
-        if str(payload.get("status")) != "1":
-            logger.warning(
-                "Amap /v5/place/around non-success infocode=%s",
-                _safe_str(payload.get("infocode")),
-            )
-            raise GatewayError(
-                code="EXTERNAL_UPSTREAM_ERROR",
-                message="周边地点搜索返回异常",
-                http_status=502,
-                retryable=True,
-                details={"infocode": _safe_str(payload.get("infocode")) or None},
-            )
+            raw_pois = payload.get("pois") if isinstance(payload.get("pois"), list) else []
+            results: list[dict[str, Any]] = []
+            for poi in raw_pois:
+                if isinstance(poi, dict):
+                    parsed = self._parse_v5_poi(poi)
+                    if parsed is not None and parsed["poi_id"] and parsed["name"]:
+                        results.append(parsed)
+            await self.db.set_geo_cache(cache_key, results, ttl_seconds=ttl_seconds)
+            return results[:clamped_page_size]
 
-        raw_pois = payload.get("pois") if isinstance(payload.get("pois"), list) else []
-        results: list[dict[str, Any]] = []
-        for poi in raw_pois:
-            if isinstance(poi, dict):
-                parsed = self._parse_v5_poi(poi)
-                if parsed is not None and parsed["poi_id"] and parsed["name"]:
-                    results.append(parsed)
-        return results
+        return await self._singleflight.do(f"around:{cache_key}", _fetch)
 
     async def measure_distance(
         self,

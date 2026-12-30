@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -72,7 +71,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -122,6 +120,7 @@ import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.WarnBg
 import com.gatherpoint.mvp.core.ui.WarnFg
 import com.gatherpoint.mvp.core.ui.createCameraCaptureTarget
+import com.gatherpoint.mvp.core.ui.decodeDownsampledPreviewBitmap
 import com.gatherpoint.mvp.core.ui.encodeCapturedPhotoAndPurge
 import com.gatherpoint.mvp.core.ui.purgeTempFile
 import com.gatherpoint.mvp.core.ui.resolveDefaultMenuMode
@@ -259,6 +258,7 @@ fun MenuScannerTab(container: AppContainer) {
                 }
             }.onSuccess { response ->
                 analysisResult = response
+                lastMenuBytes = null
                 // Auto-focus first non-empty bucket starting from warnings
                 val avoidCount = response.dishes.count { it.bucket == MenuBucket.AVOID }
                 val adjustCount = response.dishes.count { it.bucket == MenuBucket.ADJUST }
@@ -299,9 +299,7 @@ fun MenuScannerTab(container: AppContainer) {
             }.onSuccess { bytes ->
                 lastMenuBytes = bytes
                 menuPreviewBitmap = withContext(Dispatchers.Default) {
-                    runCatching {
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                    }.getOrNull()
+                    decodeDownsampledPreviewBitmap(bytes)
                 }
                 isAnalyzing = false
                 runMenuAnalysis(bytes)
@@ -350,9 +348,7 @@ fun MenuScannerTab(container: AppContainer) {
             }.onSuccess { bytes ->
                 lastMenuBytes = bytes
                 menuPreviewBitmap = withContext(Dispatchers.Default) {
-                    runCatching {
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                    }.getOrNull()
+                    decodeDownsampledPreviewBitmap(bytes)
                 }
                 isAnalyzing = false
                 runMenuAnalysis(bytes)
@@ -615,6 +611,12 @@ fun MenuScannerTab(container: AppContainer) {
                                     .padding(horizontal = 6.dp, vertical = 4.dp),
                             )
                         }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "仅显示在服务员大字卡，AI 筛菜按上方 6 项标准忌口执行",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
+                        )
                         if (customAvoidNotes.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(6.dp))
                             FlowRow(
@@ -1050,20 +1052,20 @@ private fun MenuDishCard(dish: MenuDishItem) {
         MenuBucket.ADJUST -> Triple(Icons.Rounded.Tune, WarnFg, WarnBg)
         MenuBucket.SAFE -> Triple(Icons.Rounded.CheckCircle, SafeFg, SafeBg)
     }
-    val validPrice = dish.priceDisplay
-        .trim()
-        .takeIf {
-            dish.priceYuan != null &&
-                it.isNotBlank() &&
-                !it.contains("待核实") &&
-                !it.contains("待定") &&
-                !it.contains("未知")
-        }
+    val trimmedPrice = dish.priceDisplay.trim()
+    val isPendingVerify = trimmedPrice.contains("待核实")
+    val validPrice = trimmedPrice.takeIf {
+        dish.priceYuan != null &&
+            it.isNotBlank() &&
+            !isPendingVerify &&
+            !it.contains("待定") &&
+            !it.contains("未知")
+    }
 
     PorcelainCard(
         contentPadding = PaddingValues(14.dp),
     ) {
-        // Row 1: Dish name + real price only (hide placeholder noise)
+        // Row 1: Dish name + real price or honest "待核实" badge
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1092,6 +1094,18 @@ private fun MenuDishCard(dish: MenuDishItem) {
                         text = validPrice,
                         style = MaterialTheme.typography.labelMedium.tabularNums(),
                         color = BrandPrimary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            } else if (isPendingVerify) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = BgSubtle,
+                ) {
+                    Text(
+                        text = trimmedPrice,
+                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        color = TextMuted,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }

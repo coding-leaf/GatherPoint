@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import android.content.Intent
+import com.gatherpoint.mvp.core.location.LocationHelper
 import com.gatherpoint.mvp.core.database.ConfirmedPlanSnapshotEntity
 import com.gatherpoint.mvp.core.database.LocalSessionEntity
 import com.gatherpoint.mvp.core.network.BatchParticipantsRequest
@@ -143,6 +144,7 @@ import com.gatherpoint.mvp.core.ui.BgSurface
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.CityPickerSheet
+import com.gatherpoint.mvp.core.ui.DEFAULT_ORGANIZER_NICKNAME
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
 import com.gatherpoint.mvp.core.ui.GpInputField
@@ -150,8 +152,13 @@ import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
 import com.gatherpoint.mvp.core.ui.GpSheetActionBar
 import com.gatherpoint.mvp.core.ui.GpSheetHeader
 import com.gatherpoint.mvp.core.ui.NativeHelpers
+import com.gatherpoint.mvp.core.ui.OrganizerAutoJoinResult
+import com.gatherpoint.mvp.core.ui.OrganizerProfile
+import com.gatherpoint.mvp.core.ui.OrganizerProfileStore
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.QuickPlacesStore
+import com.gatherpoint.mvp.core.ui.SavedQuickPlace
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
@@ -160,7 +167,11 @@ import com.gatherpoint.mvp.core.ui.WarmOutlineVariant
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.WarmStone
+import com.gatherpoint.mvp.core.ui.isOrganizerInParticipants
+import com.gatherpoint.mvp.core.ui.resolveOrganizerOriginForCity
 import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.core.ui.toDraftParticipantItem
+import com.gatherpoint.mvp.core.ui.tryAutoJoinOrganizer
 import com.gatherpoint.mvp.core.widget.refreshGatherPointWidgets
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.CancellationException
@@ -228,6 +239,11 @@ fun PartyScreen(
     val lastCity by container.lastCity.collectAsState()
     val recoveryEpoch by container.connectionRecoveryEpoch.collectAsState()
     val merchantPrefs by container.dao.observeMerchantPreferences().collectAsState(initial = emptyList())
+    val lastKnownLocation by container.lastKnownLocation.collectAsState()
+    val organizerStore = remember(context) { OrganizerProfileStore(context) }
+    val quickPlacesStore = remember(context) { QuickPlacesStore(context) }
+    var organizerProfile by remember { mutableStateOf(organizerStore.loadProfile()) }
+    var pinnedQuickPlaces by remember { mutableStateOf(quickPlacesStore.loadPinnedPlaces()) }
 
     val activeLocalSession = remember(localSessions, activeSessionId) {
         localSessions.firstOrNull { it.sessionId == activeSessionId }
@@ -265,6 +281,13 @@ fun PartyScreen(
     var createTimeSlot by remember { mutableStateOf(TimeSlot.DINNER) }
     var createMode by remember { mutableStateOf(SessionMode.COMBO) }
     var isCreatingSession by remember { mutableStateOf(false) }
+    var includeSelfOnCreate by remember { mutableStateOf(true) }
+    var draftSelfOriginOverride by remember { mutableStateOf<GeoCandidate?>(null) }
+    var showSelfEditorSheet by remember { mutableStateOf(false) }
+    var selfEditorJoinsActiveSession by remember { mutableStateOf(false) }
+    var isSelfLocating by remember { mutableStateOf(false) }
+    var isSelfJoining by remember { mutableStateOf(false) }
+    var silentCreateLocateAttemptedForCity by remember { mutableStateOf<String?>(null) }
 
     // Pre-session chat screenshot import state (avoids creating empty sessions!)
     var isParsingPreSessionImage by remember { mutableStateOf(false) }
@@ -673,6 +696,71 @@ fun PartyScreen(
     // Stage routing when active session exists and not in "+ 新建聚会" mode
     val effectiveShowCreate = isCreatingNew || activeLocalSession == null
 
+    LaunchedEffect(isTabActive, effectiveShowCreate) {
+        if (isTabActive) {
+            organizerProfile = organizerStore.loadProfile()
+            pinnedQuickPlaces = quickPlacesStore.loadPinnedPlaces()
+        }
+    }
+
+    val normalizedCreateCity = remember(createCity) {
+        createCity.trim().takeIf { it.isNotEmpty() }?.let(LocationHelper::ensureCitySuffix).orEmpty()
+    }
+    val sameCityPinnedPlaces = remember(normalizedCreateCity, pinnedQuickPlaces) {
+        if (normalizedCreateCity.isEmpty()) emptyList()
+        else pinnedQuickPlaces.filter {
+            it.city.isNotBlank() && LocationHelper.ensureCitySuffix(it.city) == normalizedCreateCity
+        }
+    }
+    val resolvedCreateOrigin = remember(
+        normalizedCreateCity,
+        lastKnownLocation,
+        organizerProfile,
+        pinnedQuickPlaces,
+        draftSelfOriginOverride,
+    ) {
+        val override = draftSelfOriginOverride?.takeIf {
+            normalizedCreateCity.isNotEmpty() &&
+                it.district.isNotBlank() &&
+                LocationHelper.ensureCitySuffix(it.district) == normalizedCreateCity
+        }
+        override ?: resolveOrganizerOriginForCity(
+            targetCity = createCity,
+            lastKnownLocation = lastKnownLocation,
+            profile = organizerProfile,
+            pinnedQuickPlaces = pinnedQuickPlaces,
+        )
+    }
+
+    LaunchedEffect(effectiveShowCreate, isTabActive, normalizedCreateCity, resolvedCreateOrigin) {
+        if (!effectiveShowCreate || !isTabActive || normalizedCreateCity.isEmpty()) return@LaunchedEffect
+        if (resolvedCreateOrigin != null) return@LaunchedEffect
+        if (silentCreateLocateAttemptedForCity == normalizedCreateCity) return@LaunchedEffect
+        if (!LocationHelper.hasLocationPermission(context)) return@LaunchedEffect
+        silentCreateLocateAttemptedForCity = normalizedCreateCity
+        val fetched = LocationHelper.fetchCurrentLocation(context, fallbackCity = createCity)
+        val lat = fetched.gcj02Lat
+        val lng = fetched.gcj02Lng
+        if (fetched.isFromRealLocation && lat != null && lng != null) {
+            val detectedCity = fetched.detectedCity?.takeIf { it.isNotBlank() }?.let(LocationHelper::ensureCitySuffix)
+            container.updateLastKnownLocation(
+                GeoCandidate(
+                    poiId = null,
+                    name = fetched.displayName.ifBlank { "当前位置" },
+                    address = detectedCity ?: createCity,
+                    district = detectedCity.orEmpty(),
+                    gcj02Lat = lat,
+                    gcj02Lng = lng,
+                ),
+            )
+        }
+    }
+
+    val resolvedMyNickname = remember(activeLocalSession?.myNickname, organizerProfile.nickname) {
+        activeLocalSession?.myNickname?.trim()?.takeIf { it.isNotEmpty() }
+            ?: organizerProfile.nickname.trim().ifBlank { DEFAULT_ORGANIZER_NICKNAME }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -726,6 +814,66 @@ fun PartyScreen(
                     onTimeSlotChange = { createTimeSlot = it },
                     mode = createMode,
                     onModeChange = { createMode = it },
+                    includeSelf = includeSelfOnCreate,
+                    onIncludeSelfChange = { includeSelfOnCreate = it },
+                    organizerProfile = organizerProfile,
+                    resolvedOrigin = resolvedCreateOrigin,
+                    sameCityPinnedPlaces = sameCityPinnedPlaces,
+                    isLocatingOrigin = isSelfLocating,
+                    onLocateSelfOrigin = {
+                        if (isSelfLocating) return@CreateSessionLobbyContent
+                        scope.launch {
+                            isSelfLocating = true
+                            try {
+                                val fetched = LocationHelper.fetchCurrentLocation(
+                                    context = context,
+                                    fallbackCity = createCity,
+                                )
+                                val lat = fetched.gcj02Lat
+                                val lng = fetched.gcj02Lng
+                                if (fetched.isFromRealLocation && lat != null && lng != null) {
+                                    val detectedCity = fetched.detectedCity
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let(LocationHelper::ensureCitySuffix)
+                                    val candidate = GeoCandidate(
+                                        poiId = null,
+                                        name = fetched.displayName.ifBlank { "当前位置" },
+                                        address = detectedCity ?: createCity,
+                                        district = detectedCity.orEmpty(),
+                                        gcj02Lat = lat,
+                                        gcj02Lng = lng,
+                                    )
+                                    container.updateLastKnownLocation(candidate)
+                                    val targetNorm = LocationHelper.ensureCitySuffix(createCity)
+                                    if (detectedCity != null && detectedCity != targetNorm) {
+                                        Toast.makeText(
+                                            context,
+                                            "当前定位在$detectedCity，请点「改资料」选${targetNorm}出发地",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    } else {
+                                        draftSelfOriginOverride = candidate.copy(district = targetNorm)
+                                    }
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        fetched.fallbackReason ?: "未获取到定位，请点「改资料」选点",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            } finally {
+                                isSelfLocating = false
+                            }
+                        }
+                    },
+                    onSelectQuickPlaceOrigin = { place ->
+                        val targetNorm = LocationHelper.ensureCitySuffix(createCity)
+                        draftSelfOriginOverride = place.toGeoCandidate().copy(district = targetNorm)
+                    },
+                    onEditSelfProfile = {
+                        selfEditorJoinsActiveSession = false
+                        showSelfEditorSheet = true
+                    },
                     isCreating = isCreatingSession,
                     isParsingImage = isParsingPreSessionImage,
                     errorMessage = statusError,
@@ -757,6 +905,52 @@ fun PartyScreen(
                                 )
                                 container.setLastCity(res.session.city)
                                 syncLocalSessionFromSummary(container, res.session, res.organizerToken)
+                                if (includeSelfOnCreate) {
+                                    val cleanNickname = organizerProfile.nickname
+                                        .trim()
+                                        .ifBlank { DEFAULT_ORGANIZER_NICKNAME }
+                                    val nowIso = OffsetDateTime.now().toString()
+                                    withContext(Dispatchers.IO) {
+                                        container.dao.updateLocalSessionMyNickname(
+                                            res.session.sessionId,
+                                            cleanNickname,
+                                            nowIso,
+                                        )
+                                    }
+                                    val sessionOrigin = resolvedCreateOrigin?.takeIf {
+                                        it.district.isBlank() ||
+                                            LocationHelper.ensureCitySuffix(it.district) ==
+                                            LocationHelper.ensureCitySuffix(res.session.city)
+                                    }
+                                    if (sessionOrigin != null) {
+                                        val normCity = LocationHelper.ensureCitySuffix(res.session.city)
+                                        val updatedProfile = organizerProfile.copy(
+                                            nickname = cleanNickname,
+                                            originName = sessionOrigin.name,
+                                            originAddress = sessionOrigin.address.ifBlank { normCity },
+                                            originCity = normCity,
+                                            originGcj02Lat = sessionOrigin.gcj02Lat,
+                                            originGcj02Lng = sessionOrigin.gcj02Lng,
+                                        )
+                                        organizerStore.saveProfile(updatedProfile)
+                                        organizerProfile = updatedProfile
+                                        val joinResult = tryAutoJoinOrganizer(
+                                            container = container,
+                                            sessionId = res.session.sessionId,
+                                            organizerToken = res.organizerToken,
+                                            profile = updatedProfile,
+                                            origin = sessionOrigin,
+                                        )
+                                        if (joinResult is OrganizerAutoJoinResult.Failed) {
+                                            Toast.makeText(
+                                                context,
+                                                "聚会已建好，自动加入失败，可在名单里一键补加",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                }
+                                draftSelfOriginOverride = null
                                 container.setActiveSession(res.session.sessionId)
                                 isCreatingNew = false
                                 uiStage = PartyUiStage.LOBBY
@@ -846,6 +1040,8 @@ fun PartyScreen(
                 Stage1LobbyContent(
                     localSession = activeLocalSession,
                     detail = sessionDetail,
+                    myNickname = resolvedMyNickname,
+                    isSelfJoining = isSelfJoining,
                     plansAvailable = plansBundle != null && plansBundle!!.plans.isNotEmpty(),
                     isLoading = isLoadingDetail,
                     isAutoSyncing = sessionDetail?.session?.status == SessionStatus.COLLECTING && !isGenerating,
@@ -857,6 +1053,62 @@ fun PartyScreen(
                     onRetry = ::refreshSession,
                     onDismissConflict = { conflictPayload = null },
                     onApplyRelaxation = { patch -> triggerPlanGeneration(forceRecalculate = true, relaxationPatch = patch) },
+                    onJoinSelf = {
+                        if (isSelfJoining) return@Stage1LobbyContent
+                        val currentProfile = organizerStore.loadProfile()
+                        val currentPinned = quickPlacesStore.loadPinnedPlaces()
+                        organizerProfile = currentProfile
+                        pinnedQuickPlaces = currentPinned
+                        val sessionCity = sessionDetail?.session?.city ?: activeLocalSession.city
+                        val origin = resolveOrganizerOriginForCity(
+                            targetCity = sessionCity,
+                            lastKnownLocation = lastKnownLocation,
+                            profile = currentProfile,
+                            pinnedQuickPlaces = currentPinned,
+                        )
+                        if (origin == null) {
+                            selfEditorJoinsActiveSession = true
+                            showSelfEditorSheet = true
+                        } else {
+                            scope.launch {
+                                isSelfJoining = true
+                                try {
+                                    when (
+                                        val res = tryAutoJoinOrganizer(
+                                            container = container,
+                                            sessionId = activeLocalSession.sessionId,
+                                            organizerToken = activeLocalSession.organizerToken,
+                                            profile = currentProfile,
+                                            origin = origin,
+                                            existingParticipants = sessionDetail?.participants.orEmpty(),
+                                        )
+                                    ) {
+                                        is OrganizerAutoJoinResult.Joined -> {
+                                            Toast.makeText(context, "已把你加入名单", Toast.LENGTH_SHORT).show()
+                                            refreshSession()
+                                        }
+                                        OrganizerAutoJoinResult.AlreadyPresent -> {
+                                            Toast.makeText(context, "你已经在名单里啦", Toast.LENGTH_SHORT).show()
+                                            refreshSession()
+                                        }
+                                        OrganizerAutoJoinResult.SkippedNoOrigin -> {
+                                            selfEditorJoinsActiveSession = true
+                                            showSelfEditorSheet = true
+                                        }
+                                        is OrganizerAutoJoinResult.Failed -> {
+                                            Toast.makeText(
+                                                context,
+                                                readablePartyError(res.error, "加入失败，请稍后重试"),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                } finally {
+                                    isSelfJoining = false
+                                }
+                            }
+                        }
+                    },
                     onOpenAddMember = {
                         editingParticipant = null
                         showManualMemberDialog = true
@@ -954,10 +1206,13 @@ fun PartyScreen(
 
     if (showManualMemberDialog && activeLocalSession != null) {
         val cityForSearch = sessionDetail?.session?.city ?: activeLocalSession.city
+        val isEditingSelf = editingParticipant != null &&
+            editingParticipant!!.nickname.trim().equals(resolvedMyNickname, ignoreCase = true)
         MemberEditorSheet(
             container = container,
             city = cityForSearch,
             existing = editingParticipant,
+            isSelfMode = isEditingSelf,
             onDismiss = {
                 showManualMemberDialog = false
                 editingParticipant = null
@@ -989,6 +1244,37 @@ fun PartyScreen(
                                     isActive = req.isActive,
                                 ),
                             )
+                            if (isEditingSelf) {
+                                val normCity = LocationHelper.ensureCitySuffix(cityForSearch)
+                                val updatedProfile = organizerProfile.copy(
+                                    nickname = req.nickname,
+                                    originName = req.originName,
+                                    originAddress = if (organizerProfile.originName == req.originName &&
+                                        organizerProfile.originCity == normCity
+                                    ) {
+                                        organizerProfile.originAddress
+                                    } else {
+                                        normCity
+                                    },
+                                    originCity = normCity,
+                                    originGcj02Lat = req.originGcj02Lat,
+                                    originGcj02Lng = req.originGcj02Lng,
+                                    travelMode = req.travelMode,
+                                    budgetMax = req.budgetMax,
+                                    hardAvoidTags = req.hardAvoidTags,
+                                    preferCategories = req.preferCategories,
+                                )
+                                organizerStore.saveProfile(updatedProfile)
+                                organizerProfile = updatedProfile
+                                val nowIso = OffsetDateTime.now().toString()
+                                withContext(Dispatchers.IO) {
+                                    container.dao.updateLocalSessionMyNickname(
+                                        activeLocalSession.sessionId,
+                                        req.nickname,
+                                        nowIso,
+                                    )
+                                }
+                            }
                         }
                         showManualMemberDialog = false
                         editingParticipant = null
@@ -996,6 +1282,117 @@ fun PartyScreen(
                     } catch (e: Exception) {
                         Toast.makeText(context, readablePartyError(e, "保存同伴信息失败"), Toast.LENGTH_SHORT).show()
                     }
+                }
+            },
+        )
+    }
+
+    if (showSelfEditorSheet) {
+        val sessionForJoin = if (selfEditorJoinsActiveSession) activeLocalSession else null
+        val targetCity = if (sessionForJoin != null) {
+            sessionDetail?.session?.city ?: sessionForJoin.city
+        } else {
+            createCity.ifBlank { "杭州市" }
+        }
+        val normTargetCity = LocationHelper.ensureCitySuffix(targetCity)
+        val selfOriginOverride = if (sessionForJoin != null) {
+            resolveOrganizerOriginForCity(
+                targetCity = targetCity,
+                lastKnownLocation = lastKnownLocation,
+                profile = organizerProfile,
+                pinnedQuickPlaces = pinnedQuickPlaces,
+            )
+        } else {
+            resolvedCreateOrigin
+        }
+        MemberEditorSheet(
+            container = container,
+            city = targetCity,
+            existing = organizerProfile.toDraftParticipantItem(
+                sessionId = sessionForJoin?.sessionId ?: "draft",
+                city = targetCity,
+                originOverride = selfOriginOverride,
+            ),
+            isSelfMode = true,
+            onDismiss = {
+                showSelfEditorSheet = false
+                selfEditorJoinsActiveSession = false
+            },
+            onSave = { req ->
+                val updatedProfile = OrganizerProfile(
+                    nickname = req.nickname.trim().ifBlank { DEFAULT_ORGANIZER_NICKNAME },
+                    originName = req.originName.trim(),
+                    originAddress = if (organizerProfile.originName == req.originName &&
+                        organizerProfile.originCity == normTargetCity
+                    ) {
+                        organizerProfile.originAddress
+                    } else {
+                        normTargetCity
+                    },
+                    originCity = normTargetCity,
+                    originGcj02Lat = req.originGcj02Lat,
+                    originGcj02Lng = req.originGcj02Lng,
+                    travelMode = req.travelMode,
+                    budgetMax = req.budgetMax,
+                    hardAvoidTags = req.hardAvoidTags,
+                    preferCategories = req.preferCategories,
+                )
+                organizerStore.saveProfile(updatedProfile)
+                organizerProfile = updatedProfile
+                val pickedOrigin = GeoCandidate(
+                    poiId = null,
+                    name = req.originName.trim(),
+                    address = updatedProfile.originAddress.orEmpty().ifBlank { normTargetCity },
+                    district = normTargetCity,
+                    gcj02Lat = req.originGcj02Lat,
+                    gcj02Lng = req.originGcj02Lng,
+                )
+
+                if (sessionForJoin != null) {
+                    scope.launch {
+                        isSelfJoining = true
+                        try {
+                            when (
+                                val res = tryAutoJoinOrganizer(
+                                    container = container,
+                                    sessionId = sessionForJoin.sessionId,
+                                    organizerToken = sessionForJoin.organizerToken,
+                                    profile = updatedProfile,
+                                    origin = pickedOrigin,
+                                    existingParticipants = sessionDetail?.participants.orEmpty(),
+                                )
+                            ) {
+                                is OrganizerAutoJoinResult.Joined -> {
+                                    Toast.makeText(context, "已保存资料并加入名单", Toast.LENGTH_SHORT).show()
+                                    showSelfEditorSheet = false
+                                    selfEditorJoinsActiveSession = false
+                                    refreshSession()
+                                }
+                                OrganizerAutoJoinResult.AlreadyPresent -> {
+                                    Toast.makeText(context, "资料已更新", Toast.LENGTH_SHORT).show()
+                                    showSelfEditorSheet = false
+                                    selfEditorJoinsActiveSession = false
+                                    refreshSession()
+                                }
+                                OrganizerAutoJoinResult.SkippedNoOrigin -> {
+                                    Toast.makeText(context, "请先选择出发地", Toast.LENGTH_SHORT).show()
+                                }
+                                is OrganizerAutoJoinResult.Failed -> {
+                                    Toast.makeText(
+                                        context,
+                                        readablePartyError(res.error, "保存成功，但加入名单失败"),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        } finally {
+                            isSelfJoining = false
+                        }
+                    }
+                } else {
+                    draftSelfOriginOverride = pickedOrigin
+                    showSelfEditorSheet = false
+                    selfEditorJoinsActiveSession = false
                 }
             },
         )
@@ -1214,7 +1611,7 @@ private fun PartyTopSwitcherBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -1224,14 +1621,14 @@ private fun PartyTopSwitcherBar(
                 color = BgSurface,
                 shadowElevation = 2.dp,
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
+                    .defaultMinSize(minHeight = 38.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .clickable { onToggleMenu(true) },
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Group,
@@ -1307,12 +1704,12 @@ private fun PartyTopSwitcherBar(
                 shape = RoundedCornerShape(999.dp),
                 color = BrandTint,
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 40.dp)
+                    .defaultMinSize(minHeight = 36.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .clickable(onClick = onOpenDecisionWheel),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -1334,7 +1731,7 @@ private fun PartyTopSwitcherBar(
             if (onRefresh != null) {
                 IconButton(
                     onClick = onRefresh,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
@@ -1362,6 +1759,15 @@ private fun CreateSessionLobbyContent(
     onTimeSlotChange: (TimeSlot) -> Unit,
     mode: SessionMode,
     onModeChange: (SessionMode) -> Unit,
+    includeSelf: Boolean,
+    onIncludeSelfChange: (Boolean) -> Unit,
+    organizerProfile: OrganizerProfile,
+    resolvedOrigin: GeoCandidate?,
+    sameCityPinnedPlaces: List<SavedQuickPlace>,
+    isLocatingOrigin: Boolean,
+    onLocateSelfOrigin: () -> Unit,
+    onSelectQuickPlaceOrigin: (SavedQuickPlace) -> Unit,
+    onEditSelfProfile: () -> Unit,
     isCreating: Boolean,
     isParsingImage: Boolean,
     errorMessage: String?,
@@ -1410,14 +1816,8 @@ private fun CreateSessionLobbyContent(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = if (localSessionsCount == 0) "发起第一场小聚" else "新建一场聚会",
-            style = MaterialTheme.typography.titleLarge,
-            color = TextPrimary,
-        )
-
         // Quick scenario templates to eliminate cold empty-form feel
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -1530,7 +1930,7 @@ private fun CreateSessionLobbyContent(
         }
 
         PorcelainCard {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 GpInputField(
                     value = title,
                     onValueChange = onTitleChange,
@@ -1550,14 +1950,14 @@ private fun CreateSessionLobbyContent(
                         color = BgSubtle,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = 42.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable { showCityPicker = true },
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -1613,7 +2013,8 @@ private fun CreateSessionLobbyContent(
                                 selected = presetIndex == idx,
                                 onClick = { onPresetSelect(idx) },
                                 modifier = Modifier.weight(1f),
-                                minHeight = 42.dp,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                                minHeight = 36.dp,
                             )
                         }
                     }
@@ -1622,14 +2023,14 @@ private fun CreateSessionLobbyContent(
                         color = BgSubtle,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = 42.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = ::openDateTimePickers),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -1646,7 +2047,7 @@ private fun CreateSessionLobbyContent(
                                 )
                                 Text(
                                     text = friendlyTimeText,
-                                    style = MaterialTheme.typography.bodyLarge.tabularNums(),
+                                    style = MaterialTheme.typography.bodyMedium.tabularNums(),
                                     color = TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1711,6 +2112,142 @@ private fun CreateSessionLobbyContent(
             }
         }
 
+        PorcelainCard {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "我的参与信息",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = if (includeSelf) "我也参加，自动加入名单" else "本次仅帮忙组织，暂不入列",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    Switch(
+                        checked = includeSelf,
+                        onCheckedChange = onIncludeSelfChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = BrandPrimary,
+                        ),
+                    )
+                }
+
+                AnimatedVisibility(visible = includeSelf) {
+                    val cleanNickname = organizerProfile.nickname.trim().ifBlank { DEFAULT_ORGANIZER_NICKNAME }
+                    val isDefaultNickname = cleanNickname == DEFAULT_ORGANIZER_NICKNAME
+                    val avoidSummary = if (organizerProfile.hardAvoidTags.isEmpty()) {
+                        "无忌口"
+                    } else {
+                        organizerProfile.hardAvoidTags.joinToString("、") { hardAvoidLabel(it) }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HorizontalDivider(color = WarmStone.copy(alpha = 0.4f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = cleanNickname,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (isDefaultNickname) {
+                                    Text(
+                                        text = "改为微信常用昵称 ›",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BrandPrimary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable(onClick = onEditSelfProfile)
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "改资料",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrandPrimary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onEditSelfProfile)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocationOn,
+                                contentDescription = null,
+                                tint = if (resolvedOrigin != null) BrandPrimary else TextMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = resolvedOrigin?.name
+                                    ?: "未选「${city.ifBlank { "当前城市" }}」出发地",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (resolvedOrigin != null) TextPrimary else TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = "${travelModeLabel(organizerProfile.travelMode)} · 人均≤¥${organizerProfile.budgetMax} · $avoidSummary",
+                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GpChoiceChip(
+                                text = if (isLocatingOrigin) "定位中…" else "当前定位",
+                                selected = false,
+                                enabled = !isLocatingOrigin,
+                                onClick = onLocateSelfOrigin,
+                                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                                minHeight = 36.dp,
+                            )
+                            sameCityPinnedPlaces.forEach { place ->
+                                GpChoiceChip(
+                                    text = place.label,
+                                    selected = resolvedOrigin?.name == place.name &&
+                                        resolvedOrigin.gcj02Lat == place.gcj02Lat &&
+                                        resolvedOrigin.gcj02Lng == place.gcj02Lng,
+                                    onClick = { onSelectQuickPlaceOrigin(place) },
+                                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                                    minHeight = 36.dp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (!errorMessage.isNullOrBlank()) {
             DismissibleErrorBanner(
                 message = errorMessage,
@@ -1756,6 +2293,8 @@ private fun CreateSessionLobbyContent(
 private fun Stage1LobbyContent(
     localSession: LocalSessionEntity,
     detail: SessionDetailResponse?,
+    myNickname: String,
+    isSelfJoining: Boolean,
     plansAvailable: Boolean,
     isLoading: Boolean,
     isAutoSyncing: Boolean,
@@ -1767,6 +2306,7 @@ private fun Stage1LobbyContent(
     onRetry: () -> Unit,
     onDismissConflict: () -> Unit,
     onApplyRelaxation: (RelaxationPatch) -> Unit,
+    onJoinSelf: () -> Unit,
     onOpenAddMember: () -> Unit,
     onEditMember: (ParticipantItem) -> Unit,
     onToggleMemberActive: (ParticipantItem, Boolean) -> Unit,
@@ -1781,6 +2321,7 @@ private fun Stage1LobbyContent(
     val participants = detail?.participants.orEmpty()
     val activeCount = participants.count { it.isActive }
     val session = detail?.session
+    val isSelfJoined = isOrganizerInParticipants(participants, myNickname)
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -1819,13 +2360,13 @@ private fun Stage1LobbyContent(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             SecondaryActionButton(
-                                text = "复制群邀请链接",
+                                text = "复制链接",
                                 onClick = onCopyInviteLink,
                                 leadingIcon = Icons.Rounded.ContentCopy,
                                 modifier = Modifier.weight(1f),
                             )
                             SecondaryActionButton(
-                                text = "当面扫码填表",
+                                text = "扫码填表",
                                 onClick = onOpenQrModal,
                                 leadingIcon = Icons.Rounded.QrCode2,
                                 modifier = Modifier.weight(1f),
@@ -1861,9 +2402,11 @@ private fun Stage1LobbyContent(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "粘贴微信群聊文字 / 传截图导入",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = "导入群聊文字 / 截图",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = BrandPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "自动提取出发地、预算和忌口，确认后再加入名单",
@@ -2012,9 +2555,11 @@ private fun Stage1LobbyContent(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = "同伴名单（$activeCount 位参与 / ${participants.size} 人已填）",
+                                    text = "参与名单（$activeCount/${participants.size}人）",
                                     style = MaterialTheme.typography.titleMedium.tabularNums(),
                                     color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 if (isAutoSyncing && participants.isNotEmpty()) {
                                     Row(
@@ -2037,7 +2582,7 @@ private fun Stage1LobbyContent(
                             }
                             TextButton(
                                 onClick = onOpenAddMember,
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 36.dp),
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -2053,6 +2598,35 @@ private fun Stage1LobbyContent(
                             color = BrandPrimary,
                             trackColor = BgSubtle,
                         )
+                        if (!isSelfJoined && !(isLoading && participants.isEmpty())) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = BrandTint.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = !isSelfJoining, onClick = onJoinSelf),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "你还没在名单里",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary,
+                                    )
+                                    Text(
+                                        text = if (isSelfJoining) "加入中…" else "把我加入名单 ›",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = BrandPrimary,
+                                    )
+                                }
+                            }
+                        }
                         if (isLoading && participants.isEmpty()) {
                             Box(
                                 modifier = Modifier
@@ -2064,7 +2638,7 @@ private fun Stage1LobbyContent(
                             }
                         } else if (participants.isEmpty()) {
                             Text(
-                                text = "还没有同伴加入，可点「添加同伴」、导入群聊或分享链接邀请大家填写。",
+                                text = "还没有人加入，点「把我加入名单」、导入群聊或分享链接邀请大家填写。",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextSecondary,
                             )
@@ -2074,8 +2648,10 @@ private fun Stage1LobbyContent(
             }
 
             items(participants, key = { it.id }) { member ->
+                val isSelf = member.nickname.trim().equals(myNickname.trim(), ignoreCase = true)
                 ParticipantRowCard(
                     member = member,
+                    isSelf = isSelf,
                     onEdit = { onEditMember(member) },
                     onToggleActive = { checked -> onToggleMemberActive(member, checked) },
                     onDelete = { onDeleteMember(member) },
@@ -2092,7 +2668,7 @@ private fun Stage1LobbyContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 val canGenerate = canStartPlanGeneration(activeCount)
                 PrimaryActionButton(
@@ -2109,6 +2685,7 @@ private fun Stage1LobbyContent(
 @Composable
 private fun ParticipantRowCard(
     member: ParticipantItem,
+    isSelf: Boolean = false,
     onEdit: () -> Unit,
     onToggleActive: (Boolean) -> Unit,
     onDelete: () -> Unit,
@@ -2145,6 +2722,9 @@ private fun ParticipantRowCard(
                             style = MaterialTheme.typography.titleMedium,
                             color = if (member.isActive) TextPrimary else TextMuted,
                         )
+                        if (isSelf) {
+                            WarmPill(text = "我", tone = WarmPillTone.Brand)
+                        }
                         WarmPill(text = sourceLabel(member.source), tone = WarmPillTone.Subtle)
                     }
                     Text(

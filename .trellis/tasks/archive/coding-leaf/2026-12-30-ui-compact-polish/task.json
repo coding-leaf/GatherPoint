@@ -1,0 +1,16 @@
+{
+  "slug": "ui-compact-polish",
+  "dirName": "2026-12-30-ui-compact-polish",
+  "title": "ui-compact-polish",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-30T11:04:03.822Z",
+  "instanceId": "tsk_605e3fab754f38d1",
+  "baseCommit": "63297c313c56cad14585ba17ccc038168b6cb7f7",
+  "approvedGovernancePaths": [
+    ".trellis/spec/android-client-ux.md"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T11:06:49.331Z",
+  "archivedAt": "2026-12-30T11:17:00.490Z"
+}

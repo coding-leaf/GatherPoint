@@ -38,10 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,44 +113,56 @@ val TnumStyle = TextStyle(
 
 fun TextStyle.tabularNums(): TextStyle = copy(fontFeatureSettings = "tnum")
 
-// 5-tier Warm Hearth type scale — strictly zero < 12sp anywhere
+const val MIN_FONT_SCALE = 0.85f
+const val MAX_FONT_SCALE = 1.08f
+
+/**
+ * Clamps system fontScale to keep fixed-width rows and pills crisp across devices/ROMs.
+ * Non-finite or non-positive values fall back safely to `1.0f`.
+ */
+fun clampFontScale(raw: Float): Float {
+    if (!raw.isFinite() || raw <= 0f) return 1.0f
+    return raw.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
+}
+
+// 5-tier Warm Hearth compact type scale
 private val DisplayStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
     fontWeight = FontWeight.ExtraBold,
-    fontSize = 32.sp,
-    lineHeight = 36.sp,
-    letterSpacing = (-0.96).sp,
+    fontSize = 28.sp,
+    lineHeight = 32.sp,
+    letterSpacing = (-0.84).sp,
 )
 
 private val TitleStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
     fontWeight = FontWeight.Bold,
-    fontSize = 20.sp,
-    lineHeight = 26.sp,
-    letterSpacing = (-0.4).sp,
+    fontSize = 18.sp,
+    lineHeight = 24.sp,
+    letterSpacing = (-0.36).sp,
 )
 
 private val CardTitleStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
     fontWeight = FontWeight.Bold,
-    fontSize = 16.sp,
-    lineHeight = 22.sp,
-    letterSpacing = (-0.16).sp,
+    fontSize = 15.sp,
+    lineHeight = 20.sp,
+    letterSpacing = (-0.15).sp,
 )
 
 private val BodyStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
     fontWeight = FontWeight.Medium,
-    fontSize = 14.sp,
-    lineHeight = 20.sp,
+    fontSize = 13.5.sp,
+    lineHeight = 19.sp,
     letterSpacing = 0.sp,
 )
 
 private val CaptionStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
     fontWeight = FontWeight.SemiBold,
-    fontSize = 12.sp,
-    lineHeight = 16.sp,
+    fontSize = 11.5.sp,
+    lineHeight = 15.sp,
     letterSpacing = 0.sp,
 )
 
@@ -218,7 +232,15 @@ fun GatherPointTheme(
     extendedColors: ExtendedColors = ExtendedColors(),
     content: @Composable () -> Unit,
 ) {
+    val baseDensity = LocalDensity.current
+    val clampedDensity = remember(baseDensity.density, baseDensity.fontScale) {
+        Density(
+            density = baseDensity.density,
+            fontScale = clampFontScale(baseDensity.fontScale),
+        )
+    }
     CompositionLocalProvider(
+        LocalDensity provides clampedDensity,
         LocalExtendedColors provides extendedColors,
     ) {
         MaterialTheme(
@@ -230,7 +252,7 @@ fun GatherPointTheme(
 }
 
 /**
- * Pure porcelain borderless card (`#FFFFFF`, `16.dp` radius, soft warm shadow).
+ * Pure porcelain borderless card (`#FFFFFF`, `14.dp` radius, soft warm shadow).
  * Adds `1.5.dp #C2410C` outline strictly when [selected] is true.
  */
 @Composable
@@ -238,11 +260,11 @@ fun PorcelainCard(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     backgroundColor: Color = BgSurface,
-    contentPadding: PaddingValues = PaddingValues(14.dp),
+    contentPadding: PaddingValues = PaddingValues(12.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     val border = if (selected) BorderStroke(1.5.dp, BrandPrimary) else null
 
     Surface(
@@ -283,7 +305,7 @@ fun PrimaryActionButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.defaultMinSize(minHeight = 48.dp),
+        modifier = modifier.defaultMinSize(minHeight = 44.dp),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = BrandPrimary,
@@ -295,15 +317,15 @@ fun PrimaryActionButton(
             defaultElevation = 0.dp,
             pressedElevation = 0.dp,
         ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
         if (leadingIcon != null) {
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
         }
         Text(
             text = text,
@@ -325,7 +347,7 @@ fun SecondaryActionButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.defaultMinSize(minHeight = 48.dp),
+        modifier = modifier.defaultMinSize(minHeight = 44.dp),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = BgSubtle,
@@ -337,15 +359,15 @@ fun SecondaryActionButton(
             defaultElevation = 0.dp,
             pressedElevation = 0.dp,
         ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
         if (leadingIcon != null) {
             Icon(
                 imageVector = leadingIcon,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
         }
         Text(
             text = text,
@@ -383,7 +405,7 @@ fun WarmPill(
     Row(
         modifier = modifier
             .background(color = bg, shape = RoundedCornerShape(999.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -392,7 +414,7 @@ fun WarmPill(
                 imageVector = leadingIcon,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(13.dp),
             )
         }
         Text(

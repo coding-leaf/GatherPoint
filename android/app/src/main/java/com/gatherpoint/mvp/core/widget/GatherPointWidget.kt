@@ -34,6 +34,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.gatherpoint.mvp.MainActivity
+import com.gatherpoint.mvp.core.ui.MapNavigationHelper
 import kotlinx.coroutines.CancellationException
 
 private val WidgetCanvas = ColorProvider(Color(0xFFF6F4EF))
@@ -113,7 +114,14 @@ private fun PartyEscortWidgetCard(
         putExtra("gp_shortcut_session_id", state.sessionId)
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
-    val navIntent = state.navUrl?.let { url ->
+    val navIntent = MapNavigationHelper.buildMapNavigationLaunchIntent(
+        context = context,
+        navUri = state.navUrl,
+        name = state.diningName,
+        lat = state.diningLat,
+        lng = state.diningLng,
+        forNewTask = true,
+    ) ?: state.navUrl?.let { url ->
         Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }

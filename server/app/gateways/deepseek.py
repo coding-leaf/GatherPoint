@@ -6,7 +6,9 @@ import base64
 import json
 import logging
 import re
-from typing import Any
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 import httpx
 
@@ -17,6 +19,18 @@ logger = logging.getLogger(__name__)
 
 _ALLOWED_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp"})
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+
+
+@dataclass(frozen=True, slots=True)
+class DeepSeekStreamEvent:
+    """Typed streaming event yielded by ``DeepSeekGateway.stream_chat_with_tools``."""
+
+    type: Literal["text_delta", "tool_calls_complete", "done", "error"]
+    text: str = ""
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    finish_reason: str | None = None
+    usage: dict[str, Any] | None = None
+    error: str | None = None
 
 
 def extract_json_object(raw_text: str) -> dict[str, Any] | None:
@@ -241,3 +255,197 @@ class DeepSeekGateway:
             b64 = None
             data_url = None
             messages = None
+
+    async def stream_chat_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        has_image: bool = False,
+        timeout: float = 25.0,
+        temperature: float = 0.2,
+        max_tokens: int = 1024,
+        tool_choice: str | dict[str, Any] | None = None,
+    ) -> AsyncIterator[DeepSeekStreamEvent]:
+        """True SSE streaming chat with OpenAI-compatible parallel tool calling.
+
+        - Uses ``llm:vision`` quota bucket when ``has_image=True``, else ``llm:chat``.
+        - Sends ``stream=True``, ``thinking={"type": "disabled"}``,
+          ``stream_options={"include_usage": True}``, and ``max_tokens``.
+        - Assembles ``delta.tool_calls`` chunks by ``index``.
+        - Defends against DeepSeek empty/whitespace-only (``U+0020``) completions
+          by holding leading whitespace and retrying at most once if no content or
+          tool call was emitted.
+        """
+        if not self.is_configured:
+            yield DeepSeekStreamEvent(type="error", error="not_configured")
+            return
+
+        bucket = "vision" if has_image else "chat"
+        daily_limit = max(
+            1,
+            int(self.settings.llm_vision_daily_limit if has_image else self.settings.llm_chat_daily_limit),
+        )
+        quota = await self.db.check_and_increment_quota(
+            provider="llm",
+            quota_bucket=bucket,
+            daily_limit=daily_limit,
+            monthly_limit=daily_limit * 31,
+        )
+        if not quota.allowed:
+            logger.info("DeepSeek %s daily soft limit reached", bucket)
+            yield DeepSeekStreamEvent(type="error", error="quota_exceeded")
+            return
+
+        payload: dict[str, Any] = {
+            "model": self.settings.llm_model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "thinking": {"type": "disabled"},
+        }
+        if tools:
+            payload["tools"] = tools
+        if tool_choice is not None:
+            payload["tool_choice"] = tool_choice
+
+        for attempt in range(2):
+            tool_calls_by_index: dict[int, dict[str, Any]] = {}
+            pending_ws: list[str] = []
+            non_ws_seen = False
+            finish_reason: str | None = None
+            usage: dict[str, Any] | None = None
+
+            try:
+                async with self._get_client().stream(
+                    "POST",
+                    self._endpoint_url(),
+                    json=payload,
+                    headers=self._headers(),
+                    timeout=timeout,
+                ) as resp:
+                    if resp.status_code != 200:
+                        logger.warning("DeepSeek stream HTTP error status=%d", resp.status_code)
+                        yield DeepSeekStreamEvent(type="error", error=f"http_{resp.status_code}")
+                        return
+
+                    async for raw_line in resp.aiter_lines():
+                        line = raw_line.strip()
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data_str)
+                        except ValueError:
+                            continue
+                        if not isinstance(chunk, dict):
+                            continue
+
+                        chunk_usage = chunk.get("usage")
+                        if isinstance(chunk_usage, dict):
+                            usage = chunk_usage
+
+                        choices = chunk.get("choices")
+                        if not isinstance(choices, list) or not choices:
+                            continue
+                        first = choices[0]
+                        if not isinstance(first, dict):
+                            continue
+
+                        fr = first.get("finish_reason")
+                        if isinstance(fr, str) and fr:
+                            finish_reason = fr
+
+                        delta = first.get("delta")
+                        if not isinstance(delta, dict):
+                            continue
+
+                        content = delta.get("content")
+                        if isinstance(content, str) and content:
+                            if non_ws_seen:
+                                yield DeepSeekStreamEvent(type="text_delta", text=content)
+                            elif content.strip():
+                                non_ws_seen = True
+                                if pending_ws:
+                                    merged = "".join(pending_ws) + content
+                                    pending_ws.clear()
+                                    yield DeepSeekStreamEvent(type="text_delta", text=merged)
+                                else:
+                                    yield DeepSeekStreamEvent(type="text_delta", text=content)
+                            else:
+                                pending_ws.append(content)
+
+                        tc_deltas = delta.get("tool_calls")
+                        if isinstance(tc_deltas, list):
+                            for tc in tc_deltas:
+                                if not isinstance(tc, dict):
+                                    continue
+                                raw_idx = tc.get("index", 0)
+                                try:
+                                    idx = int(raw_idx)
+                                except (TypeError, ValueError):
+                                    idx = 0
+                                entry = tool_calls_by_index.get(idx)
+                                if entry is None:
+                                    entry = {
+                                        "id": "",
+                                        "type": "function",
+                                        "function": {"name": "", "arguments": ""},
+                                    }
+                                    tool_calls_by_index[idx] = entry
+                                tc_id = tc.get("id")
+                                if isinstance(tc_id, str) and tc_id:
+                                    entry["id"] = tc_id
+                                tc_type = tc.get("type")
+                                if isinstance(tc_type, str) and tc_type:
+                                    entry["type"] = tc_type
+                                fn = tc.get("function")
+                                if isinstance(fn, dict):
+                                    fn_name = fn.get("name")
+                                    if isinstance(fn_name, str) and fn_name:
+                                        entry["function"]["name"] += fn_name
+                                    fn_args = fn.get("arguments")
+                                    if isinstance(fn_args, str) and fn_args:
+                                        entry["function"]["arguments"] += fn_args
+            except httpx.HTTPError as exc:
+                logger.warning("DeepSeek stream failed error=%s", type(exc).__name__)
+                yield DeepSeekStreamEvent(type="error", error=type(exc).__name__)
+                return
+
+            if tool_calls_by_index:
+                ordered_calls = [tool_calls_by_index[idx] for idx in sorted(tool_calls_by_index)]
+                yield DeepSeekStreamEvent(
+                    type="tool_calls_complete",
+                    tool_calls=ordered_calls,
+                    finish_reason=finish_reason,
+                    usage=usage,
+                )
+                yield DeepSeekStreamEvent(
+                    type="done",
+                    finish_reason=finish_reason or "tool_calls",
+                    usage=usage,
+                )
+                return
+
+            if not non_ws_seen:
+                logger.warning("DeepSeek stream returned empty/whitespace-only content (attempt=%d)", attempt + 1)
+                if attempt == 0:
+                    continue
+                yield DeepSeekStreamEvent(
+                    type="error",
+                    error="empty_response",
+                    finish_reason=finish_reason,
+                    usage=usage,
+                )
+                return
+
+            yield DeepSeekStreamEvent(
+                type="done",
+                finish_reason=finish_reason or "stop",
+                usage=usage,
+            )
+            return

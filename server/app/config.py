@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     ai_tag_cache_days: int = 30
     thread_ttl_days: int = 7
 
+    # AI assistant Layer 1 clean history window (trimmed by complete user/assistant pairs only)
+    assistant_history_max_turns: int = 30
+    assistant_history_max_tokens: int = 16384
+
     # Server bind
     host: str = "0.0.0.0"
     port: int = 8000

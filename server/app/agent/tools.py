@@ -8,6 +8,7 @@ Safety guarantees:
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any
@@ -137,13 +138,185 @@ def _parse_nullable_price(raw: Any) -> float | None:
 
 def _infer_category_group(typecode: str) -> CategoryGroup:
     code = (typecode or "").strip()
+    if code.startswith("0505") or code.startswith("0506"):
+        return CategoryGroup.LIGHT_SOCIAL
     if code.startswith("05"):
         return CategoryGroup.DINING
     if code.startswith(("0801", "0802", "0803", "0804", "0805", "0806")):
         return CategoryGroup.ENTERTAINMENT
-    if code.startswith("0505") or code.startswith("0506"):
-        return CategoryGroup.LIGHT_SOCIAL
     return CategoryGroup.DINING
+
+
+_CATEGORY_TYPE_MAP: dict[str, str] = {
+    "DINING": "050000|050500",
+    "LIGHT_SOCIAL": "050500|050600|080304",
+    "ENTERTAINMENT": "080000|080300",
+    "PARKING": "150900",
+    "PHARMACY": "090601",
+    "EV_CHARGER": "011100",
+    "RESTROOM": "200300",
+}
+
+_COMMUTE_CACHE_TTL_SECONDS = 6 * 3600
+
+# Static, immutable Layer 0 tool definitions (4 tools: 3 read-only + 1 terminal draft tool).
+# Keep key ordering stable to maximize upstream prefix cache reuse.
+OPENAI_ASSISTANT_TOOLS: tuple[dict[str, Any], ...] = (
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "查询指定城市或坐标的实时天气、穿衣/带伞建议与气象预警（只读）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {"type": "string", "description": "城市名称，如杭州市"},
+                    "lat": {"type": "number", "description": "可选 GCJ-02 纬度"},
+                    "lng": {"type": "number", "description": "可选 GCJ-02 经度"},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_places",
+            "description": "检索高德真实门店或周边设施（餐饮、咖啡/酒吧、KTV/桌游、停车场、药店、充电桩、公厕），严禁虚构店名。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "keyword": {"type": "string", "description": "搜索关键词，如潮汕牛肉锅、咖啡、停车场"},
+                    "city": {"type": "string", "description": "可选城市名称"},
+                    "anchor_place": {"type": "string", "description": "可选参照地标或商圈，如湖滨银泰"},
+                    "category": {
+                        "type": "string",
+                        "enum": [
+                            "DINING",
+                            "LIGHT_SOCIAL",
+                            "ENTERTAINMENT",
+                            "PARKING",
+                            "PHARMACY",
+                            "EV_CHARGER",
+                            "RESTROOM",
+                        ],
+                        "description": "可选门店大类",
+                    },
+                    "indoor_only": {"type": "boolean", "description": "可选：优先室内/商场综合体门店"},
+                    "budget_max": {"type": "integer", "description": "可选：人均预算上限（元）"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 5, "description": "返回数量 1-5"},
+                },
+                "required": ["keyword"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "compare_commute",
+            "description": "对比两个地点之间的驾车、地铁公交与骑行耗时（只读；缺起点或终点时勿编造坐标）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "origin_place": {"type": "string", "description": "起点地标名称，如文泽路地铁站"},
+                    "dest_place": {"type": "string", "description": "终点地标名称，如龙湖滨江天街"},
+                    "city": {"type": "string", "description": "可选城市名称"},
+                    "origin_lat": {"type": "number", "description": "可选起点纬度"},
+                    "origin_lng": {"type": "number", "description": "可选起点经度"},
+                    "dest_lat": {"type": "number", "description": "可选终点纬度"},
+                    "dest_lng": {"type": "number", "description": "可选终点经度"},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_gathering_draft",
+            "description": "终结工具：当用户要发起聚会、整理群聊成局或提出修改已关联聚会时，生成结构化聚会提议确认卡（不会自动写入数据库，需用户点击确认）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "简短聚会标题（<=40字）"},
+                    "city": {"type": "string", "description": "城市名称"},
+                    "mode": {"type": "string", "enum": ["DINING_ONLY", "COMBO"], "description": "仅正餐或正餐+续摊"},
+                    "time_slot": {
+                        "type": "string",
+                        "enum": ["LUNCH", "AFTERNOON_TEA", "DINNER", "LATE_NIGHT"],
+                        "description": "聚会时段",
+                    },
+                    "update_linked_session": {
+                        "type": "boolean",
+                        "description": "仅当明确要求修改当前已关联且未锁定的聚会时为 true",
+                    },
+                    "participants": {
+                        "type": "array",
+                        "maxItems": 8,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "nickname": {"type": "string"},
+                                "origin_text": {"type": ["string", "null"]},
+                                "travel_mode": {
+                                    "type": "string",
+                                    "enum": ["TRANSIT", "TAXI", "DRIVING", "WALKING"],
+                                },
+                                "budget_max": {"type": ["integer", "null"]},
+                                "hard_avoid_tags": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string",
+                                        "enum": [
+                                            "NO_SPICY",
+                                            "NO_SEAFOOD",
+                                            "HALAL",
+                                            "NO_BEEF_LAMB",
+                                            "VEGETARIAN",
+                                            "NO_ALCOHOL",
+                                        ],
+                                    },
+                                },
+                                "prefer_categories": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string",
+                                        "enum": [
+                                            "HOTPOT",
+                                            "BBQ",
+                                            "SICHUAN_HUNAN",
+                                            "CANTON_ZHEJIANG",
+                                            "REGIONAL_CN",
+                                            "BUFFET",
+                                            "JAPANESE_KOREAN",
+                                            "WESTERN",
+                                            "KTV",
+                                            "BOARD_GAME",
+                                            "BILLIARDS",
+                                            "ARCADE_CAFE",
+                                            "CINEMA",
+                                            "COFFEE_TEA_DESSERT",
+                                            "LOUNGE_BAR",
+                                            "MUSEUM_PARK",
+                                        ],
+                                    },
+                                },
+                            },
+                            "required": ["nickname"],
+                        },
+                    },
+                    "reply_text": {
+                        "type": "string",
+                        "description": "伴随提议卡片发给用户的简洁自然中文说明（<=180字，无工程黑话）",
+                    },
+                },
+                "required": ["title"],
+                "additionalProperties": False,
+            },
+        },
+    },
+)
 
 
 _SPECIFIC_POI_TERMS: tuple[str, ...] = (
@@ -362,68 +535,170 @@ async def tool_fetch_weather(
     }, degradations
 
 
+async def _resolve_place_coords(
+    amap: AmapGateway,
+    city: str,
+    place: str,
+) -> tuple[tuple[float, float] | None, str | None, list[DegradationCode]]:
+    """Resolve a landmark string within city using the 30-day cached search_landmarks."""
+    cleaned = place.strip()
+    if not cleaned:
+        return None, None, []
+    try:
+        candidates, _meta, deg_raw = await amap.search_landmarks(city=city, keyword=cleaned, limit=1)
+        degs = _to_degradation_codes(deg_raw)
+        if candidates:
+            top = candidates[0]
+            lat = top.get("gcj02_lat")
+            lng = top.get("gcj02_lng")
+            if isinstance(lat, (int, float)) and isinstance(lng, (int, float)):
+                return (float(lat), float(lng)), str(top.get("name") or cleaned), degs
+        return None, None, degs
+    except GatewayError as exc:
+        logger.info("Inline landmark resolution degraded place=%s code=%s", cleaned[:20], exc.code)
+        code = (
+            DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN
+            if exc.code == "AMAP_QUOTA_EXCEEDED"
+            else DegradationCode.AMAP_NEARBY_UNAVAILABLE
+        )
+        return None, None, [code]
+
+
 async def tool_compare_commute(
     amap: AmapGateway,
     city: str,
-    origin: tuple[float, float],
-    destination: tuple[float, float],
+    origin: tuple[float, float] | None = None,
+    destination: tuple[float, float] | None = None,
+    *,
+    origin_place: str | None = None,
+    dest_place: str | None = None,
 ) -> tuple[dict[str, Any], list[DegradationCode]]:
-    """Read-only commute comparison (NEVER calls /v3/distance with type=2)."""
-    degradations: list[DegradationCode] = []
-    options: list[dict[str, Any]] = []
+    """Read-only commute comparison with inline landmark lookup and 6h OD cache.
 
-    try:
-        drive_rows = await amap.measure_distance([origin], destination, distance_type=1)
-        if drive_rows:
-            row = drive_rows[0]
+    NEVER calls /v3/distance with type=2 and NEVER fabricates fake coordinate offsets.
+    """
+    clean_city = city.strip() or "杭州市"
+    degradations: list[DegradationCode] = []
+    resolved_origin = origin
+    resolved_dest = destination
+    origin_label: str | None = origin_place.strip() if origin_place else None
+    dest_label: str | None = dest_place.strip() if dest_place else None
+
+    if resolved_origin is None and origin_place:
+        resolved_origin, found_name, degs = await _resolve_place_coords(amap, clean_city, origin_place)
+        for d in degs:
+            if d not in degradations:
+                degradations.append(d)
+        if found_name:
+            origin_label = found_name
+
+    if resolved_dest is None and dest_place:
+        resolved_dest, found_name, degs = await _resolve_place_coords(amap, clean_city, dest_place)
+        for d in degs:
+            if d not in degradations:
+                degradations.append(d)
+        if found_name:
+            dest_label = found_name
+
+    if resolved_origin is None or resolved_dest is None:
+        return {
+            "city": clean_city,
+            "available": False,
+            "options": [],
+            "origin_name": origin_label,
+            "dest_name": dest_label,
+            "summary": "缺少出发地或目的地位置，请补充具体地标或开启同城定位后再帮你对比路线",
+        }, degradations
+
+    olat, olng = resolved_origin
+    dlat, dlng = resolved_dest
+    cache_key = f"commute:{clean_city}:{olat:.3f},{olng:.3f}->{dlat:.3f},{dlng:.3f}"
+
+    cached = await amap.db.get_geo_cache(cache_key, allow_stale=False)
+    if cached.hit and isinstance(cached.value, list) and cached.value and isinstance(cached.value[0], dict):
+        hit_payload = dict(cached.value[0])
+        hit_payload["cache_hit"] = True
+        if origin_label:
+            hit_payload["origin_name"] = origin_label
+        if dest_label:
+            hit_payload["dest_name"] = dest_label
+        return hit_payload, degradations
+
+    async def _fetch() -> tuple[dict[str, Any], list[DegradationCode]]:
+        recheck = await amap.db.get_geo_cache(cache_key, allow_stale=False)
+        if recheck.hit and isinstance(recheck.value, list) and recheck.value and isinstance(recheck.value[0], dict):
+            hit_payload = dict(recheck.value[0])
+            hit_payload["cache_hit"] = True
+            return hit_payload, []
+
+        fetch_degs: list[DegradationCode] = []
+        options: list[dict[str, Any]] = []
+
+        try:
+            drive_rows = await amap.measure_distance([resolved_origin], resolved_dest, distance_type=1)
+            if drive_rows:
+                row = drive_rows[0]
+                options.append(
+                    {
+                        "mode": "DRIVING",
+                        "duration_minutes": max(1, round(row["duration_seconds"] / 60)),
+                        "distance_meters": row["distance_meters"],
+                    }
+                )
+        except GatewayError as exc:
+            logger.info("Commute drive measure unavailable code=%s", exc.code)
+            fetch_degs.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN)
+
+        transit = await amap.plan_transit(resolved_origin, resolved_dest, clean_city)
+        if transit is not None:
             options.append(
                 {
-                    "mode": "DRIVING",
-                    "duration_minutes": max(1, round(row["duration_seconds"] / 60)),
-                    "distance_meters": row["distance_meters"],
+                    "mode": "TRANSIT",
+                    "duration_minutes": max(1, round(transit["duration_seconds"] / 60)),
+                    "distance_meters": transit["distance_meters"],
+                    "summary": transit.get("summary"),
+                    "cost_yuan": transit.get("estimate_cost_yuan"),
                 }
             )
-    except GatewayError as exc:
-        logger.info("Commute drive measure unavailable code=%s", exc.code)
-        degradations.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN)
+        else:
+            fetch_degs.append(DegradationCode.AMAP_TRANSIT_UNAVAILABLE)
 
-    transit = await amap.plan_transit(origin, destination, city)
-    if transit is not None:
-        options.append(
-            {
-                "mode": "TRANSIT",
-                "duration_minutes": max(1, round(transit["duration_seconds"] / 60)),
-                "distance_meters": transit["distance_meters"],
-                "summary": transit.get("summary"),
-                "cost_yuan": transit.get("estimate_cost_yuan"),
-            }
-        )
-    else:
-        degradations.append(DegradationCode.AMAP_TRANSIT_UNAVAILABLE)
+        bike = await amap.plan_bicycling(resolved_origin, resolved_dest)
+        if bike is not None:
+            options.append(
+                {
+                    "mode": "BICYCLING",
+                    "duration_minutes": max(1, round(bike["duration_seconds"] / 60)),
+                    "distance_meters": bike["distance_meters"],
+                }
+            )
+        else:
+            fetch_degs.append(DegradationCode.AMAP_BICYCLING_UNAVAILABLE)
 
-    bike = await amap.plan_bicycling(origin, destination)
-    if bike is not None:
-        options.append(
-            {
-                "mode": "BICYCLING",
-                "duration_minutes": max(1, round(bike["duration_seconds"] / 60)),
-                "distance_meters": bike["distance_meters"],
-            }
-        )
-    else:
-        degradations.append(DegradationCode.AMAP_BICYCLING_UNAVAILABLE)
+        if options:
+            summary_parts = [f"{opt['mode']} 约 {opt['duration_minutes']} 分钟" for opt in options]
+            summary = " / ".join(summary_parts)
+        else:
+            summary = "暂无可用的路线耗时数据"
 
-    if options:
-        summary_parts = [f"{opt['mode']} 约 {opt['duration_minutes']} 分钟" for opt in options]
-        summary = " / ".join(summary_parts)
-    else:
-        summary = "暂无可用的路线耗时数据"
+        result_payload: dict[str, Any] = {
+            "city": clean_city,
+            "available": bool(options),
+            "origin_name": origin_label,
+            "dest_name": dest_label,
+            "options": options,
+            "summary": summary,
+            "cache_hit": False,
+        }
+        if options:
+            await amap.db.set_geo_cache(cache_key, [result_payload], ttl_seconds=_COMMUTE_CACHE_TTL_SECONDS)
+        return result_payload, fetch_degs
 
-    return {
-        "city": city,
-        "options": options,
-        "summary": summary,
-    }, degradations
+    fetched, fetch_degs = await amap._singleflight.do(f"commute:{cache_key}", _fetch)
+    for d in fetch_degs:
+        if d not in degradations:
+            degradations.append(d)
+    return fetched, degradations
 
 
 async def tool_search_real_pois(
@@ -433,20 +708,37 @@ async def tool_search_real_pois(
     lat: float | None = None,
     lng: float | None = None,
     limit: int = 5,
+    *,
+    anchor_place: str | None = None,
+    category: str | None = None,
+    indoor_only: bool = False,
+    budget_max: int | None = None,
 ) -> tuple[list[PoiDetail], list[DegradationCode]]:
     """Search ONLY real verified Amap POIs with dev=0 nav URIs; never fabricates venues."""
     clamped_limit = max(1, min(int(limit), 5))
     degradations: list[DegradationCode] = []
     pois: list[PoiDetail] = []
-    types = _infer_around_types(keyword)
+    clean_city = city.strip() or "杭州市"
+
+    resolved_lat, resolved_lng = lat, lng
+    if (resolved_lat is None or resolved_lng is None) and anchor_place:
+        coords, _name, anchor_degs = await _resolve_place_coords(amap, clean_city, anchor_place)
+        for d in anchor_degs:
+            if d not in degradations:
+                degradations.append(d)
+        if coords is not None:
+            resolved_lat, resolved_lng = coords
+
+    cat_key = (category or "").strip().upper()
+    types = _CATEGORY_TYPE_MAP.get(cat_key) or _infer_around_types(keyword)
     allowed_prefixes = _allowed_typecode_prefixes(types)
 
     try:
-        if lat is not None and lng is not None:
+        if resolved_lat is not None and resolved_lng is not None:
             raw_list = await amap.search_around(
-                city=city,
-                gcj02_lat=lat,
-                gcj02_lng=lng,
+                city=clean_city,
+                gcj02_lat=resolved_lat,
+                gcj02_lng=resolved_lng,
                 types=types,
                 radius=2000,
                 page_size=max(clamped_limit * 2, 10),
@@ -457,25 +749,27 @@ async def tool_search_real_pois(
                 detail = build_poi_detail_from_amap(raw)
                 if detail is not None:
                     pois.append(detail)
-                if len(pois) >= clamped_limit:
+                if len(pois) >= max(clamped_limit * 2, 10):
                     break
 
         if not pois:
-            clean_kw = _normalize_poi_search_keyword(keyword, city, types)
+            clean_kw = _normalize_poi_search_keyword(keyword, clean_city, types)
             raw_candidates, _meta, deg_raw = await amap.search_landmarks(
-                city=city,
+                city=clean_city,
                 keyword=clean_kw,
                 limit=clamped_limit,
                 types=types,
             )
-            degradations.extend(_to_degradation_codes(deg_raw))
+            for d in _to_degradation_codes(deg_raw):
+                if d not in degradations:
+                    degradations.append(d)
             for cand in raw_candidates:
                 if not _matches_allowed_typecode(cand.get("typecode"), allowed_prefixes):
                     continue
                 detail = build_poi_detail_from_amap(cand)
                 if detail is not None:
                     pois.append(detail)
-                if len(pois) >= clamped_limit:
+                if len(pois) >= max(clamped_limit * 2, 10):
                     break
     except GatewayError as exc:
         logger.info("Real POI search degraded code=%s", exc.code)
@@ -487,18 +781,33 @@ async def tool_search_real_pois(
         if code not in degradations:
             degradations.append(code)
 
-    return pois[:clamped_limit], degradations
+    # Soft filters: preserve results honestly rather than falsely returning empty on sparse data.
+    filtered = list(pois)
+    if indoor_only and filtered:
+        indoor_matches = [
+            p for p in filtered if p.indoor_cpid or p.indoor_flag in (IndoorFlag.MALL_COMPLEX, IndoorFlag.INDOOR)
+        ]
+        if indoor_matches:
+            filtered = indoor_matches
+
+    if budget_max is not None and budget_max > 0 and filtered:
+        budget_matches = [p for p in filtered if p.avg_cost is None or p.avg_cost <= int(budget_max)]
+        if budget_matches:
+            filtered = budget_matches
+
+    return filtered[:clamped_limit], degradations
 
 
 async def read_session_readonly(
     db: Database,
     session_id: str,
 ) -> dict[str, Any] | None:
-    """Read-only compact summary of an existing gathering session for AI context."""
+    """Read-only enriched summary of an existing gathering session for Layer 2 prefetch."""
     async with db.connection() as conn:
         async with conn.execute(
             """
-            SELECT session_id, title, city, target_time, time_slot, mode, status
+            SELECT session_id, title, city, target_time, time_slot, mode, status,
+                   selected_plan_id, confirmed_snapshot_json
               FROM party_sessions
              WHERE session_id = ?
              LIMIT 1;
@@ -510,6 +819,58 @@ async def read_session_readonly(
         return None
     participants = await load_participant_rows(db, session_id)
     active = [p for p in participants if bool(p.get("is_active", 1))]
+
+    hard_avoid_tags: list[str] = []
+    hard_avoid_labels: list[str] = []
+    budgets: list[int] = []
+    origin_names: list[str] = []
+
+    for p in active:
+        raw_tags = p.get("hard_avoid_tags_json")
+        if raw_tags:
+            try:
+                parsed_tags = json.loads(str(raw_tags))
+                if isinstance(parsed_tags, list):
+                    for t in parsed_tags:
+                        val = str(t).strip().upper()
+                        if val and val not in hard_avoid_tags:
+                            hard_avoid_tags.append(val)
+                            try:
+                                label = HARD_AVOID_LABELS[HardAvoidTag(val)]
+                                if label not in hard_avoid_labels:
+                                    hard_avoid_labels.append(label)
+                            except ValueError:
+                                pass
+            except ValueError:
+                pass
+
+        b = p.get("budget_max")
+        if isinstance(b, (int, float)) and int(b) > 0:
+            budgets.append(int(b))
+
+        oname = str(p.get("origin_name") or "").strip()
+        if oname and oname not in origin_names:
+            origin_names.append(oname)
+
+    confirmed_summary: str | None = None
+    raw_snap = row["confirmed_snapshot_json"]
+    if raw_snap:
+        try:
+            snap = json.loads(str(raw_snap))
+            if isinstance(snap, dict):
+                hub = str(snap.get("hub_name") or "").strip()
+                dining = snap.get("dining_poi") if isinstance(snap.get("dining_poi"), dict) else {}
+                after = snap.get("after_poi") if isinstance(snap.get("after_poi"), dict) else {}
+                dining_name = str(dining.get("name") or "").strip()
+                after_name = str(after.get("name") or "").strip()
+                parts = [p for p in (hub, dining_name, f"续摊:{after_name}" if after_name else "") if p]
+                if parts:
+                    confirmed_summary = " / ".join(parts)
+        except ValueError:
+            confirmed_summary = None
+
+    status = str(row["status"])
+    is_locked = status in ("CONFIRMED", "COMPLETED")
     return {
         "session_id": str(row["session_id"]),
         "title": str(row["title"]),
@@ -517,8 +878,15 @@ async def read_session_readonly(
         "target_time": str(row["target_time"]),
         "time_slot": str(row["time_slot"]),
         "mode": str(row["mode"]),
-        "status": str(row["status"]),
+        "status": status,
+        "is_locked": is_locked,
         "active_count": len(active),
+        "hard_avoid_tags": hard_avoid_tags,
+        "hard_avoid_labels": hard_avoid_labels,
+        "budget_min": min(budgets) if budgets else None,
+        "budget_max": max(budgets) if budgets else None,
+        "origin_names": origin_names[:8],
+        "confirmed_summary": confirmed_summary,
     }
 
 

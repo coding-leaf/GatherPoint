@@ -3,9 +3,12 @@ package com.gatherpoint.mvp.core.network
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
@@ -375,23 +378,37 @@ class SseChatClient(
                         var currentEvent = "message"
                         val dataBuffer = StringBuilder()
 
-                        fun flushEvent() {
+                        fun flushEvent(): Boolean {
                             if (dataBuffer.isNotEmpty()) {
-                                trySend(
-                                    ParsedSseEvent(
-                                        event = currentEvent,
-                                        data = dataBuffer.toString(),
-                                    ),
+                                val event = ParsedSseEvent(
+                                    event = currentEvent,
+                                    data = dataBuffer.toString(),
                                 )
                                 dataBuffer.setLength(0)
+                                currentEvent = "message"
+                                if (call.isCanceled() || isClosedForSend) {
+                                    return false
+                                }
+                                val sendResult = try {
+                                    trySendBlocking(event)
+                                } catch (_: InterruptedException) {
+                                    Thread.currentThread().interrupt()
+                                    return false
+                                }
+                                if (sendResult.isFailure) {
+                                    return false
+                                }
+                            } else {
+                                currentEvent = "message"
                             }
-                            currentEvent = "message"
+                            return true
                         }
 
-                        while (!call.isCanceled() && !source.exhausted()) {
+                        var channelOpen = true
+                        while (!call.isCanceled() && channelOpen && !source.exhausted()) {
                             val line = source.readUtf8Line() ?: break
                             when {
-                                line.isEmpty() -> flushEvent()
+                                line.isEmpty() -> channelOpen = flushEvent()
                                 line.startsWith(":") -> Unit // SSE keepalive comment
                                 line.startsWith("event:") -> {
                                     currentEvent = line.removePrefix("event:").trim()
@@ -406,7 +423,7 @@ class SseChatClient(
                                 }
                             }
                         }
-                        if (!call.isCanceled()) {
+                        if (!call.isCanceled() && channelOpen) {
                             flushEvent()
                         }
                         close()
@@ -431,13 +448,42 @@ class SseChatClient(
     }
 }
 
+data class ExifTransform(
+    val rotationDegrees: Int = 0,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+) {
+    val isIdentity: Boolean
+        get() = rotationDegrees == 0 && !flipHorizontal && !flipVertical
+}
+
+/**
+ * Pure JVM helper mapping `ExifInterface.TAG_ORIENTATION` to clockwise rotation degrees.
+ */
+fun exifRotationDegrees(orientation: Int): Int = resolveExifTransform(orientation).rotationDegrees
+
+/**
+ * Pure JVM helper mapping `ExifInterface.TAG_ORIENTATION` to upright rotation/flip transform.
+ */
+fun resolveExifTransform(orientation: Int): ExifTransform = when (orientation) {
+    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> ExifTransform(rotationDegrees = 0, flipHorizontal = true)
+    ExifInterface.ORIENTATION_ROTATE_180 -> ExifTransform(rotationDegrees = 180)
+    ExifInterface.ORIENTATION_FLIP_VERTICAL -> ExifTransform(rotationDegrees = 0, flipVertical = true)
+    ExifInterface.ORIENTATION_TRANSPOSE -> ExifTransform(rotationDegrees = 90, flipHorizontal = true)
+    ExifInterface.ORIENTATION_ROTATE_90 -> ExifTransform(rotationDegrees = 90)
+    ExifInterface.ORIENTATION_TRANSVERSE -> ExifTransform(rotationDegrees = 270, flipHorizontal = true)
+    ExifInterface.ORIENTATION_ROTATE_270 -> ExifTransform(rotationDegrees = 270)
+    else -> ExifTransform()
+}
+
 /**
  * Purely in-memory image preprocessor obeying the zero-disk ephemeral privacy pipeline:
  * 1. Reads from [ContentResolver.openInputStream] (never creates temp/cache files).
- * 2. Downscales longest side to <= 1280px using [BitmapFactory].
- * 3. Re-encodes to JPEG quality 78% via [ByteArrayOutputStream], stripping all EXIF metadata
+ * 2. Reads EXIF orientation and transforms pixels upright before scaling.
+ * 3. Downscales longest side to <= 1280px using [BitmapFactory].
+ * 4. Re-encodes to JPEG quality 78% via [ByteArrayOutputStream], stripping all EXIF metadata
  *    (GPS coordinates, device model, timestamps).
- * 4. Validates output size <= 4 MB and recycles bitmaps in `finally`.
+ * 5. Validates output size <= 4 MB and recycles bitmaps in `finally`.
  */
 object EphemeralImageEncoder {
     const val MAX_LONG_SIDE_PX: Int = 1280
@@ -453,6 +499,18 @@ object EphemeralImageEncoder {
         maxLongSidePx: Int = MAX_LONG_SIDE_PX,
         jpegQuality: Int = DEFAULT_JPEG_QUALITY,
     ): ByteArray {
+        val exifTransform = runCatching {
+            contentResolver.openInputStream(uri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                resolveExifTransform(
+                    exif.getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    ),
+                )
+            } ?: ExifTransform()
+        }.getOrDefault(ExifTransform())
+
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
@@ -471,21 +529,44 @@ object EphemeralImageEncoder {
         }
 
         var decoded: Bitmap? = null
+        var oriented: Bitmap? = null
         var scaled: Bitmap? = null
         try {
             decoded = contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOptions)
             } ?: throw IOException("无法解码所选图片")
 
-            val longest = max(decoded.width, decoded.height)
-            val bitmapToEncode = if (longest > maxLongSidePx) {
-                val ratio = maxLongSidePx.toFloat() / longest.toFloat()
-                val targetW = max(1, (decoded.width * ratio).roundToInt())
-                val targetH = max(1, (decoded.height * ratio).roundToInt())
-                scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
-                scaled
+            val uprightBitmap = if (!exifTransform.isIdentity) {
+                val matrix = Matrix().apply {
+                    if (exifTransform.rotationDegrees != 0) {
+                        postRotate(exifTransform.rotationDegrees.toFloat())
+                    }
+                    if (exifTransform.flipHorizontal || exifTransform.flipVertical) {
+                        postScale(
+                            if (exifTransform.flipHorizontal) -1f else 1f,
+                            if (exifTransform.flipVertical) -1f else 1f,
+                        )
+                    }
+                }
+                oriented = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                if (oriented !== decoded && !decoded.isRecycled) {
+                    decoded.recycle()
+                    decoded = null
+                }
+                oriented
             } else {
                 decoded
+            }
+
+            val longest = max(uprightBitmap.width, uprightBitmap.height)
+            val bitmapToEncode = if (longest > maxLongSidePx) {
+                val ratio = maxLongSidePx.toFloat() / longest.toFloat()
+                val targetW = max(1, (uprightBitmap.width * ratio).roundToInt())
+                val targetH = max(1, (uprightBitmap.height * ratio).roundToInt())
+                scaled = Bitmap.createScaledBitmap(uprightBitmap, targetW, targetH, true)
+                scaled
+            } else {
+                uprightBitmap
             }
 
             val baos = ByteArrayOutputStream(256 * 1024)
@@ -499,8 +580,11 @@ object EphemeralImageEncoder {
             }
             return bytes
         } finally {
-            if (scaled != null && scaled !== decoded && !scaled.isRecycled) {
+            if (scaled != null && scaled !== oriented && scaled !== decoded && !scaled.isRecycled) {
                 scaled.recycle()
+            }
+            if (oriented != null && oriented !== decoded && !oriented.isRecycled) {
+                oriented.recycle()
             }
             if (decoded != null && !decoded.isRecycled) {
                 decoded.recycle()
