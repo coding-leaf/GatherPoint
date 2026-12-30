@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Any
 from uuid import uuid4
 
 import aiosqlite
+
+logger = logging.getLogger("gatherpoint.checkpoint")
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 
@@ -27,6 +30,8 @@ CREATE TABLE IF NOT EXISTS assistant_threads (
 );
 CREATE INDEX IF NOT EXISTS idx_threads_device_expires
     ON assistant_threads(device_id, expires_at DESC);
+CREATE INDEX IF NOT EXISTS idx_assistant_threads_expires_at
+    ON assistant_threads(expires_at);
 
 CREATE TABLE IF NOT EXISTS assistant_messages (
     message_id      TEXT PRIMARY KEY,
@@ -98,17 +103,29 @@ class CheckpointStore:
         await conn.execute("PRAGMA journal_mode = WAL;")
         await conn.execute("PRAGMA synchronous = NORMAL;")
         await conn.execute("PRAGMA busy_timeout = 5000;")
+        await conn.execute("PRAGMA wal_autocheckpoint = 200;")
+        await conn.execute("PRAGMA journal_size_limit = 2097152;")
         await conn.execute("PRAGMA cache_size = -4000;")
+        await conn.execute("PRAGMA temp_store = MEMORY;")
         await conn.execute("PRAGMA foreign_keys = ON;")
         await conn.executescript(CHECKPOINT_SCHEMA_DDL)
         await conn.commit()
         self._conn = conn
 
     async def close(self) -> None:
-        """Close the checkpoint SQLite connection."""
-        if self._conn is not None:
-            await self._conn.close()
-            self._conn = None
+        """Optimize/checkpoint and close the checkpoint SQLite connection."""
+        conn = self._conn
+        self._conn = None
+        if conn is not None:
+            try:
+                await conn.execute("PRAGMA optimize;")
+                await conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            except Exception:
+                logger.warning("Checkpoint SQLite optimize/checkpoint on close failed", exc_info=True)
+            try:
+                await conn.close()
+            except Exception:
+                logger.warning("Failed to close checkpoint SQLite connection", exc_info=True)
 
     async def _delete_langgraph_rows(self, conn: aiosqlite.Connection, thread_ids: list[str]) -> None:
         """Best-effort cleanup of LangGraph checkpoint tables if initialized in this DB."""

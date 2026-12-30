@@ -7,10 +7,11 @@ from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Header, Path, Request
+from fastapi import APIRouter, Header, Path, Request, Response
 
 from app.db.database import Database
 from app.gateways import GatewayError
+from app.routers.sessions import apply_weak_etag
 from app.schemas.foundation import ErrorCode, ErrorResponse
 from app.schemas.party import (
     CheckinBoardResponse,
@@ -148,6 +149,7 @@ async def _load_checkins_in_tx(conn: Any, session_id: str) -> list[CheckinItem]:
 )
 async def get_public_session(
     request: Request,
+    response: Response,
     share_code: str = Path(..., pattern=_SHARE_CODE_PATTERN),
 ) -> PublicSessionResponse:
     """Privacy-sanitized two-state H5 view with 12h lazy CONFIRMED -> COMPLETED transition."""
@@ -170,7 +172,7 @@ async def get_public_session(
             confirmed_plan = PublicConfirmedPlan.model_validate(data)
         checkins = await load_checkins(db, session_id)
 
-    return PublicSessionResponse(
+    payload = PublicSessionResponse(
         share_code=str(session["share_code"]),
         title=str(session["title"]),
         city=str(session["city"]),
@@ -188,6 +190,7 @@ async def get_public_session(
         checkins=checkins,
         shared_photos=await _load_public_session_photos(db, session_id),
     )
+    return apply_weak_etag(request, response, payload)
 
 
 async def _load_public_session_photos(db: Database, session_id: str) -> list[Any]:

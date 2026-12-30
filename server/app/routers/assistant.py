@@ -11,6 +11,7 @@ Aligned verbatim with docs/api-contract.yaml (OpenAPI 3.1.0, v2.3.0):
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
@@ -19,6 +20,7 @@ from typing import Any
 from fastapi import APIRouter, Path, Request
 from fastapi.responses import StreamingResponse
 from pydantic import TypeAdapter
+from starlette.background import BackgroundTask
 
 from app.agent.ephemeral_media import DEFAULT_MAX_IMAGE_BYTES, parse_ephemeral_multipart
 from app.agent.graph import AssistantService
@@ -52,6 +54,19 @@ _UUID_V4_RE = re.compile(
     re.IGNORECASE,
 )
 _VALID_HARD_AVOIDS = frozenset(tag.value for tag in HardAvoidTag)
+_SEMAPHORE_ACQUIRE_TIMEOUT_SECONDS = 5.0
+
+
+async def _acquire_semaphore_or_429(semaphore: asyncio.Semaphore) -> None:
+    try:
+        await asyncio.wait_for(semaphore.acquire(), timeout=_SEMAPHORE_ACQUIRE_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError as exc:
+        raise GatewayError(
+            code=ErrorCode.RATE_LIMITED.value,
+            message="当前 AI 助手请求较忙，请稍后再试",
+            http_status=429,
+            retryable=True,
+        ) from exc
 
 
 # =========================================================================
@@ -418,30 +433,31 @@ async def parse_wechat_screenshot(request: Request) -> ParseChatImageResponse:
     await _require_device_or_organizer(request)
     assistant: AssistantService = request.app.state.assistant_service
 
+    await _acquire_semaphore_or_429(assistant.image_semaphore)
     multipart = None
-    async with assistant.image_semaphore:
-        try:
-            multipart = await parse_ephemeral_multipart(
-                request,
-                require_image=True,
-                max_image_bytes=DEFAULT_MAX_IMAGE_BYTES,
-            )
-            city = _opt_str(multipart.fields, "city", min_len=2, max_len=32)
-            session_id = _opt_str(multipart.fields, "session_id", min_len=8, max_len=64)
-            if session_id is not None:
-                session_row = await _verify_organizer_for_session(request, session_id)
-                if city is None:
-                    city = str(session_row["city"])
+    try:
+        multipart = await parse_ephemeral_multipart(
+            request,
+            require_image=True,
+            max_image_bytes=DEFAULT_MAX_IMAGE_BYTES,
+        )
+        city = _opt_str(multipart.fields, "city", min_len=2, max_len=32)
+        session_id = _opt_str(multipart.fields, "session_id", min_len=8, max_len=64)
+        if session_id is not None:
+            session_row = await _verify_organizer_for_session(request, session_id)
+            if city is None:
+                city = str(session_row["city"])
 
-            assert multipart.image_bytes is not None and multipart.image_mime is not None
-            return await assistant.parse_chat_image(
-                image_bytes=multipart.image_bytes,
-                mime_type=multipart.image_mime,
-                city=city,
-            )
-        finally:
-            if multipart is not None:
-                multipart.clear()
+        assert multipart.image_bytes is not None and multipart.image_mime is not None
+        return await assistant.parse_chat_image(
+            image_bytes=multipart.image_bytes,
+            mime_type=multipart.image_mime,
+            city=city,
+        )
+    finally:
+        if multipart is not None:
+            multipart.clear()
+        assistant.image_semaphore.release()
 
 
 _AI_STREAM_EVENT_SCHEMA: dict[str, Any] = TypeAdapter(AiStreamEvent).json_schema()
@@ -492,12 +508,30 @@ async def stream_assistant_chat(request: Request) -> StreamingResponse:
         except ValueError:
             may_have_image = True
 
-    img_sem_held = False
+    img_permit_held = [False]
+    chat_permit_held = [False]
     multipart = None
+
+    def _release_img_permit() -> None:
+        if img_permit_held[0]:
+            img_permit_held[0] = False
+            assistant.image_semaphore.release()
+
+    def _release_chat_permit() -> None:
+        if chat_permit_held[0]:
+            chat_permit_held[0] = False
+            assistant._chat_semaphore.release()
+
+    def _cleanup_resources() -> None:
+        if multipart is not None:
+            multipart.clear()
+        _release_img_permit()
+        _release_chat_permit()
+
     try:
         if may_have_image:
-            await assistant.image_semaphore.acquire()
-            img_sem_held = True
+            await _acquire_semaphore_or_429(assistant.image_semaphore)
+            img_permit_held[0] = True
 
         multipart = await parse_ephemeral_multipart(
             request,
@@ -510,9 +544,11 @@ async def stream_assistant_chat(request: Request) -> StreamingResponse:
             and multipart.image_mime
         )
         # Immediately release image semaphore for text-only requests so they never block vision slots.
-        if img_sem_held and not has_image:
-            assistant.image_semaphore.release()
-            img_sem_held = False
+        if img_permit_held[0] and not has_image:
+            _release_img_permit()
+        elif has_image and not img_permit_held[0]:
+            await _acquire_semaphore_or_429(assistant.image_semaphore)
+            img_permit_held[0] = True
 
         message = _opt_str(multipart.fields, "message", min_len=1, max_len=2000)
         if message is None:
@@ -540,15 +576,15 @@ async def stream_assistant_chat(request: Request) -> StreamingResponse:
                 city = str(session_row["city"])
         if thread_id is not None:
             await assistant.verify_thread_owner(thread_id, device_id)
+
+        await _acquire_semaphore_or_429(assistant._chat_semaphore)
+        chat_permit_held[0] = True
     except BaseException:
-        if multipart is not None:
-            multipart.clear()
-        if img_sem_held:
-            assistant.image_semaphore.release()
+        _cleanup_resources()
         raise
 
-    preacquired = img_sem_held
-    img_sem_held = False  # Ownership transferred to _event_generator / stream_chat.
+    preacquired_img = img_permit_held[0]
+    preacquired_chat = chat_permit_held[0]
     assert multipart is not None
 
     async def _event_generator() -> AsyncIterator[str]:
@@ -563,11 +599,14 @@ async def stream_assistant_chat(request: Request) -> StreamingResponse:
                 session_id=session_id,
                 image_bytes=multipart.image_bytes,
                 image_mime=multipart.image_mime,
-                preacquired_image_semaphore=preacquired,
+                preacquired_image_semaphore=preacquired_img,
+                preacquired_chat_semaphore=preacquired_chat,
+                image_permit_held=img_permit_held,
+                chat_permit_held=chat_permit_held,
             ):
                 yield frame
         finally:
-            multipart.clear()
+            _cleanup_resources()
 
     return StreamingResponse(
         _event_generator(),
@@ -576,6 +615,7 @@ async def stream_assistant_chat(request: Request) -> StreamingResponse:
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
         },
+        background=BackgroundTask(_cleanup_resources),
     )
 
 
@@ -593,10 +633,13 @@ async def get_assistant_thread(
     request: Request,
     thread_id: str = Path(..., min_length=8, max_length=64),
 ) -> AssistantThreadResponse:
-    """Read back a device-isolated 7-day AI conversation thread."""
+    """Read back a device-isolated 7-day AI conversation thread (capped to latest 60 messages)."""
     device_id = _require_device_id(request)
     assistant: AssistantService = request.app.state.assistant_service
-    return await assistant.get_thread(thread_id, device_id)
+    thread = await assistant.get_thread(thread_id, device_id)
+    if len(thread.messages) > 60:
+        return thread.model_copy(update={"messages": thread.messages[-60:]})
+    return thread
 
 
 @router.delete(
@@ -641,76 +684,77 @@ async def analyze_menu_photo(request: Request) -> MenuAnalyzeResponse:
     assistant: AssistantService = request.app.state.assistant_service
     db: Database = request.app.state.db
 
+    await _acquire_semaphore_or_429(assistant.image_semaphore)
     multipart = None
-    async with assistant.image_semaphore:
-        try:
-            multipart = await parse_ephemeral_multipart(
-                request,
-                require_image=True,
-                max_image_bytes=DEFAULT_MAX_IMAGE_BYTES,
+    try:
+        multipart = await parse_ephemeral_multipart(
+            request,
+            require_image=True,
+            max_image_bytes=DEFAULT_MAX_IMAGE_BYTES,
+        )
+        raw_mode = _opt_str(multipart.fields, "mode", min_len=4, max_len=16)
+        if raw_mode is None or raw_mode.upper() not in (
+            MenuAnalyzeMode.SESSION.value,
+            MenuAnalyzeMode.SOLO.value,
+        ):
+            raise GatewayError(
+                code=ErrorCode.VALIDATION_ERROR.value,
+                message="mode 字段须为 SESSION 或 SOLO",
+                http_status=422,
+                retryable=False,
             )
-            raw_mode = _opt_str(multipart.fields, "mode", min_len=4, max_len=16)
-            if raw_mode is None or raw_mode.upper() not in (
-                MenuAnalyzeMode.SESSION.value,
-                MenuAnalyzeMode.SOLO.value,
-            ):
+        mode = MenuAnalyzeMode(raw_mode.upper())
+        session_id = _opt_str(multipart.fields, "session_id", min_len=8, max_len=64)
+        guest_count_override = _opt_int(multipart.fields, "guest_count", minimum=1, maximum=8)
+        solo_tags = _parse_hard_avoid_tags_json(multipart.fields.get("hard_avoid_tags_json"))
+
+        if mode == MenuAnalyzeMode.SESSION:
+            if session_id is None:
                 raise GatewayError(
                     code=ErrorCode.VALIDATION_ERROR.value,
-                    message="mode 字段须为 SESSION 或 SOLO",
+                    message="mode=SESSION 时须提供 session_id",
                     http_status=422,
                     retryable=False,
                 )
-            mode = MenuAnalyzeMode(raw_mode.upper())
-            session_id = _opt_str(multipart.fields, "session_id", min_len=8, max_len=64)
-            guest_count_override = _opt_int(multipart.fields, "guest_count", minimum=1, maximum=8)
-            solo_tags = _parse_hard_avoid_tags_json(multipart.fields.get("hard_avoid_tags_json"))
+            await _verify_organizer_for_session(request, session_id)
+            participants = await load_participant_rows(db, session_id)
+            active = [p for p in participants if bool(p.get("is_active", 1))]
+            merged_tags: list[HardAvoidTag] = []
+            for p in active:
+                raw_json = p.get("hard_avoid_tags_json")
+                if not raw_json:
+                    continue
+                try:
+                    parsed_tags = json.loads(str(raw_json))
+                except ValueError:
+                    continue
+                if isinstance(parsed_tags, list):
+                    for t in parsed_tags:
+                        val = str(t).strip().upper()
+                        if val in _VALID_HARD_AVOIDS:
+                            tag = HardAvoidTag(val)
+                            if tag not in merged_tags:
+                                merged_tags.append(tag)
+            hard_avoid_tags = merged_tags
+            guest_count = guest_count_override or max(1, min(len(active) or 1, 8))
+        else:
+            session_id = None
+            hard_avoid_tags = solo_tags
+            guest_count = guest_count_override or 1
 
-            if mode == MenuAnalyzeMode.SESSION:
-                if session_id is None:
-                    raise GatewayError(
-                        code=ErrorCode.VALIDATION_ERROR.value,
-                        message="mode=SESSION 时须提供 session_id",
-                        http_status=422,
-                        retryable=False,
-                    )
-                await _verify_organizer_for_session(request, session_id)
-                participants = await load_participant_rows(db, session_id)
-                active = [p for p in participants if bool(p.get("is_active", 1))]
-                merged_tags: list[HardAvoidTag] = []
-                for p in active:
-                    raw_json = p.get("hard_avoid_tags_json")
-                    if not raw_json:
-                        continue
-                    try:
-                        parsed_tags = json.loads(str(raw_json))
-                    except ValueError:
-                        continue
-                    if isinstance(parsed_tags, list):
-                        for t in parsed_tags:
-                            val = str(t).strip().upper()
-                            if val in _VALID_HARD_AVOIDS:
-                                tag = HardAvoidTag(val)
-                                if tag not in merged_tags:
-                                    merged_tags.append(tag)
-                hard_avoid_tags = merged_tags
-                guest_count = guest_count_override or max(1, min(len(active) or 1, 8))
-            else:
-                session_id = None
-                hard_avoid_tags = solo_tags
-                guest_count = guest_count_override or 1
-
-            assert multipart.image_bytes is not None and multipart.image_mime is not None
-            return await assistant.analyze_menu(
-                image_bytes=multipart.image_bytes,
-                mime_type=multipart.image_mime,
-                mode=mode,
-                session_id=session_id,
-                hard_avoid_tags=hard_avoid_tags,
-                guest_count=guest_count,
-            )
-        finally:
-            if multipart is not None:
-                multipart.clear()
+        assert multipart.image_bytes is not None and multipart.image_mime is not None
+        return await assistant.analyze_menu(
+            image_bytes=multipart.image_bytes,
+            mime_type=multipart.image_mime,
+            mode=mode,
+            session_id=session_id,
+            hard_avoid_tags=hard_avoid_tags,
+            guest_count=guest_count,
+        )
+    finally:
+        if multipart is not None:
+            multipart.clear()
+        assistant.image_semaphore.release()
 
 
 def _build_fallback_footprint_recap(req: FootprintRecapRequest) -> str:

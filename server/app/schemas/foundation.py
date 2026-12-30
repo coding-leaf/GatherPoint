@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class DegradationCode(str, Enum):
@@ -105,8 +105,8 @@ class HealthResponse(BaseModel):
 
 
 class GeoSearchRequest(BaseModel):
-    city: str = Field(..., min_length=2, max_length=32)
-    keyword: str = Field(..., min_length=1, max_length=64)
+    city: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=32)]
+    keyword: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 
 
 class GeoCandidate(BaseModel):

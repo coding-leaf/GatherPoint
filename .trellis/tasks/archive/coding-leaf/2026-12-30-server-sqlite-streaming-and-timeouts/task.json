@@ -1,0 +1,16 @@
+{
+  "slug": "server-sqlite-streaming-and-timeouts",
+  "dirName": "2026-12-30-server-sqlite-streaming-and-timeouts",
+  "title": "server-sqlite-streaming-and-timeouts",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-30T13:35:10.137Z",
+  "instanceId": "tsk_a3f345b4b157b237",
+  "baseCommit": "d70f4cc5de23a9bc88a301818ecd6e9ce1029d9c",
+  "approvedGovernancePaths": [
+    ".trellis/spec/server-contracts.md"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T13:42:20.475Z",
+  "archivedAt": "2026-12-30T13:58:12.417Z"
+}

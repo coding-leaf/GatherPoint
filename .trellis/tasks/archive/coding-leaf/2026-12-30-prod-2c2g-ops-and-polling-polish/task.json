@@ -1,0 +1,16 @@
+{
+  "slug": "prod-2c2g-ops-and-polling-polish",
+  "dirName": "2026-12-30-prod-2c2g-ops-and-polling-polish",
+  "title": "prod-2c2g-ops-and-polling-polish",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-30T13:58:36.001Z",
+  "instanceId": "tsk_02f089c9640e0e0e",
+  "baseCommit": "d70f4cc5de23a9bc88a301818ecd6e9ce1029d9c",
+  "approvedGovernancePaths": [
+    ".trellis/spec/server-contracts.md"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T14:01:20.091Z",
+  "archivedAt": "2026-12-30T14:14:39.962Z"
+}

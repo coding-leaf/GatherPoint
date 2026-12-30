@@ -25,6 +25,17 @@ TTL_SECONDS: dict[str, int] = {
 }
 
 CITY_CENTER_TTL_SECONDS = 30 * 86400  # 30d
+CITY_CENTER_NEGATIVE_TTL_SECONDS = 3600  # 1h negative cache for unknown cities
+
+MAX_STALE_SECONDS: dict[str, int] = {
+    "MINUTELY_5M": 7200,   # 2h
+    "ALERT": 7200,         # 2h
+    "NOW": 86400,          # 24h
+    "INDICES_1D": 86400,   # 24h
+    "HOURLY_24H": 86400,   # 24h
+    "HOURLY_72H": 86400,   # 24h
+    "DAILY_7D": 86400,     # 24h
+}
 
 CITY_CENTERS_FAST_TABLE: dict[str, tuple[float, float]] = {
     "杭州": (30.2741, 120.1551),
@@ -85,11 +96,22 @@ def _strip_city_admin_suffix(city: str) -> str:
 
 def _extract_cached_center(value: Any) -> tuple[float, float] | None:
     if isinstance(value, list) and value and isinstance(value[0], dict):
+        if value[0].get("not_found"):
+            return None
         lat = _safe_float(value[0].get("lat"))
         lng = _safe_float(value[0].get("lng"))
         if lat is not None and lng is not None and -90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0:
             return (lat, lng)
     return None
+
+
+def _is_negative_center_cache(value: Any) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == 1
+        and isinstance(value[0], dict)
+        and bool(value[0].get("not_found"))
+    )
 
 
 def _parse_qweather_geo_location(payload: dict[str, Any] | None) -> tuple[float, float, str] | None:
@@ -242,8 +264,27 @@ class QWeatherGateway:
         lng: float,
         window_key: str = "default",
     ) -> str:
+        del city  # Share cache across "福州" / "福州市" / "" (GPS) for the same geohash5 cell.
         gh5 = encode_geohash(lat, lng, precision=5)
-        return f"{endpoint_kind}:{city.strip()}:{gh5}:{window_key}"
+        return f"{endpoint_kind}:{gh5}:{window_key}"
+
+    @staticmethod
+    def _is_within_stale_cap(endpoint_kind: str, entry: CacheLookupResult) -> bool:
+        if not entry.hit:
+            return False
+        if not entry.is_stale:
+            return True
+        if not entry.expires_at:
+            return False
+        cap = MAX_STALE_SECONDS.get(endpoint_kind, 86400)
+        try:
+            expires_dt = datetime.fromisoformat(entry.expires_at.replace("Z", "+00:00"))
+            if expires_dt.tzinfo is None:
+                expires_dt = expires_dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return False
+        age_seconds = (datetime.now(timezone.utc) - expires_dt.astimezone(timezone.utc)).total_seconds()
+        return age_seconds <= cap
 
     async def _reserve_weather_quota(self) -> bool:
         res = await self.db.check_and_increment_quota(
@@ -257,7 +298,12 @@ class QWeatherGateway:
     async def _request_json(self, path: str, params: dict[str, Any] | None = None) -> tuple[int, dict[str, Any] | None]:
         url = f"https://{self._host}{path}"
         try:
-            resp = await self._get_client().get(url, params=params, headers=self._headers())
+            resp = await self._get_client().get(
+                url,
+                params=params,
+                headers=self._headers(),
+                timeout=httpx.Timeout(6.0, connect=3.0),
+            )
         except httpx.HTTPError as exc:
             logger.warning("QWeather request failed path=%s error=%s", path, type(exc).__name__)
             return 0, None
@@ -312,7 +358,7 @@ class QWeatherGateway:
 
         if not self.is_configured:
             stale = await self.db.get_weather_cache(cache_key, allow_stale=True)
-            if stale.hit and isinstance(stale.value, dict):
+            if stale.hit and isinstance(stale.value, dict) and self._is_within_stale_cap(endpoint_kind, stale):
                 return self._stale_result(stale, [unavailable_code, "STALE_CACHE_FALLBACK"])
             return None, _build_cache_meta(False, "geohash5", None, 0, False), [unavailable_code]
 
@@ -331,7 +377,7 @@ class QWeatherGateway:
             allowed = await self._reserve_weather_quota()
             if not allowed:
                 stale = await self.db.get_weather_cache(cache_key, allow_stale=True)
-                if stale.hit and isinstance(stale.value, dict):
+                if stale.hit and isinstance(stale.value, dict) and self._is_within_stale_cap(endpoint_kind, stale):
                     return self._stale_result(
                         stale,
                         ["WEATHER_QUOTA_CIRCUIT_OPEN", "STALE_CACHE_FALLBACK"],
@@ -347,7 +393,7 @@ class QWeatherGateway:
                 "code" in payload and str(payload.get("code")) != "200"
             ):
                 stale = await self.db.get_weather_cache(cache_key, allow_stale=True)
-                if stale.hit and isinstance(stale.value, dict):
+                if stale.hit and isinstance(stale.value, dict) and self._is_within_stale_cap(endpoint_kind, stale):
                     return self._stale_result(stale, [unavailable_code, "STALE_CACHE_FALLBACK"])
                 return (
                     None,
@@ -392,6 +438,8 @@ class QWeatherGateway:
         cache_key = f"city_center:{_normalize_city_lookup_key(clean_city)}"
         cached = await self.db.get_geo_cache(cache_key, allow_stale=False)
         if cached.hit:
+            if _is_negative_center_cache(cached.value):
+                return None, ["WEATHER_UNAVAILABLE_SKIPPED"]
             coords = _extract_cached_center(cached.value)
             if coords is not None:
                 return coords, []
@@ -407,6 +455,8 @@ class QWeatherGateway:
         async def _fetch() -> tuple[tuple[float, float] | None, list[str]]:
             recheck = await self.db.get_geo_cache(cache_key, allow_stale=False)
             if recheck.hit:
+                if _is_negative_center_cache(recheck.value):
+                    return None, ["WEATHER_UNAVAILABLE_SKIPPED"]
                 coords = _extract_cached_center(recheck.value)
                 if coords is not None:
                     return coords, []
@@ -425,6 +475,14 @@ class QWeatherGateway:
                 {"location": clean_city, "range": "cn"},
             )
             parsed = _parse_qweather_geo_location(payload) if status == 200 else None
+            definitive_not_found = (
+                status == 200
+                and isinstance(payload, dict)
+                and (
+                    str(payload.get("code")) == "404"
+                    or (str(payload.get("code")) == "200" and parsed is None)
+                )
+            )
 
             # Retry once with administrative suffix stripped (e.g. "迪庆州" -> "迪庆") when QWeather returns 404.
             if parsed is None and status == 200 and isinstance(payload, dict) and str(payload.get("code")) == "404":
@@ -437,6 +495,14 @@ class QWeatherGateway:
                             {"location": short_city, "range": "cn"},
                         )
                         parsed = _parse_qweather_geo_location(r_payload) if r_status == 200 else None
+                        definitive_not_found = (
+                            r_status == 200
+                            and isinstance(r_payload, dict)
+                            and (
+                                str(r_payload.get("code")) == "404"
+                                or (str(r_payload.get("code")) == "200" and parsed is None)
+                            )
+                        )
                     else:
                         stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
                         if stale.hit:
@@ -451,6 +517,12 @@ class QWeatherGateway:
                     coords = _extract_cached_center(stale.value)
                     if coords is not None:
                         return coords, ["WEATHER_UNAVAILABLE_SKIPPED", "STALE_CACHE_FALLBACK"]
+                if definitive_not_found:
+                    await self.db.set_geo_cache(
+                        cache_key,
+                        [{"not_found": True}],
+                        ttl_seconds=CITY_CENTER_NEGATIVE_TTL_SECONDS,
+                    )
                 return None, ["WEATHER_UNAVAILABLE_SKIPPED"]
 
             lat, lng, resolved_name = parsed
@@ -617,7 +689,7 @@ class QWeatherGateway:
 
         if not self.is_configured:
             stale = await self.db.get_weather_cache(cache_key, allow_stale=True)
-            if stale.hit and isinstance(stale.value, dict):
+            if stale.hit and isinstance(stale.value, dict) and self._is_within_stale_cap("ALERT", stale):
                 _, meta, deg = self._stale_result(
                     stale,
                     ["WEATHER_ALERT_UNAVAILABLE", "STALE_CACHE_FALLBACK"],
@@ -640,7 +712,7 @@ class QWeatherGateway:
             allowed = await self._reserve_weather_quota()
             if not allowed:
                 stale = await self.db.get_weather_cache(cache_key, allow_stale=True)
-                if stale.hit and isinstance(stale.value, dict):
+                if stale.hit and isinstance(stale.value, dict) and self._is_within_stale_cap("ALERT", stale):
                     _, meta, deg = self._stale_result(
                         stale,
                         ["WEATHER_QUOTA_CIRCUIT_OPEN", "STALE_CACHE_FALLBACK"],
@@ -662,7 +734,7 @@ class QWeatherGateway:
             )
             if not valid:
                 stale = await self.db.get_weather_cache(cache_key, allow_stale=True)
-                if stale.hit and isinstance(stale.value, dict):
+                if stale.hit and isinstance(stale.value, dict) and self._is_within_stale_cap("ALERT", stale):
                     _, meta, deg = self._stale_result(
                         stale,
                         ["WEATHER_ALERT_UNAVAILABLE", "STALE_CACHE_FALLBACK"],

@@ -115,7 +115,6 @@ import com.gatherpoint.mvp.core.network.GenerationJobResponse
 import com.gatherpoint.mvp.core.network.GeoCandidate
 import com.gatherpoint.mvp.core.network.GeoSearchRequest
 import com.gatherpoint.mvp.core.network.HardAvoidTag
-import com.gatherpoint.mvp.core.network.JobStage
 import com.gatherpoint.mvp.core.network.JobStatus
 import com.gatherpoint.mvp.core.network.ParticipantDraft
 import com.gatherpoint.mvp.core.network.ParticipantItem
@@ -261,6 +260,7 @@ fun PartyScreen(
     var isLoadingDetail by remember { mutableStateOf(false) }
     var statusError by remember { mutableStateOf<String?>(null) }
     var isGenerating by remember { mutableStateOf(false) }
+    var isFinishingProgress by remember { mutableStateOf(false) }
     var generatingJob by remember { mutableStateOf<GenerationJobResponse?>(null) }
     var conflictPayload by remember { mutableStateOf<ConflictPayload?>(null) }
     var isSwapping by remember { mutableStateOf(false) }
@@ -497,6 +497,7 @@ fun PartyScreen(
         if (isGenerating) return
         scope.launch {
             isGenerating = true
+            isFinishingProgress = false
             statusError = null
             conflictPayload = null
             generatingJob = null
@@ -530,6 +531,8 @@ fun PartyScreen(
 
                 when (job.status) {
                     JobStatus.SUCCEEDED -> {
+                        isFinishingProgress = true
+                        val rampStartMs = System.nanoTime() / 1_000_000L
                         val bundle = job.result ?: container.api.getSessionPlans(
                             current.sessionId,
                             current.organizerToken,
@@ -541,6 +544,11 @@ fun PartyScreen(
                         }.getOrNull()?.also { detail ->
                             syncLocalSessionFromSummary(container, detail.session, current.organizerToken)
                         } ?: sessionDetail
+                        val elapsedRampMs = (System.nanoTime() / 1_000_000L) - rampStartMs
+                        val remainingRampMs = (GENERATION_FINISH_RAMP_MS - elapsedRampMs).coerceAtLeast(0L)
+                        if (remainingRampMs > 0L) {
+                            delay(remainingRampMs)
+                        }
                         uiStage = PartyUiStage.PLANS
                     }
                     JobStatus.CONFLICT -> {
@@ -559,6 +567,7 @@ fun PartyScreen(
             } catch (e: Exception) {
                 statusError = readablePartyError(e, "暂时没法开始计算，请确认至少有 1 位有效同伴且网络正常")
             } finally {
+                isFinishingProgress = false
                 isGenerating = false
             }
         }
@@ -1046,6 +1055,7 @@ fun PartyScreen(
                     isLoading = isLoadingDetail,
                     isAutoSyncing = sessionDetail?.session?.status == SessionStatus.COLLECTING && !isGenerating,
                     isGenerating = isGenerating,
+                    isFinishingProgress = isFinishingProgress,
                     generatingJob = generatingJob,
                     conflictPayload = conflictPayload,
                     errorMessage = statusError,
@@ -2299,6 +2309,7 @@ private fun Stage1LobbyContent(
     isLoading: Boolean,
     isAutoSyncing: Boolean,
     isGenerating: Boolean,
+    isFinishingProgress: Boolean,
     generatingJob: GenerationJobResponse?,
     conflictPayload: ConflictPayload?,
     errorMessage: String?,
@@ -2322,6 +2333,9 @@ private fun Stage1LobbyContent(
     val activeCount = participants.count { it.isActive }
     val session = detail?.session
     val isSelfJoined = isOrganizerInParticipants(participants, myNickname)
+    val generationStartMs = remember(isGenerating) {
+        if (isGenerating) System.nanoTime() / 1_000_000L else 0L
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -2447,38 +2461,16 @@ private fun Stage1LobbyContent(
                 }
             }
 
-            // Async generation progress card
-            if (isGenerating && generatingJob != null) {
-                item {
-                    PorcelainCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = generatingJob.stageMessage ?: stageLabel(generatingJob.stage),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = TextPrimary,
-                                )
-                                Text(
-                                    text = "${generatingJob.progressPercent}%",
-                                    style = MaterialTheme.typography.titleMedium.tabularNums(),
-                                    color = BrandPrimary,
-                                )
-                            }
-                            LinearProgressIndicator(
-                                progress = { (generatingJob.progressPercent / 100f).coerceIn(0.05f, 1f) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(999.dp)),
-                                color = BrandPrimary,
-                                trackColor = BgSubtle,
-                            )
-                        }
-                    }
+            // Async generation progress card (visible immediately on click with slow-first fake curve)
+            if (isGenerating) {
+                item(key = "generation_progress") {
+                    PartyGenerationProgressCard(
+                        backendStage = generatingJob?.stage,
+                        backendStageMessage = generatingJob?.stageMessage,
+                        backendProgressPercent = generatingJob?.progressPercent ?: 0,
+                        isFinishing = isFinishingProgress,
+                        startedAtMs = generationStartMs,
+                    )
                 }
             }
 
@@ -3315,15 +3307,6 @@ internal fun categoryGroupLabel(group: CategoryGroup): String = when (group) {
     CategoryGroup.DINING -> "正餐"
     CategoryGroup.ENTERTAINMENT -> "饭后去处"
     CategoryGroup.LIGHT_SOCIAL -> "轻社交"
-}
-
-private fun stageLabel(stage: JobStage): String = when (stage) {
-    JobStage.INIT -> "正在准备聚会信息…"
-    JobStage.CALC_HUB -> "正在计算对大家都公平的商圈…"
-    JobStage.FETCH_WEATHER_AND_POI -> "正在查天气和周边真实好店…"
-    JobStage.AI_TAGGING -> "正在核对忌口与适合聚餐的店…"
-    JobStage.RANKING -> "正在按公平度、预算与口碑排序…"
-    JobStage.DONE -> "马上就好…"
 }
 
 private fun statusLabel(status: String): String = when (status) {

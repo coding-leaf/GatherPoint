@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import heapq
 import logging
 import re
 import time
@@ -90,7 +91,7 @@ def _parse_gcj02(location: Any) -> tuple[float, float] | None:
 
 
 class AsyncTokenBucket:
-    """Simple async rate limiter enforcing strictly <= 2.0 QPS for Amap Web APIs."""
+    """Two-tier priority async rate limiter enforcing strictly <= 2.0 QPS for Amap Web APIs."""
 
     def __init__(self, rate: float = AMAP_MAX_QPS) -> None:
         clamped = min(float(rate), AMAP_MAX_QPS)
@@ -98,17 +99,57 @@ class AsyncTokenBucket:
             clamped = AMAP_MAX_QPS
         self.rate = clamped
         self._min_interval = 1.0 / clamped
-        self._lock = asyncio.Lock()
         self._next_allowed = 0.0
+        self._seq = 0
+        self._waiters: list[tuple[int, int, asyncio.Future[None]]] = []
+        self._drainer: asyncio.Task[None] | None = None
 
-    async def acquire(self) -> None:
-        async with self._lock:
-            now = time.monotonic()
-            wait = self._next_allowed - now
-            if wait > 0:
-                await asyncio.sleep(wait)
+    async def acquire(self, priority: int = 1) -> None:
+        """Wait for a rate-limit slot (0 = foreground priority, 1 = background)."""
+        loop = asyncio.get_running_loop()
+        now = time.monotonic()
+
+        if not self._waiters and now >= self._next_allowed:
+            self._next_allowed = now + self._min_interval
+            return
+
+        fut: asyncio.Future[None] = loop.create_future()
+        self._seq += 1
+        heapq.heappush(self._waiters, (int(priority), self._seq, fut))
+        self._ensure_drainer()
+
+        try:
+            await fut
+        except asyncio.CancelledError:
+            if not fut.done():
+                fut.cancel()
+            raise
+
+    def _ensure_drainer(self) -> None:
+        if self._drainer is None or self._drainer.done():
+            self._drainer = asyncio.create_task(self._drain())
+
+    async def _drain(self) -> None:
+        try:
+            while self._waiters:
+                while self._waiters and self._waiters[0][2].cancelled():
+                    heapq.heappop(self._waiters)
+                if not self._waiters:
+                    break
+
                 now = time.monotonic()
-            self._next_allowed = max(now, self._next_allowed) + self._min_interval
+                wait = self._next_allowed - now
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                    continue
+
+                _, _, fut = heapq.heappop(self._waiters)
+                if fut.cancelled() or fut.done():
+                    continue
+                self._next_allowed = time.monotonic() + self._min_interval
+                fut.set_result(None)
+        finally:
+            self._drainer = None
 
 
 class AmapGateway:
@@ -155,7 +196,7 @@ class AmapGateway:
         )
         return res.allowed, res.exceeded_period
 
-    async def _get_json(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _ensure_api_key(self) -> None:
         if not self.settings.amap_web_key.strip():
             raise GatewayError(
                 code="EXTERNAL_UPSTREAM_ERROR",
@@ -163,11 +204,26 @@ class AmapGateway:
                 http_status=503,
                 retryable=False,
             )
+
+    async def _get_json(
+        self,
+        path: str,
+        params: dict[str, Any],
+        *,
+        priority: int = 1,
+        acquire_token: bool = True,
+    ) -> dict[str, Any]:
+        self._ensure_api_key()
         request_params = {**params, "key": self.settings.amap_web_key}
-        await self._bucket.acquire()
+        if acquire_token:
+            await self._bucket.acquire(priority=priority)
         url = f"{AMAP_BASE_URL}{path}"
         try:
-            resp = await self._get_client().get(url, params=request_params)
+            resp = await self._get_client().get(
+                url,
+                params=request_params,
+                timeout=httpx.Timeout(8.0, connect=4.0),
+            )
         except httpx.HTTPError as exc:
             logger.warning("Amap request failed path=%s error=%s", path, type(exc).__name__)
             raise GatewayError(
@@ -306,6 +362,8 @@ class AmapGateway:
         keyword: str,
         limit: int = 5,
         types: str | None = None,
+        *,
+        priority: int = 0,
     ) -> tuple[list[dict[str, Any]], dict[str, Any], list[str]]:
         """City-locked manual landmark search via Amap /v5/place/text with 30-day cache."""
         clean_city = city.strip()
@@ -341,6 +399,19 @@ class AmapGateway:
                 )
                 return recheck.value[:clamped_limit], meta, []
 
+            try:
+                self._ensure_api_key()
+                await self._bucket.acquire(priority=priority)
+            except GatewayError:
+                stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
+                if stale.hit and isinstance(stale.value, list):
+                    return self._stale_geo_response(
+                        stale,
+                        clamped_limit,
+                        ["STALE_CACHE_FALLBACK"],
+                    )
+                raise
+
             allowed, exceeded_period = await self._reserve_search_quota()
             if not allowed:
                 stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
@@ -372,7 +443,11 @@ class AmapGateway:
                 }
                 if clean_types:
                     text_params["types"] = clean_types
-                payload = await self._get_json("/v5/place/text", text_params)
+                payload = await self._get_json(
+                    "/v5/place/text",
+                    text_params,
+                    acquire_token=False,
+                )
             except GatewayError:
                 stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
                 if stale.hit and isinstance(stale.value, list):
@@ -433,6 +508,8 @@ class AmapGateway:
         types: str,
         radius: int = 2000,
         page_size: int = 20,
+        *,
+        priority: int = 1,
     ) -> list[dict[str, Any]]:
         """Nearby POI 2.0 search via Amap /v5/place/around with grid cache, SingleFlight, quota fuse, and token bucket."""
         clean_city = city.strip()
@@ -446,13 +523,36 @@ class AmapGateway:
         if cached.hit and isinstance(cached.value, list):
             return cached.value[:clamped_page_size]
 
+        async def _stale_fallback(reason: str) -> list[dict[str, Any]] | None:
+            stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
+            if stale.hit and isinstance(stale.value, list):
+                logger.warning(
+                    "Amap /v5/place/around serving stale cache key=%s reason=%s",
+                    cache_key,
+                    reason,
+                )
+                return stale.value[:clamped_page_size]
+            return None
+
         async def _fetch() -> list[dict[str, Any]]:
             recheck = await self.db.get_geo_cache(cache_key, allow_stale=False)
             if recheck.hit and isinstance(recheck.value, list):
                 return recheck.value[:clamped_page_size]
 
+            try:
+                self._ensure_api_key()
+                await self._bucket.acquire(priority=priority)
+            except GatewayError:
+                stale_items = await _stale_fallback("missing_key")
+                if stale_items is not None:
+                    return stale_items
+                raise
+
             allowed, exceeded_period = await self._reserve_search_quota()
             if not allowed:
+                stale_items = await _stale_fallback(f"quota_{exceeded_period}")
+                if stale_items is not None:
+                    return stale_items
                 raise QuotaExceededGatewayError(
                     code="AMAP_QUOTA_EXCEEDED",
                     message="高德周边搜索额度已达安全上限，请稍后再试",
@@ -465,22 +565,33 @@ class AmapGateway:
                     },
                 )
 
-            payload = await self._get_json(
-                "/v5/place/around",
-                {
-                    "location": f"{gcj02_lng:.6f},{gcj02_lat:.6f}",
-                    "region": clean_city,
-                    "types": clean_types,
-                    "radius": str(clamped_radius),
-                    "page_size": "25",
-                    "show_fields": "business,indoor,photos",
-                },
-            )
+            try:
+                payload = await self._get_json(
+                    "/v5/place/around",
+                    {
+                        "location": f"{gcj02_lng:.6f},{gcj02_lat:.6f}",
+                        "region": clean_city,
+                        "types": clean_types,
+                        "radius": str(clamped_radius),
+                        "page_size": "25",
+                        "show_fields": "business,indoor,photos",
+                    },
+                    acquire_token=False,
+                )
+            except GatewayError:
+                stale_items = await _stale_fallback("upstream_error")
+                if stale_items is not None:
+                    return stale_items
+                raise
+
             if str(payload.get("status")) != "1":
                 logger.warning(
                     "Amap /v5/place/around non-success infocode=%s",
                     _safe_str(payload.get("infocode")),
                 )
+                stale_items = await _stale_fallback("non_success_status")
+                if stale_items is not None:
+                    return stale_items
                 raise GatewayError(
                     code="EXTERNAL_UPSTREAM_ERROR",
                     message="周边地点搜索返回异常",
@@ -506,6 +617,8 @@ class AmapGateway:
         origins: list[tuple[float, float]],
         destination: tuple[float, float],
         distance_type: int = 1,
+        *,
+        priority: int = 1,
     ) -> list[dict[str, Any]]:
         """Batch distance measurement via /v3/distance.
 
@@ -521,6 +634,9 @@ class AmapGateway:
             raise ValueError(f"Unsupported distance_type={distance_type}; expected 0, 1, or 3.")
         if not origins:
             return []
+
+        self._ensure_api_key()
+        await self._bucket.acquire(priority=priority)
 
         allowed, exceeded_period = await self._reserve_lbs_quota()
         if not allowed:
@@ -545,6 +661,7 @@ class AmapGateway:
                 "destination": f"{dest_lng:.6f},{dest_lat:.6f}",
                 "type": str(distance_type),
             },
+            acquire_token=False,
         )
         if str(payload.get("status")) != "1":
             logger.warning(
@@ -582,8 +699,15 @@ class AmapGateway:
         origin: tuple[float, float],
         destination: tuple[float, float],
         city: str,
+        *,
+        priority: int = 1,
     ) -> dict[str, Any] | None:
         """Integrated public transit route via /v3/direction/transit/integrated."""
+        try:
+            self._ensure_api_key()
+        except GatewayError:
+            return None
+        await self._bucket.acquire(priority=priority)
         allowed, _ = await self._reserve_lbs_quota()
         if not allowed:
             return None
@@ -599,6 +723,7 @@ class AmapGateway:
                     "city": city.strip(),
                     "cityd": city.strip(),
                 },
+                acquire_token=False,
             )
         except GatewayError:
             return None
@@ -637,8 +762,15 @@ class AmapGateway:
         self,
         origin: tuple[float, float],
         destination: tuple[float, float],
+        *,
+        priority: int = 1,
     ) -> dict[str, Any] | None:
         """Bicycling route via /v4/direction/bicycling."""
+        try:
+            self._ensure_api_key()
+        except GatewayError:
+            return None
+        await self._bucket.acquire(priority=priority)
         allowed, _ = await self._reserve_lbs_quota()
         if not allowed:
             return None
@@ -652,6 +784,7 @@ class AmapGateway:
                     "origin": f"{o_lng:.6f},{o_lat:.6f}",
                     "destination": f"{d_lng:.6f},{d_lat:.6f}",
                 },
+                acquire_token=False,
             )
         except GatewayError:
             return None

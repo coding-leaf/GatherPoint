@@ -9,14 +9,14 @@
     }
   },
   ".trellis/spec/server-contracts.md": {
-    "specHash": "70c4f19cdd1f44696120a713758c92cd",
+    "specHash": "433bca793a24f7fe48d48d6aca23fc53",
     "files": {
-      "server/app/gateways/qweather.py": "8d59d9066d8a1bfe4417335ab677fe21",
-      "server/app/main.py": "6326e631efc8fcf1a51797a8f932f1b9",
-      "server/app/routers/photos.py": "6fad5d090fae9c9d20b5e83e3d9bd9bf",
-      "server/app/routers/travel.py": "647182454c5561d930f876de6d853cd7",
-      "server/app/schemas/party.py": "09a50616f7c20028712f5ab12cfddaf5",
-      "server/app/services/lifecycle.py": "e7a16fdbe692766f5c513a25788e4948"
+      "server/app/gateways/qweather.py": "d79b27e0dab7faa1149ba5ef670d687c",
+      "server/app/main.py": "fa9de8cfc74169b09a1397e54b7b9fc9",
+      "server/app/routers/photos.py": "81e799f127c2920a9faeb2df1d0429bc",
+      "server/app/routers/travel.py": "2fc2cdb37d5a0d41e25fbf9a9fe7248b",
+      "server/app/schemas/party.py": "6e57b91f9d1d745fb4f2e64a9dbb9285",
+      "server/app/services/lifecycle.py": "4b7ac07453443e1e284aa802a5458a4c"
     }
   }
 }

@@ -872,6 +872,7 @@ async def parse_wechat_text(
             user_prompt=user_prompt,
             timeout=12.0,
             temperature=0.1,
+            max_tokens=16384,
         )
         if isinstance(parsed, dict):
             drafts = _sanitize_llm_drafts(parsed.get("drafts"))

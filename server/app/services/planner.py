@@ -9,6 +9,8 @@ import asyncio
 import hashlib
 import json
 import logging
+import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
@@ -51,9 +53,9 @@ from app.services.fairness import (
     AMAP_TYPES_ENTERTAINMENT,
     AMAP_TYPES_HUB,
     AMAP_TYPES_LIGHT_SOCIAL_CLEAR,
-    AMAP_TYPES_LIGHT_SOCIAL_RAINY,
     DEFAULT_CLEAR_MAX_WALK_METERS,
     DEFAULT_RAIN_MAX_WALK_METERS,
+    _poi_satisfies_hard_avoids,
     build_conflict_relaxations,
     collect_active_constraints,
     compute_fairness_metrics,
@@ -87,8 +89,12 @@ _VALID_INDOOR_FLAGS = frozenset(f.value for f in IndoorFlag)
 _VALID_DEGRADATIONS = frozenset(d.value for d in DegradationCode)
 
 _JOB_TIMEOUT_SECONDS = 45.0
-_LLM_TAG_BATCH_SIZE = 20
-_LLM_TAG_TIMEOUT_SECONDS = 12.0
+_LLM_TAG_BATCH_SIZE = 10
+_LLM_TAG_CONCURRENCY = 3
+_LLM_TAG_MAX_TOKENS = 4096
+_LLM_TAG_TIMEOUT_SECONDS = 10.0
+_AI_TAG_STAGE_BUDGET_SECONDS = 16.0
+_HUB_DEDUPE_DISTANCE_METERS = 800.0
 _HUB_GRID_TTL_SECONDS = 7 * 86400
 _COMMUTE_CACHE_TTL_DEFAULT = 7 * 86400
 _COMMUTE_CACHE_TTL_TAXI = 30 * 60
@@ -190,6 +196,67 @@ def _participant_row_to_domain(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _unique_pool_pois(
+    raw_ids: list[Any],
+    poi_map: dict[str, dict[str, Any]],
+    blocked: set[str],
+) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for raw_id in raw_ids:
+        cid = str(raw_id)
+        if cid in seen or cid in blocked or cid not in poi_map:
+            continue
+        seen.add(cid)
+        out.append(poi_map[cid])
+    return out
+
+
+def _filter_feasible_dining_swaps(
+    candidate_pois: list[dict[str, Any]],
+    *,
+    paired_after: dict[str, Any] | None,
+    blacklist_ids: set[str],
+    whitelist_ids: set[str],
+    constraints: dict[str, Any],
+) -> list[tuple[dict[str, Any], bool, int | None]]:
+    """Single source of truth for feasible DINING swaps paired against `paired_after`."""
+    valid_dining = filter_and_score_dining_pois(
+        candidate_pois,
+        blacklist_ids=blacklist_ids,
+        whitelist_ids=whitelist_ids,
+        constraints=constraints,
+    )
+    max_walk_seconds = int(constraints["max_walk_seconds"])
+    budget_cap = int(constraints["effective_budget_cap"])
+    valid_candidates: list[tuple[dict[str, Any], bool, int | None]] = []
+    for d_poi in valid_dining:
+        if paired_after is None:
+            valid_candidates.append((d_poi, False, None))
+            continue
+        same_mall = is_same_mall_complex(d_poi, paired_after)
+        walk_s = estimate_walk_seconds(
+            d_poi["gcj02_lat"],
+            d_poi["gcj02_lng"],
+            paired_after["gcj02_lat"],
+            paired_after["gcj02_lng"],
+        )
+        if not same_mall and walk_s > max_walk_seconds:
+            continue
+        d_cost = d_poi.get("avg_cost")
+        a_cost = paired_after.get("avg_cost")
+        if (
+            isinstance(d_cost, (int, float))
+            and d_cost > 0
+            and isinstance(a_cost, (int, float))
+            and a_cost > 0
+            and (d_cost + a_cost) > budget_cap
+        ):
+            continue
+        valid_candidates.append((d_poi, same_mall, walk_s))
+    return valid_candidates
+
+
 def _compute_request_fingerprint(
     session_row: dict[str, Any],
     active_participant_ids: list[str],
@@ -278,40 +345,6 @@ class PlanningService:
             req,
         )
 
-        # Deduplicate against running/queued job, or identical succeeded job when !force_recalculate
-        async with self.db.connection() as conn:
-            async with conn.execute(
-                """
-                SELECT *
-                  FROM generation_jobs
-                 WHERE session_id = ?
-                   AND status IN ('QUEUED', 'RUNNING')
-                 ORDER BY created_at DESC, rowid DESC
-                 LIMIT 1;
-                """,
-                (session_id,),
-            ) as cursor:
-                active_job = await cursor.fetchone()
-            if active_job is not None:
-                return await self._serialize_job_row(session_row, dict(active_job))
-
-            if not req.force_recalculate:
-                async with conn.execute(
-                    """
-                    SELECT *
-                      FROM generation_jobs
-                     WHERE session_id = ?
-                       AND status = 'SUCCEEDED'
-                       AND request_fingerprint = ?
-                     ORDER BY created_at DESC, rowid DESC
-                     LIMIT 1;
-                    """,
-                    (session_id, fingerprint),
-                ) as cursor:
-                    cached_job = await cursor.fetchone()
-                if cached_job is not None:
-                    return await self._serialize_job_row(session_row, dict(cached_job))
-
         now_iso = to_iso_utc(utc_now())
         job_id = f"job_{uuid4().hex[:20]}"
         relax_dict = (
@@ -325,43 +358,97 @@ class PlanningService:
             "relaxation_patch": relax_dict,
         }
 
-        async with self.db.immediate_transaction() as conn:
-            await conn.execute(
-                """
-                INSERT INTO generation_jobs (
-                    job_id, session_id, planning_version_snapshot, request_fingerprint,
-                    effective_constraints_json, status, stage, progress_percent,
-                    degradations_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 'QUEUED', 'INIT', 0, '[]', ?, ?);
-                """,
-                (
-                    job_id,
-                    session_id,
-                    int(session_row["planning_version"]),
-                    fingerprint,
-                    json.dumps(initial_constraints, ensure_ascii=False),
-                    now_iso,
-                    now_iso,
-                ),
-            )
-            async with conn.execute(
-                "SELECT * FROM generation_jobs WHERE job_id = ? LIMIT 1;",
-                (job_id,),
-            ) as cursor:
-                job_row = dict(await cursor.fetchone())
+        created_new = False
+        job_row: dict[str, Any] | None = None
+        try:
+            async with self.db.immediate_transaction() as conn:
+                async with conn.execute(
+                    """
+                    SELECT *
+                      FROM generation_jobs
+                     WHERE session_id = ?
+                       AND status IN ('QUEUED', 'RUNNING')
+                     ORDER BY created_at DESC, rowid DESC
+                     LIMIT 1;
+                    """,
+                    (session_id,),
+                ) as cursor:
+                    active_job = await cursor.fetchone()
+                if active_job is not None:
+                    job_row = dict(active_job)
+                elif not req.force_recalculate:
+                    async with conn.execute(
+                        """
+                        SELECT *
+                          FROM generation_jobs
+                         WHERE session_id = ?
+                           AND status = 'SUCCEEDED'
+                           AND request_fingerprint = ?
+                         ORDER BY created_at DESC, rowid DESC
+                         LIMIT 1;
+                        """,
+                        (session_id, fingerprint),
+                    ) as cursor:
+                        cached_job = await cursor.fetchone()
+                    if cached_job is not None:
+                        job_row = dict(cached_job)
 
-        task = asyncio.create_task(
-            self._run_generation_job_guarded(
-                job_id=job_id,
-                session_row=dict(session_row),
-                active_rows=active_rows,
-                whitelist_ids=set(req.whitelist_poi_ids),
-                blacklist_ids=set(req.blacklist_poi_ids),
-                relaxation_patch=relax_dict,
+                if job_row is None:
+                    await conn.execute(
+                        """
+                        INSERT INTO generation_jobs (
+                            job_id, session_id, planning_version_snapshot, request_fingerprint,
+                            effective_constraints_json, status, stage, progress_percent,
+                            degradations_json, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, 'QUEUED', 'INIT', 0, '[]', ?, ?);
+                        """,
+                        (
+                            job_id,
+                            session_id,
+                            int(session_row["planning_version"]),
+                            fingerprint,
+                            json.dumps(initial_constraints, ensure_ascii=False),
+                            now_iso,
+                            now_iso,
+                        ),
+                    )
+                    async with conn.execute(
+                        "SELECT * FROM generation_jobs WHERE job_id = ? LIMIT 1;",
+                        (job_id,),
+                    ) as cursor:
+                        job_row = dict(await cursor.fetchone())
+                    created_new = True
+        except sqlite3.IntegrityError:
+            async with self.db.connection() as conn:
+                async with conn.execute(
+                    """
+                    SELECT *
+                      FROM generation_jobs
+                     WHERE session_id = ?
+                       AND status IN ('QUEUED', 'RUNNING')
+                     ORDER BY created_at DESC, rowid DESC
+                     LIMIT 1;
+                    """,
+                    (session_id,),
+                ) as cursor:
+                    existing = await cursor.fetchone()
+            if existing is None:
+                raise
+            job_row = dict(existing)
+
+        if created_new:
+            task = asyncio.create_task(
+                self._run_generation_job_guarded(
+                    job_id=job_id,
+                    session_row=dict(session_row),
+                    active_rows=active_rows,
+                    whitelist_ids=set(req.whitelist_poi_ids),
+                    blacklist_ids=set(req.blacklist_poi_ids),
+                    relaxation_patch=relax_dict,
+                )
             )
-        )
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
 
         return await self._serialize_job_row(session_row, job_row)
 
@@ -443,7 +530,15 @@ class PlanningService:
         participant_rows = await load_participant_rows(self.db, session_id)
         constraints_blob = _safe_json_loads(job_dict.get("effective_constraints_json"), {})
         whitelist_ids = set(constraints_blob.get("whitelist_poi_ids") or [])
-        plan_model = await self._hydrate_plan_model(plan_dict, participant_rows, whitelist_ids)
+        blacklist_ids = set(constraints_blob.get("blacklist_poi_ids") or [])
+        constraints = constraints_blob.get("constraints") or {}
+        plan_model = await self._hydrate_plan_model(
+            plan_dict,
+            participant_rows,
+            whitelist_ids,
+            constraints=constraints,
+            blacklist_ids=blacklist_ids,
+        )
         return plan_model, job_dict
 
     async def swap_plan_poi(
@@ -518,12 +613,13 @@ class PlanningService:
             )
 
             pool = _safe_json_loads(plan_row.get("candidate_pool_json"), {})
-            pool_key = "dining_ids" if req.target == SwapTarget.DINING else "after_ids"
-            candidate_ids = [str(cid) for cid in (pool.get(pool_key) or [])]
+            dining_pool_ids = [str(cid) for cid in (pool.get("dining_ids") or [])]
+            after_pool_ids = [str(cid) for cid in (pool.get("after_ids") or [])]
+            candidate_ids = dining_pool_ids if req.target == SwapTarget.DINING else after_pool_ids
 
             cur_dining_id = str(plan_row["dining_poi_id"])
             cur_after_id = str(plan_row["after_poi_id"]) if plan_row.get("after_poi_id") else None
-            all_ids_needed = set(candidate_ids) | {cur_dining_id}
+            all_ids_needed = set(dining_pool_ids) | set(after_pool_ids) | {cur_dining_id}
             if cur_after_id:
                 all_ids_needed.add(cur_after_id)
 
@@ -542,41 +638,14 @@ class PlanningService:
             blocked = exclude_set | blacklist_ids | ({current_target_id} if current_target_id else set())
 
             if req.target == SwapTarget.DINING:
-                available_pois = [
-                    poi_map[cid] for cid in candidate_ids if cid in poi_map and cid not in blocked
-                ]
-                valid_dining = filter_and_score_dining_pois(
+                available_pois = _unique_pool_pois(candidate_ids, poi_map, blocked)
+                valid_candidates = _filter_feasible_dining_swaps(
                     available_pois,
+                    paired_after=cur_after,
                     blacklist_ids=blacklist_ids,
                     whitelist_ids=whitelist_ids,
                     constraints=constraints,
                 )
-                # If COMBO, ensure paired after_poi still satisfies budget & walk constraint
-                valid_candidates: list[tuple[dict[str, Any], bool, int | None]] = []
-                for d_poi in valid_dining:
-                    if cur_after is None:
-                        valid_candidates.append((d_poi, False, None))
-                    else:
-                        same_mall = is_same_mall_complex(d_poi, cur_after)
-                        walk_s = estimate_walk_seconds(
-                            d_poi["gcj02_lat"],
-                            d_poi["gcj02_lng"],
-                            cur_after["gcj02_lat"],
-                            cur_after["gcj02_lng"],
-                        )
-                        if not same_mall and walk_s > int(constraints["max_walk_seconds"]):
-                            continue
-                        d_cost = d_poi.get("avg_cost")
-                        a_cost = cur_after.get("avg_cost")
-                        if (
-                            isinstance(d_cost, (int, float))
-                            and d_cost > 0
-                            and isinstance(a_cost, (int, float))
-                            and a_cost > 0
-                            and (d_cost + a_cost) > int(constraints["effective_budget_cap"])
-                        ):
-                            continue
-                        valid_candidates.append((d_poi, same_mall, walk_s))
 
                 if not valid_candidates:
                     raise GatewayError(
@@ -589,9 +658,7 @@ class PlanningService:
                 new_after = cur_after
                 remaining_count = len(valid_candidates) - 1
             else:
-                available_pois = [
-                    poi_map[cid] for cid in candidate_ids if cid in poi_map and cid not in blocked
-                ]
+                available_pois = _unique_pool_pois(candidate_ids, poi_map, blocked)
                 valid_after = filter_and_score_after_pois(
                     available_pois,
                     anchor_dining=cur_dining,
@@ -731,17 +798,62 @@ class PlanningService:
                     retryable=False,
                 )
             anchor_poi = _poi_row_to_dict(dict(anchor_row))
+            d_lat = float(anchor_poi["gcj02_lat"])
+            d_lng = float(anchor_poi["gcj02_lng"])
+            anchor_cpid = str(anchor_poi.get("indoor_cpid") or "").strip()
+            lat_delta = 0.01
+            lng_delta = 0.015
 
-            async with conn.execute(
-                """
-                SELECT *
-                  FROM cached_poi_profiles
-                 WHERE city = ?
-                   AND category_group IN ('ENTERTAINMENT', 'LIGHT_SOCIAL');
-                """,
-                (str(session_row["city"]),),
-            ) as cursor:
-                cached_rows = [dict(r) for r in await cursor.fetchall()]
+            if anchor_cpid:
+                async with conn.execute(
+                    """
+                    SELECT *
+                      FROM cached_poi_profiles
+                     WHERE city = ?
+                       AND category_group IN ('ENTERTAINMENT', 'LIGHT_SOCIAL')
+                       AND (
+                           (gcj02_lat BETWEEN ? AND ? AND gcj02_lng BETWEEN ? AND ?)
+                           OR indoor_cpid = ?
+                       );
+                    """,
+                    (
+                        str(session_row["city"]),
+                        d_lat - lat_delta,
+                        d_lat + lat_delta,
+                        d_lng - lng_delta,
+                        d_lng + lng_delta,
+                        anchor_cpid,
+                    ),
+                ) as cursor:
+                    cached_rows = [dict(r) for r in await cursor.fetchall()]
+            else:
+                async with conn.execute(
+                    """
+                    SELECT *
+                      FROM cached_poi_profiles
+                     WHERE city = ?
+                       AND category_group IN ('ENTERTAINMENT', 'LIGHT_SOCIAL')
+                       AND gcj02_lat BETWEEN ? AND ?
+                       AND gcj02_lng BETWEEN ? AND ?;
+                    """,
+                    (
+                        str(session_row["city"]),
+                        d_lat - lat_delta,
+                        d_lat + lat_delta,
+                        d_lng - lng_delta,
+                        d_lng + lng_delta,
+                    ),
+                ) as cursor:
+                    cached_rows = [dict(r) for r in await cursor.fetchall()]
+
+        participant_rows = await load_participant_rows(self.db, session_id)
+        active_hard_avoids: set[str] = set()
+        for pr in participant_rows:
+            if not bool(pr.get("is_active", 1)):
+                continue
+            for tag in _safe_json_loads(pr.get("hard_avoid_tags_json"), []):
+                active_hard_avoids.add(str(tag))
+        enforce_no_alcohol = "NO_ALCOHOL" in active_hard_avoids
 
         weather = parse_weather_snapshot(session_row.get("weather_snapshot_json"))
         weather_is_rainy = bool(weather.is_rainy_or_extreme) if weather is not None else False
@@ -754,9 +866,6 @@ class PlanningService:
             blacklist_ids.add(current_after_id)
         whitelist_ids = set(req.whitelist_poi_ids)
 
-        d_lat = float(anchor_poi["gcj02_lat"])
-        d_lng = float(anchor_poi["gcj02_lng"])
-
         ranked: list[tuple[tuple[int, int, int, float], AfterPartyCandidate]] = []
         for row in cached_rows:
             poi = _poi_row_to_dict(row)
@@ -765,6 +874,13 @@ class PlanningService:
                 continue
             if weather_is_rainy and poi["indoor_flag"] == IndoorFlag.OUTDOOR.value:
                 continue
+            if enforce_no_alcohol:
+                effective_poi = poi
+                if not poi.get("tag_source") and not poi.get("dietary_tags"):
+                    tagged = rule_tag_poi(poi)
+                    effective_poi = {**poi, "dietary_tags": tagged["dietary_tags"]}
+                if not _poi_satisfies_hard_avoids(effective_poi, ["NO_ALCOHOL"], after_mode=True):
+                    continue
             same_mall = is_same_mall_complex(anchor_poi, poi)
             straight_m = haversine_meters(d_lat, d_lng, poi["gcj02_lat"], poi["gcj02_lng"])
             if not same_mall and straight_m > float(radius_meters):
@@ -939,6 +1055,7 @@ class PlanningService:
         session_mode = str(session_row["mode"])
         participants = [_participant_row_to_domain(r) for r in active_rows]
         degradations: list[str] = []
+        job_deadline = time.monotonic() + _JOB_TIMEOUT_SECONDS
 
         # Stage 1: CALC_HUB (20%)
         await self._update_job_progress(job_id, JobStage.CALC_HUB, 20)
@@ -985,15 +1102,23 @@ class PlanningService:
         weather_snapshot: dict[str, Any] | None = None
         now_dt = utc_now()
         delta_days = (target_dt - now_dt).total_seconds() / 86400.0
-        if delta_days > 7.0 or delta_days < -1.0:
-            degradations.append(DegradationCode.WEATHER_OUT_OF_7D_RANGE.value)
-        else:
+        override_mode = relaxation_patch.get("override_mode")
+        pre_mode = str(override_mode) if override_mode in ("DINING_ONLY", "COMBO") else session_mode
+
+        unique_gh5_hubs: dict[str, dict[str, Any]] = {}
+        for hub in top_hubs:
+            gh5 = encode_geohash(hub["gcj02_lat"], hub["gcj02_lng"], precision=5)
+            unique_gh5_hubs.setdefault(gh5, hub)
+
+        async def _fetch_weather() -> dict[str, Any] | None:
+            if delta_days > 7.0 or delta_days < -1.0:
+                degradations.append(DegradationCode.WEATHER_OUT_OF_7D_RANGE.value)
+                return None
             snap, _, w_degs = await self.qweather.build_weather_snapshot(
                 city=city,
                 lat=top_hubs[0]["gcj02_lat"],
                 lng=top_hubs[0]["gcj02_lng"],
             )
-            weather_snapshot = snap
             degradations.extend(w_degs)
             if snap is not None:
                 async with self.db.immediate_transaction() as conn:
@@ -1001,6 +1126,59 @@ class PlanningService:
                         "UPDATE party_sessions SET weather_snapshot_json = ?, updated_at = ? WHERE session_id = ?;",
                         (json.dumps(snap, ensure_ascii=False), to_iso_utc(utc_now()), session_id),
                     )
+            return snap
+
+        async def _fetch_gh5_pois(hub: dict[str, Any]) -> tuple[list[str], list[str]]:
+            tasks = [
+                self._fetch_hub_group_poi_ids(
+                    city,
+                    hub["gcj02_lat"],
+                    hub["gcj02_lng"],
+                    "DINING",
+                    AMAP_TYPES_DINING,
+                    radius=2500,
+                    degradations=degradations,
+                )
+            ]
+            if pre_mode == "COMBO":
+                tasks.append(
+                    self._fetch_hub_group_poi_ids(
+                        city,
+                        hub["gcj02_lat"],
+                        hub["gcj02_lng"],
+                        "ENTERTAINMENT",
+                        AMAP_TYPES_ENTERTAINMENT,
+                        radius=2000,
+                        degradations=degradations,
+                    )
+                )
+                # Always cache LIGHT_SOCIAL under the unified CLEAR types; Stage 4 vetoes OUTDOOR in rain.
+                tasks.append(
+                    self._fetch_hub_group_poi_ids(
+                        city,
+                        hub["gcj02_lat"],
+                        hub["gcj02_lng"],
+                        "LIGHT_SOCIAL",
+                        AMAP_TYPES_LIGHT_SOCIAL_CLEAR,
+                        radius=2000,
+                        degradations=degradations,
+                    )
+                )
+            fetched = await asyncio.gather(*tasks)
+            dining_ids = fetched[0]
+            after_ids = (
+                list(dict.fromkeys([*fetched[1], *fetched[2]]))
+                if pre_mode == "COMBO"
+                else []
+            )
+            return dining_ids, after_ids
+
+        gh5_keys = list(unique_gh5_hubs.keys())
+        weather_snapshot, *gh5_results = await asyncio.gather(
+            _fetch_weather(),
+            *(_fetch_gh5_pois(unique_gh5_hubs[k]) for k in gh5_keys),
+        )
+        gh5_poi_ids: dict[str, tuple[list[str], list[str]]] = dict(zip(gh5_keys, gh5_results))
 
         weather_is_rainy = bool(weather_snapshot and weather_snapshot.get("is_rainy_or_extreme"))
         constraints = collect_active_constraints(
@@ -1009,46 +1187,12 @@ class PlanningService:
             weather_is_rainy,
             relaxation_patch,
         )
-        effective_mode = str(constraints["effective_mode"])
 
         hub_poi_ids: dict[str, tuple[list[str], list[str]]] = {}
         all_poi_ids: set[str] = set()
         for hub in top_hubs:
-            dining_ids = await self._fetch_hub_group_poi_ids(
-                city,
-                hub["gcj02_lat"],
-                hub["gcj02_lng"],
-                "DINING",
-                AMAP_TYPES_DINING,
-                radius=2500,
-                degradations=degradations,
-            )
-            after_ids: list[str] = []
-            if effective_mode == "COMBO":
-                ent_ids = await self._fetch_hub_group_poi_ids(
-                    city,
-                    hub["gcj02_lat"],
-                    hub["gcj02_lng"],
-                    "ENTERTAINMENT",
-                    AMAP_TYPES_ENTERTAINMENT,
-                    radius=2000,
-                    degradations=degradations,
-                )
-                social_types = (
-                    AMAP_TYPES_LIGHT_SOCIAL_RAINY
-                    if weather_is_rainy
-                    else AMAP_TYPES_LIGHT_SOCIAL_CLEAR
-                )
-                social_ids = await self._fetch_hub_group_poi_ids(
-                    city,
-                    hub["gcj02_lat"],
-                    hub["gcj02_lng"],
-                    "LIGHT_SOCIAL",
-                    social_types,
-                    radius=2000,
-                    degradations=degradations,
-                )
-                after_ids = list(dict.fromkeys([*ent_ids, *social_ids]))
+            gh5 = encode_geohash(hub["gcj02_lat"], hub["gcj02_lng"], precision=5)
+            dining_ids, after_ids = gh5_poi_ids[gh5]
             hub_poi_ids[hub["hub_id"]] = (dining_ids, after_ids)
             all_poi_ids.update(dining_ids)
             all_poi_ids.update(after_ids)
@@ -1061,10 +1205,17 @@ class PlanningService:
             degradations=degradations,
         )
         poi_map = await self._load_poi_map(all_poi_ids)
-        tag_degs = await self._ensure_poi_tags(poi_map)
+        remaining_stage_budget = min(
+            _AI_TAG_STAGE_BUDGET_SECONDS,
+            max(0.0, job_deadline - time.monotonic() - 2.0),
+        )
+        tag_degs = await self._ensure_poi_tags(
+            poi_map,
+            blacklist_ids=blacklist_ids,
+            effective_budget_cap=int(constraints["effective_budget_cap"]),
+            stage_budget_seconds=remaining_stage_budget,
+        )
         degradations.extend(tag_degs)
-        # Reload fresh tags (LLM tags cached 30d; RULE_FALLBACK stored with ai_expires_at=NULL)
-        poi_map = await self._load_poi_map(all_poi_ids)
 
         # Stage 4: RANKING (90%)
         await self._update_job_progress(
@@ -1306,7 +1457,7 @@ class PlanningService:
                 if hubs:
                     await self.db.set_hub_grid_cache(
                         cache_key,
-                        hubs[:5],  # type: ignore[arg-type]
+                        self._dedupe_hubs(hubs, limit=5),  # type: ignore[arg-type]
                         ttl_seconds=_HUB_GRID_TTL_SECONDS,
                     )
 
@@ -1319,7 +1470,29 @@ class PlanningService:
                     "gcj02_lng": avg_lng,
                 }
             )
-        return hubs[:3]
+        return self._dedupe_hubs(hubs, limit=3)
+
+    @staticmethod
+    def _dedupe_hubs(hubs: list[dict[str, Any]], limit: int = 3) -> list[dict[str, Any]]:
+        selected: list[dict[str, Any]] = []
+        selected_gh6: set[str] = set()
+        for hub in hubs:
+            lat = float(hub["gcj02_lat"])
+            lng = float(hub["gcj02_lng"])
+            gh6 = encode_geohash(lat, lng, precision=6)
+            if gh6 in selected_gh6:
+                continue
+            if any(
+                haversine_meters(lat, lng, float(s["gcj02_lat"]), float(s["gcj02_lng"]))
+                < _HUB_DEDUPE_DISTANCE_METERS
+                for s in selected
+            ):
+                continue
+            selected.append(hub)
+            selected_gh6.add(gh6)
+            if len(selected) >= limit:
+                break
+        return selected
 
     async def _fetch_hub_group_poi_ids(
         self,
@@ -1378,63 +1551,69 @@ class PlanningService:
         now_iso = to_iso_utc(now)
         raw_exp_iso = to_iso_utc(now + timedelta(days=self.settings.poi_cache_days))
 
-        async with self.db.immediate_transaction() as conn:
-            for p in raw_pois:
-                poi_id = str(p.get("poi_id") or "").strip()
-                if not poi_id:
-                    continue
-                typecode = str(p.get("typecode") or "")
-                cat_group = fallback_category_group or infer_category_group(typecode)
-                await conn.execute(
-                    """
-                    INSERT INTO cached_poi_profiles (
-                        poi_id, name, city, typecode, category_group,
-                        gcj02_lat, gcj02_lng, business_area, address, tel,
-                        rating, avg_cost, photo_urls_json, opentime_raw, keytag,
-                        indoor_cpid, floor_display, raw_updated_at, raw_expires_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(poi_id) DO UPDATE SET
-                        name = excluded.name,
-                        city = excluded.city,
-                        typecode = excluded.typecode,
-                        category_group = excluded.category_group,
-                        gcj02_lat = excluded.gcj02_lat,
-                        gcj02_lng = excluded.gcj02_lng,
-                        business_area = excluded.business_area,
-                        address = excluded.address,
-                        tel = excluded.tel,
-                        rating = excluded.rating,
-                        avg_cost = excluded.avg_cost,
-                        photo_urls_json = excluded.photo_urls_json,
-                        opentime_raw = excluded.opentime_raw,
-                        keytag = excluded.keytag,
-                        indoor_cpid = excluded.indoor_cpid,
-                        floor_display = excluded.floor_display,
-                        raw_updated_at = excluded.raw_updated_at,
-                        raw_expires_at = excluded.raw_expires_at;
-                    """,
-                    (
-                        poi_id,
-                        str(p.get("name") or ""),
-                        city.strip(),
-                        typecode,
-                        cat_group,
-                        float(p["gcj02_lat"]),
-                        float(p["gcj02_lng"]),
-                        p.get("business_area"),
-                        str(p.get("address") or ""),
-                        p.get("tel"),
-                        float(p["rating"]) if p.get("rating") is not None else None,
-                        int(p["avg_cost"]) if p.get("avg_cost") is not None else None,
-                        json.dumps(list(p.get("photo_urls") or []), ensure_ascii=False),
-                        p.get("opentime_raw"),
-                        p.get("keytag"),
-                        p.get("indoor_cpid"),
-                        p.get("floor_display"),
-                        now_iso,
-                        raw_exp_iso,
-                    ),
+        rows_to_upsert: list[tuple[Any, ...]] = []
+        for p in raw_pois:
+            poi_id = str(p.get("poi_id") or "").strip()
+            if not poi_id:
+                continue
+            typecode = str(p.get("typecode") or "")
+            cat_group = fallback_category_group or infer_category_group(typecode)
+            rows_to_upsert.append(
+                (
+                    poi_id,
+                    str(p.get("name") or ""),
+                    city.strip(),
+                    typecode,
+                    cat_group,
+                    float(p["gcj02_lat"]),
+                    float(p["gcj02_lng"]),
+                    p.get("business_area"),
+                    str(p.get("address") or ""),
+                    p.get("tel"),
+                    float(p["rating"]) if p.get("rating") is not None else None,
+                    int(p["avg_cost"]) if p.get("avg_cost") is not None else None,
+                    json.dumps(list(p.get("photo_urls") or []), ensure_ascii=False),
+                    p.get("opentime_raw"),
+                    p.get("keytag"),
+                    p.get("indoor_cpid"),
+                    p.get("floor_display"),
+                    now_iso,
+                    raw_exp_iso,
                 )
+            )
+        if not rows_to_upsert:
+            return
+        async with self.db.immediate_transaction() as conn:
+            await conn.executemany(
+                """
+                INSERT INTO cached_poi_profiles (
+                    poi_id, name, city, typecode, category_group,
+                    gcj02_lat, gcj02_lng, business_area, address, tel,
+                    rating, avg_cost, photo_urls_json, opentime_raw, keytag,
+                    indoor_cpid, floor_display, raw_updated_at, raw_expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(poi_id) DO UPDATE SET
+                    name = excluded.name,
+                    city = excluded.city,
+                    typecode = excluded.typecode,
+                    category_group = excluded.category_group,
+                    gcj02_lat = excluded.gcj02_lat,
+                    gcj02_lng = excluded.gcj02_lng,
+                    business_area = excluded.business_area,
+                    address = excluded.address,
+                    tel = excluded.tel,
+                    rating = excluded.rating,
+                    avg_cost = excluded.avg_cost,
+                    photo_urls_json = excluded.photo_urls_json,
+                    opentime_raw = excluded.opentime_raw,
+                    keytag = excluded.keytag,
+                    indoor_cpid = excluded.indoor_cpid,
+                    floor_display = excluded.floor_display,
+                    raw_updated_at = excluded.raw_updated_at,
+                    raw_expires_at = excluded.raw_expires_at;
+                """,
+                rows_to_upsert,
+            )
 
     async def _compute_member_commutes(
         self,
@@ -1446,8 +1625,9 @@ class PlanningService:
         dest_gh6 = encode_geohash(hub_lat, hub_lng, precision=6)
         degradations: list[str] = []
         results_by_id: dict[str, dict[str, Any]] = {}
-        need_drive_measure: list[dict[str, Any]] = []
-        need_walk_measure: list[dict[str, Any]] = []
+        need_drive_measure: list[tuple[dict[str, Any], str]] = []
+        need_walk_measure: list[tuple[dict[str, Any], str]] = []
+        need_transit_measure: list[tuple[dict[str, Any], str]] = []
 
         for p in participants:
             mode = str(p["travel_mode"]).upper()
@@ -1466,13 +1646,22 @@ class PlanningService:
                 }
                 continue
             if mode == TravelMode.WALKING.value:
-                need_walk_measure.append(p)
+                need_walk_measure.append((p, orig_gh6))
+            elif mode == TravelMode.TRANSIT.value:
+                need_transit_measure.append((p, orig_gh6))
             else:
-                need_drive_measure.append(p)
+                need_drive_measure.append((p, orig_gh6))
 
         drive_map: dict[str, tuple[int, int]] = {}
         if need_drive_measure:
-            origins = [(p["origin_gcj02_lat"], p["origin_gcj02_lng"]) for p in need_drive_measure]
+            drive_reps: dict[str, dict[str, Any]] = {}
+            for p, orig_gh6 in need_drive_measure:
+                drive_reps.setdefault(orig_gh6, p)
+            rep_gh6s = list(drive_reps.keys())
+            origins = [
+                (drive_reps[gh]["origin_gcj02_lat"], drive_reps[gh]["origin_gcj02_lng"])
+                for gh in rep_gh6s
+            ]
             try:
                 measured = await self.amap.measure_distance(
                     origins=origins,
@@ -1481,15 +1670,24 @@ class PlanningService:
                 )
                 for row in measured:
                     idx = int(row["origin_id"]) - 1
-                    if 0 <= idx < len(need_drive_measure):
-                        pid = need_drive_measure[idx]["id"]
-                        drive_map[pid] = (int(row["duration_seconds"]), int(row["distance_meters"]))
+                    if 0 <= idx < len(rep_gh6s):
+                        drive_map[rep_gh6s[idx]] = (
+                            int(row["duration_seconds"]),
+                            int(row["distance_meters"]),
+                        )
             except GatewayError:
                 pass
 
         walk_map: dict[str, tuple[int, int]] = {}
         if need_walk_measure:
-            origins = [(p["origin_gcj02_lat"], p["origin_gcj02_lng"]) for p in need_walk_measure]
+            walk_reps: dict[str, dict[str, Any]] = {}
+            for p, orig_gh6 in need_walk_measure:
+                walk_reps.setdefault(orig_gh6, p)
+            rep_gh6s = list(walk_reps.keys())
+            origins = [
+                (walk_reps[gh]["origin_gcj02_lat"], walk_reps[gh]["origin_gcj02_lng"])
+                for gh in rep_gh6s
+            ]
             try:
                 measured = await self.amap.measure_distance(
                     origins=origins,
@@ -1498,24 +1696,33 @@ class PlanningService:
                 )
                 for row in measured:
                     idx = int(row["origin_id"]) - 1
-                    if 0 <= idx < len(need_walk_measure):
-                        pid = need_walk_measure[idx]["id"]
-                        walk_map[pid] = (int(row["duration_seconds"]), int(row["distance_meters"]))
+                    if 0 <= idx < len(rep_gh6s):
+                        walk_map[rep_gh6s[idx]] = (
+                            int(row["duration_seconds"]),
+                            int(row["distance_meters"]),
+                        )
             except GatewayError:
                 pass
 
-        for p in [*need_drive_measure, *need_walk_measure]:
-            pid = p["id"]
-            mode = str(p["travel_mode"]).upper()
-            drive_sec, drive_dist = drive_map.get(pid, (None, None))
-            walk_sec, walk_dist = walk_map.get(pid, (None, None))
-            transit_info: dict[str, Any] | None = None
-            if mode == TravelMode.TRANSIT.value:
-                transit_info = await self.amap.plan_transit(
-                    origin=(p["origin_gcj02_lat"], p["origin_gcj02_lng"]),
+        transit_map: dict[str, dict[str, Any] | None] = {}
+        if need_transit_measure:
+            transit_reps: dict[str, dict[str, Any]] = {}
+            for p, orig_gh6 in need_transit_measure:
+                transit_reps.setdefault(orig_gh6, p)
+            for orig_gh6, rep in transit_reps.items():
+                transit_map[orig_gh6] = await self.amap.plan_transit(
+                    origin=(rep["origin_gcj02_lat"], rep["origin_gcj02_lng"]),
                     destination=(hub_lat, hub_lng),
                     city=city,
                 )
+
+        pending_cache: dict[str, dict[str, Any]] = {}
+        for p, orig_gh6 in [*need_drive_measure, *need_walk_measure, *need_transit_measure]:
+            pid = p["id"]
+            mode = str(p["travel_mode"]).upper()
+            drive_sec, drive_dist = drive_map.get(orig_gh6, (None, None))
+            walk_sec, walk_dist = walk_map.get(orig_gh6, (None, None))
+            transit_info = transit_map.get(orig_gh6) if mode == TravelMode.TRANSIT.value else None
             est = estimate_commute(
                 origin_lat=p["origin_gcj02_lat"],
                 origin_lng=p["origin_gcj02_lng"],
@@ -1529,17 +1736,16 @@ class PlanningService:
                 transit_info=transit_info,
             )
             degradations.extend(est["degradations"])
-            orig_gh6 = encode_geohash(p["origin_gcj02_lat"], p["origin_gcj02_lng"], precision=6)
             cache_key = f"{orig_gh6}:{dest_gh6}:{mode}"
             ttl = _COMMUTE_CACHE_TTL_TAXI if mode == TravelMode.TAXI.value else _COMMUTE_CACHE_TTL_DEFAULT
-            await self.db.set_commute_cache(
-                cache_key=cache_key,
-                commute_mode=mode,
-                duration_seconds=est["duration_seconds"],
-                distance_meters=est["distance_meters"],
-                estimate_cost_yuan=est["estimate_cost_yuan"],
-                ttl_seconds=ttl,
-            )
+            pending_cache[cache_key] = {
+                "cache_key": cache_key,
+                "commute_mode": mode,
+                "duration_seconds": est["duration_seconds"],
+                "distance_meters": est["distance_meters"],
+                "estimate_cost_yuan": est["estimate_cost_yuan"],
+                "ttl_seconds": ttl,
+            }
             results_by_id[pid] = {
                 "participant_id": pid,
                 "nickname": p["nickname"],
@@ -1549,13 +1755,27 @@ class PlanningService:
                 "distance_meters": est["distance_meters"],
             }
 
+        if pending_cache:
+            await self.db.set_commute_cache_batch(list(pending_cache.values()))
+
         ordered = [results_by_id[p["id"]] for p in participants if p["id"] in results_by_id]
         return ordered, degradations
 
-    async def _ensure_poi_tags(self, poi_map: dict[str, dict[str, Any]]) -> list[str]:
-        """Tag untagged/expired POIs with LLM (30d cache) or deterministic RULE_FALLBACK (ai_expires_at=NULL)."""
+    async def _ensure_poi_tags(
+        self,
+        poi_map: dict[str, dict[str, Any]],
+        *,
+        blacklist_ids: set[str] | None = None,
+        effective_budget_cap: int | None = None,
+        stage_budget_seconds: float | None = None,
+    ) -> list[str]:
+        """Tag untagged/expired POIs; bypass LLM for after-party & filtered DINING POIs."""
+        stage_start = time.monotonic()
         now = utc_now()
-        to_tag: list[dict[str, Any]] = []
+        blocked = blacklist_ids or set()
+        rule_only: list[dict[str, Any]] = []
+        llm_candidates: list[dict[str, Any]] = []
+
         for poi in poi_map.values():
             source = poi.get("tag_source")
             exp_raw = poi.get("ai_expires_at")
@@ -1566,50 +1786,123 @@ class PlanningService:
                         continue
                 except (TypeError, ValueError):
                     pass
-            to_tag.append(poi)
 
-        if not to_tag:
-            return []
-
-        degradations: list[str] = []
-        if not self.deepseek.is_configured:
-            await self._persist_rule_fallback_tags(to_tag)
-            degradations.append(DegradationCode.LLM_UNAVAILABLE_FALLBACK_RULES.value)
-            return degradations
-
-        llm_exp_iso = to_iso_utc(now + timedelta(days=self.settings.ai_tag_cache_days))
-        now_iso = to_iso_utc(now)
-        untagged_fallback: list[dict[str, Any]] = []
-
-        for i in range(0, len(to_tag), _LLM_TAG_BATCH_SIZE):
-            batch = to_tag[i : i + _LLM_TAG_BATCH_SIZE]
-            allowed_ids = {str(p["poi_id"]) for p in batch}
-            compact_input = [
-                {
-                    "poi_id": p["poi_id"],
-                    "name": p["name"],
-                    "typecode": p["typecode"],
-                    "category_group": p["category_group"],
-                    "keytag": p.get("keytag"),
-                    "avg_cost": p.get("avg_cost"),
-                    "rating": p.get("rating"),
-                    "opentime_raw": p.get("opentime_raw"),
-                    "indoor_cpid": p.get("indoor_cpid"),
-                }
-                for p in batch
-            ]
-            parsed = await self.deepseek.chat_json(
-                system_prompt=_AI_TAG_SYSTEM_PROMPT,
-                user_prompt=json.dumps({"pois": compact_input}, ensure_ascii=False),
-                timeout=_LLM_TAG_TIMEOUT_SECONDS,
-            )
-            if not isinstance(parsed, dict) or not isinstance(parsed.get("tags"), list):
-                untagged_fallback.extend(batch)
-                degradations.append(DegradationCode.LLM_UNAVAILABLE_FALLBACK_RULES.value)
+            pid = str(poi["poi_id"])
+            category_group = str(poi.get("category_group") or "")
+            if category_group in ("ENTERTAINMENT", "LIGHT_SOCIAL"):
+                rule_only.append(poi)
                 continue
 
-            returned_ids: set[str] = set()
-            async with self.db.immediate_transaction() as conn:
+            avg_cost = poi.get("avg_cost")
+            is_over_budget = (
+                effective_budget_cap is not None
+                and isinstance(avg_cost, (int, float))
+                and avg_cost > 0
+                and avg_cost > effective_budget_cap
+            )
+            is_fast_food = not rule_tag_poi(poi)["is_group_friendly"]
+            if pid in blocked or is_over_budget or is_fast_food:
+                rule_only.append(poi)
+                continue
+
+            llm_candidates.append(poi)
+
+        degradations: list[str] = []
+        if not llm_candidates:
+            if rule_only:
+                await self._persist_rule_fallback_tags(rule_only, poi_map=poi_map)
+            elapsed_ms = int((time.monotonic() - stage_start) * 1000)
+            logger.info(
+                "Stage 3 AI_TAGGING elapsed_ms=%d total=%d rule_only=%d llm_candidates=0 batches=0 llm_tagged=0 rule_fallback=0 reason=none",
+                elapsed_ms,
+                len(poi_map),
+                len(rule_only),
+            )
+            return degradations
+
+        if not self.deepseek.is_configured:
+            await self._persist_rule_fallback_tags([*rule_only, *llm_candidates], poi_map=poi_map)
+            degradations.append(DegradationCode.LLM_UNAVAILABLE_FALLBACK_RULES.value)
+            elapsed_ms = int((time.monotonic() - stage_start) * 1000)
+            logger.warning(
+                "Stage 3 AI_TAGGING elapsed_ms=%d total=%d rule_only=%d llm_candidates=%d batches=0 llm_tagged=0 rule_fallback=%d reason=LLM_NOT_CONFIGURED",
+                elapsed_ms,
+                len(poi_map),
+                len(rule_only),
+                len(llm_candidates),
+                len(llm_candidates),
+            )
+            return degradations
+
+        budget = (
+            float(stage_budget_seconds)
+            if stage_budget_seconds is not None
+            else _AI_TAG_STAGE_BUDGET_SECONDS
+        )
+        deadline = stage_start + max(0.0, budget)
+        batches = [
+            llm_candidates[i : i + _LLM_TAG_BATCH_SIZE]
+            for i in range(0, len(llm_candidates), _LLM_TAG_BATCH_SIZE)
+        ]
+        sem = asyncio.Semaphore(_LLM_TAG_CONCURRENCY)
+        abort_event = asyncio.Event()
+        abort_reason: str | None = None
+        llm_updates: dict[str, dict[str, Any]] = {}
+        fallback_from_llm: list[dict[str, Any]] = []
+        completed_batch_indices: set[int] = set()
+
+        async def _run_batch(
+            batch_idx: int,
+            batch: list[dict[str, Any]],
+        ) -> tuple[int, dict[str, dict[str, Any]], list[dict[str, Any]], str | None]:
+            if abort_event.is_set():
+                return batch_idx, {}, list(batch), None
+            async with sem:
+                if abort_event.is_set():
+                    return batch_idx, {}, list(batch), None
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.2:
+                    abort_event.set()
+                    return batch_idx, {}, list(batch), "STAGE_BUDGET_EXPIRED"
+                per_batch_timeout = min(_LLM_TAG_TIMEOUT_SECONDS, remaining)
+                allowed_ids = {str(p["poi_id"]) for p in batch}
+                compact_input = [
+                    {
+                        "poi_id": p["poi_id"],
+                        "name": p["name"],
+                        "typecode": p["typecode"],
+                        "category_group": p["category_group"],
+                        "keytag": p.get("keytag"),
+                        "avg_cost": p.get("avg_cost"),
+                        "rating": p.get("rating"),
+                        "opentime_raw": p.get("opentime_raw"),
+                        "indoor_cpid": p.get("indoor_cpid"),
+                    }
+                    for p in batch
+                ]
+                try:
+                    parsed = await self.deepseek.chat_json(
+                        system_prompt=_AI_TAG_SYSTEM_PROMPT,
+                        user_prompt=json.dumps({"pois": compact_input}, ensure_ascii=False),
+                        timeout=per_batch_timeout,
+                        max_tokens=_LLM_TAG_MAX_TOKENS,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning(
+                        "Stage 3 LLM batch=%d failed error=%s",
+                        batch_idx,
+                        type(exc).__name__,
+                    )
+                    abort_event.set()
+                    return batch_idx, {}, list(batch), f"BATCH_ERROR:{type(exc).__name__}"
+
+                if not isinstance(parsed, dict) or not isinstance(parsed.get("tags"), list):
+                    abort_event.set()
+                    return batch_idx, {}, list(batch), "BATCH_FAILED_OR_TIMEOUT"
+
+                batch_updates: dict[str, dict[str, Any]] = {}
                 for entry in parsed["tags"]:
                     if not isinstance(entry, dict):
                         continue
@@ -1617,82 +1910,202 @@ class PlanningService:
                     # Anti-hallucination: reject any poi_id not present in the real Amap input batch
                     if pid not in allowed_ids:
                         continue
-                    returned_ids.add(pid)
                     is_gf = bool(entry.get("is_group_friendly", True))
-                    dietary = [
-                        str(t)
-                        for t in (entry.get("dietary_tags") or [])
-                        if str(t) in _VALID_DIETARY_TAGS
-                    ]
-                    vibes = [
-                        str(t)
-                        for t in (entry.get("vibe_tags") or [])
-                        if str(t) in _VALID_VIBE_TAGS
-                    ]
+                    dietary = sorted(
+                        {
+                            str(t)
+                            for t in (entry.get("dietary_tags") or [])
+                            if str(t) in _VALID_DIETARY_TAGS
+                        }
+                    )
+                    vibes = sorted(
+                        {
+                            str(t)
+                            for t in (entry.get("vibe_tags") or [])
+                            if str(t) in _VALID_VIBE_TAGS
+                        }
+                    )
                     indoor_raw = str(entry.get("indoor_flag") or "UNKNOWN").upper()
                     indoor = indoor_raw if indoor_raw in _VALID_INDOOR_FLAGS else "UNKNOWN"
-                    await conn.execute(
-                        """
-                        UPDATE cached_poi_profiles
-                           SET is_group_friendly = ?,
-                               dietary_tags_json = ?,
-                               vibe_tags_json = ?,
-                               indoor_flag = ?,
-                               tag_source = 'LLM',
-                               ai_tagged_at = ?,
-                               ai_expires_at = ?
-                         WHERE poi_id = ?;
-                        """,
-                        (
-                            1 if is_gf else 0,
-                            json.dumps(sorted(set(dietary)), ensure_ascii=False),
-                            json.dumps(sorted(set(vibes)), ensure_ascii=False),
-                            indoor,
-                            now_iso,
-                            llm_exp_iso,
-                            pid,
-                        ),
-                    )
-            for p in batch:
-                if str(p["poi_id"]) not in returned_ids:
-                    untagged_fallback.append(p)
+                    batch_updates[pid] = {
+                        "is_group_friendly": is_gf,
+                        "dietary_tags": dietary,
+                        "vibe_tags": vibes,
+                        "indoor_flag": indoor,
+                    }
 
-        if untagged_fallback:
-            await self._persist_rule_fallback_tags(untagged_fallback)
-            if DegradationCode.LLM_UNAVAILABLE_FALLBACK_RULES.value not in degradations:
-                degradations.append(DegradationCode.LLM_UNAVAILABLE_FALLBACK_RULES.value)
+                missing = [p for p in batch if str(p["poi_id"]) not in batch_updates]
+                return batch_idx, batch_updates, missing, None
 
+        tasks = [
+            asyncio.create_task(_run_batch(idx, batch))
+            for idx, batch in enumerate(batches)
+        ]
+        pending: set[asyncio.Task[Any]] = set(tasks)
+        try:
+            while pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    abort_reason = "STAGE_BUDGET_EXPIRED"
+                    abort_event.set()
+                    break
+                done, pending = await asyncio.wait(
+                    pending,
+                    timeout=remaining,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    abort_reason = "STAGE_BUDGET_EXPIRED"
+                    abort_event.set()
+                    break
+                for finished in done:
+                    batch_idx, batch_updates, missing, batch_reason = finished.result()
+                    completed_batch_indices.add(batch_idx)
+                    llm_updates.update(batch_updates)
+                    fallback_from_llm.extend(missing)
+                    if batch_reason is not None and abort_reason is None:
+                        abort_reason = batch_reason
+                if abort_reason is not None:
+                    abort_event.set()
+                    break
+        finally:
+            if pending:
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+
+        for idx, batch in enumerate(batches):
+            if idx not in completed_batch_indices:
+                fallback_from_llm.extend(batch)
+
+        llm_exp_iso = to_iso_utc(now + timedelta(days=self.settings.ai_tag_cache_days))
+        now_iso = to_iso_utc(now)
+        if llm_updates:
+            await self._persist_llm_tags(llm_updates, now_iso=now_iso, llm_exp_iso=llm_exp_iso, poi_map=poi_map)
+
+        # Dedupe fallback list while preserving order
+        seen_fb: set[str] = set()
+        combined_fallback: list[dict[str, Any]] = []
+        for p in [*rule_only, *fallback_from_llm]:
+            pid = str(p["poi_id"])
+            if pid not in seen_fb and pid not in llm_updates:
+                seen_fb.add(pid)
+                combined_fallback.append(p)
+        if combined_fallback:
+            await self._persist_rule_fallback_tags(combined_fallback, poi_map=poi_map)
+
+        if abort_reason is not None or fallback_from_llm:
+            degradations.append(DegradationCode.LLM_UNAVAILABLE_FALLBACK_RULES.value)
+
+        elapsed_ms = int((time.monotonic() - stage_start) * 1000)
+        log_fn = logger.warning if (abort_reason or fallback_from_llm) else logger.info
+        log_fn(
+            "Stage 3 AI_TAGGING elapsed_ms=%d total=%d rule_only=%d llm_candidates=%d batches=%d llm_tagged=%d rule_fallback=%d reason=%s",
+            elapsed_ms,
+            len(poi_map),
+            len(rule_only),
+            len(llm_candidates),
+            len(batches),
+            len(llm_updates),
+            len(fallback_from_llm),
+            abort_reason or ("PARTIAL_MISSING" if fallback_from_llm else "none"),
+        )
         return degradations
 
-    async def _persist_rule_fallback_tags(self, pois: list[dict[str, Any]]) -> None:
+    async def _persist_llm_tags(
+        self,
+        llm_updates: dict[str, dict[str, Any]],
+        *,
+        now_iso: str,
+        llm_exp_iso: str,
+        poi_map: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
+        rows: list[tuple[Any, ...]] = []
+        for pid, data in llm_updates.items():
+            rows.append(
+                (
+                    1 if data["is_group_friendly"] else 0,
+                    json.dumps(data["dietary_tags"], ensure_ascii=False),
+                    json.dumps(data["vibe_tags"], ensure_ascii=False),
+                    data["indoor_flag"],
+                    now_iso,
+                    llm_exp_iso,
+                    pid,
+                )
+            )
+            if poi_map is not None and pid in poi_map:
+                poi_map[pid]["is_group_friendly"] = bool(data["is_group_friendly"])
+                poi_map[pid]["dietary_tags"] = list(data["dietary_tags"])
+                poi_map[pid]["vibe_tags"] = list(data["vibe_tags"])
+                poi_map[pid]["indoor_flag"] = str(data["indoor_flag"])
+                poi_map[pid]["tag_source"] = TagSource.LLM.value
+                poi_map[pid]["ai_tagged_at"] = now_iso
+                poi_map[pid]["ai_expires_at"] = llm_exp_iso
+        async with self.db.immediate_transaction() as conn:
+            await conn.executemany(
+                """
+                UPDATE cached_poi_profiles
+                   SET is_group_friendly = ?,
+                       dietary_tags_json = ?,
+                       vibe_tags_json = ?,
+                       indoor_flag = ?,
+                       tag_source = 'LLM',
+                       ai_tagged_at = ?,
+                       ai_expires_at = ?
+                 WHERE poi_id = ?;
+                """,
+                rows,
+            )
+
+    async def _persist_rule_fallback_tags(
+        self,
+        pois: list[dict[str, Any]],
+        *,
+        poi_map: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
         """Persist deterministic rule tags with ai_expires_at=NULL (never 30d cached)."""
         now_iso = to_iso_utc(utc_now())
-        async with self.db.immediate_transaction() as conn:
-            for p in pois:
-                tagged = rule_tag_poi(p)
-                await conn.execute(
-                    """
-                    UPDATE cached_poi_profiles
-                       SET is_group_friendly = ?,
-                           dietary_tags_json = ?,
-                           vibe_tags_json = ?,
-                           indoor_flag = ?,
-                           tag_source = 'RULE_FALLBACK',
-                           ai_tagged_at = ?,
-                           ai_expires_at = NULL
-                     WHERE poi_id = ?
-                       AND NOT (tag_source = 'LLM' AND ai_expires_at IS NOT NULL AND ai_expires_at > ?);
-                    """,
-                    (
-                        1 if tagged["is_group_friendly"] else 0,
-                        json.dumps(tagged["dietary_tags"], ensure_ascii=False),
-                        json.dumps(tagged["vibe_tags"], ensure_ascii=False),
-                        tagged["indoor_flag"],
-                        now_iso,
-                        str(p["poi_id"]),
-                        now_iso,
-                    ),
+        rows: list[tuple[Any, ...]] = []
+        for p in pois:
+            pid = str(p["poi_id"])
+            tagged = rule_tag_poi(p)
+            rows.append(
+                (
+                    1 if tagged["is_group_friendly"] else 0,
+                    json.dumps(tagged["dietary_tags"], ensure_ascii=False),
+                    json.dumps(tagged["vibe_tags"], ensure_ascii=False),
+                    tagged["indoor_flag"],
+                    now_iso,
+                    pid,
+                    now_iso,
                 )
+            )
+            if poi_map is not None and pid in poi_map:
+                poi_map[pid]["is_group_friendly"] = bool(tagged["is_group_friendly"])
+                poi_map[pid]["dietary_tags"] = list(tagged["dietary_tags"])
+                poi_map[pid]["vibe_tags"] = list(tagged["vibe_tags"])
+                poi_map[pid]["indoor_flag"] = str(tagged["indoor_flag"])
+                poi_map[pid]["tag_source"] = TagSource.RULE_FALLBACK.value
+                poi_map[pid]["ai_tagged_at"] = now_iso
+                poi_map[pid]["ai_expires_at"] = None
+        if not rows:
+            return
+        async with self.db.immediate_transaction() as conn:
+            await conn.executemany(
+                """
+                UPDATE cached_poi_profiles
+                   SET is_group_friendly = ?,
+                       dietary_tags_json = ?,
+                       vibe_tags_json = ?,
+                       indoor_flag = ?,
+                       tag_source = 'RULE_FALLBACK',
+                       ai_tagged_at = ?,
+                       ai_expires_at = NULL
+                 WHERE poi_id = ?
+                   AND NOT (tag_source = 'LLM' AND ai_expires_at IS NOT NULL AND ai_expires_at > ?);
+                """,
+                rows,
+            )
 
     # ------------------------------------------------------------------
     # Serialization helpers
@@ -1736,27 +2149,40 @@ class PlanningService:
         pool = _safe_json_loads(plan_row.get("candidate_pool_json"), {})
         excl = set(extra_exclude or ())
         bl = set(blacklist_ids or ())
+        base_constraints = collect_active_constraints(
+            [],
+            "COMBO" if after is not None else "DINING_ONLY",
+            bool(constraints.get("weather_is_rainy", False)),
+        )
+        eff_constraints = {**base_constraints, **constraints} if constraints else base_constraints
 
+        dining_blocked = excl | bl | {d_id}
+        dining_pool_pois = _unique_pool_pois(pool.get("dining_ids") or [], poi_map, dining_blocked)
         dining_remaining = len(
-            [
-                cid
-                for cid in (pool.get("dining_ids") or [])
-                if str(cid) not in excl and str(cid) not in bl and str(cid) != d_id
-            ]
-        )
-        after_remaining = (
-            len(
-                [
-                    cid
-                    for cid in (pool.get("after_ids") or [])
-                    if str(cid) not in excl and str(cid) not in bl and str(cid) != a_id
-                ]
+            _filter_feasible_dining_swaps(
+                dining_pool_pois,
+                paired_after=after,
+                blacklist_ids=bl,
+                whitelist_ids=whitelist_ids,
+                constraints=eff_constraints,
             )
-            if after is not None
-            else 0
         )
+        if after is not None and a_id is not None:
+            after_blocked = excl | bl | {a_id}
+            after_pool_pois = _unique_pool_pois(pool.get("after_ids") or [], poi_map, after_blocked)
+            after_remaining = len(
+                filter_and_score_after_pois(
+                    after_pool_pois,
+                    anchor_dining=dining,
+                    blacklist_ids=bl,
+                    whitelist_ids=whitelist_ids,
+                    constraints=eff_constraints,
+                )
+            )
+        else:
+            after_remaining = 0
 
-        budget_cap = int(constraints.get("effective_budget_cap") or 120)
+        budget_cap = int(eff_constraints.get("effective_budget_cap") or 120)
         d_cost = dining.get("avg_cost")
         a_cost = after.get("avg_cost") if after is not None else None
         d_ok = isinstance(d_cost, (int, float)) and d_cost > 0
@@ -1827,6 +2253,11 @@ class PlanningService:
         needed = {str(plan_row["dining_poi_id"])}
         if plan_row.get("after_poi_id"):
             needed.add(str(plan_row["after_poi_id"]))
+        pool = _safe_json_loads(plan_row.get("candidate_pool_json"), {})
+        for cid in pool.get("dining_ids") or []:
+            needed.add(str(cid))
+        for cid in pool.get("after_ids") or []:
+            needed.add(str(cid))
         poi_map = await self._load_poi_map(needed)
         return self._build_plan_model_from_maps(
             plan_row,
@@ -1867,6 +2298,11 @@ class PlanningService:
             needed.add(str(pr["dining_poi_id"]))
             if pr.get("after_poi_id"):
                 needed.add(str(pr["after_poi_id"]))
+            pool = _safe_json_loads(pr.get("candidate_pool_json"), {})
+            for cid in pool.get("dining_ids") or []:
+                needed.add(str(cid))
+            for cid in pool.get("after_ids") or []:
+                needed.add(str(cid))
         poi_map = await self._load_poi_map(needed)
 
         plans = [

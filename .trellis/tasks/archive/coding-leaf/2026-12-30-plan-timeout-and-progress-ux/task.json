@@ -1,0 +1,14 @@
+{
+  "slug": "plan-timeout-and-progress-ux",
+  "dirName": "2026-12-30-plan-timeout-and-progress-ux",
+  "title": "plan-timeout-and-progress-ux",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-30T13:09:36.575Z",
+  "instanceId": "tsk_4c8afa9ca5dbdcd0",
+  "baseCommit": "d70f4cc5de23a9bc88a301818ecd6e9ce1029d9c",
+  "approvedGovernancePaths": [],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T13:18:45.205Z",
+  "archivedAt": "2026-12-30T13:34:32.338Z"
+}

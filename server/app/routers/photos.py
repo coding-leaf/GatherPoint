@@ -10,12 +10,15 @@ Hardened for 2C2G single-worker deployment:
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
+from datetime import datetime, timezone
 from pathlib import Path as FsPath
 from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Path, Request, Response
+from fastapi.responses import FileResponse
 
 from app.agent.ephemeral_media import parse_ephemeral_multipart
 from app.config import Settings
@@ -26,7 +29,12 @@ from app.schemas.foundation import ErrorCode, ErrorResponse
 from app.schemas.party import SessionPhotoDeleteResponse, SessionPhotoItem
 from app.services.lifecycle import parse_iso_datetime, to_iso_utc, utc_now
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["SessionPhotos"])
+
+# Tracks filenames currently between Step 2 disk write and Step 3 DB commit (or abort unlink)
+# so concurrent purge_expired_session_photos orphan sweeps never delete an active upload.
+_IN_FLIGHT_PHOTO_FILES: set[str] = set()
 
 _PHOTO_TOKEN_PATTERN = r"^[A-Za-z0-9_-]{32,64}$"
 _MIME_TO_EXT: dict[str, str] = {
@@ -78,20 +86,140 @@ def _write_bytes_sync(base_dir: FsPath, file_name: str, payload: bytes) -> None:
     target.write_bytes(payload)
 
 
-def _read_bytes_sync(base_dir: FsPath, file_name: str) -> bytes | None:
+def _resolve_existing_photo_path_sync(base_dir: FsPath, file_name: str) -> FsPath | None:
     target = _safe_photo_path(base_dir, file_name)
     if not target.is_file():
         return None
-    return target.read_bytes()
+    return target
 
 
-def _unlink_sync(base_dir: FsPath, file_name: str) -> None:
+def _unlink_sync(base_dir: FsPath, file_name: str) -> bool:
     try:
         target = _safe_photo_path(base_dir, file_name)
         if target.is_file():
             target.unlink()
+            return True
     except Exception:
         pass
+    return False
+
+
+def _list_regular_files_sync(base_dir: FsPath) -> list[str]:
+    if not base_dir.exists():
+        return []
+    files: list[str] = []
+    for entry in base_dir.iterdir():
+        if entry.name.startswith("."):
+            continue
+        if entry.is_file():
+            files.append(entry.name)
+    return files
+
+
+async def _check_photo_quotas(
+    conn: Any,
+    session_id: str,
+    size_bytes: int,
+    settings: Settings,
+) -> None:
+    async with conn.execute(
+        "SELECT COUNT(*) FROM session_photos WHERE session_id = ?;",
+        (session_id,),
+    ) as cur:
+        row_cnt = await cur.fetchone()
+    existing_count = int(row_cnt[0]) if row_cnt is not None else 0
+    if existing_count >= settings.session_photo_max_per_session:
+        raise GatewayError(
+            code=ErrorCode.VALIDATION_ERROR.value,
+            message=f"每场聚会最多上传 {settings.session_photo_max_per_session} 张共享合照",
+            http_status=422,
+            retryable=False,
+        )
+
+    async with conn.execute(
+        "SELECT COALESCE(SUM(size_bytes), 0) FROM session_photos;",
+    ) as cur:
+        row_sum = await cur.fetchone()
+    total_used = int(row_sum[0]) if row_sum is not None else 0
+    if total_used + size_bytes > settings.session_photo_total_quota_bytes:
+        raise GatewayError(
+            code=ErrorCode.STORAGE_QUOTA_EXCEEDED.value,
+            message="云相册存储空间已达上限，请先清理旧合照后再试",
+            http_status=503,
+            retryable=False,
+        )
+
+
+async def purge_expired_session_photos(
+    db: Database,
+    photo_dir: FsPath,
+    now: datetime | None = None,
+) -> int:
+    """Delete expired (>7d) session_photos rows, their disk files, and orphan disk files."""
+    if now is None:
+        current_utc = utc_now()
+    elif now.tzinfo is None:
+        current_utc = now.replace(tzinfo=timezone.utc)
+    else:
+        current_utc = now.astimezone(timezone.utc)
+
+    async with db.connection() as conn:
+        async with conn.execute(
+            """
+            SELECT sp.photo_id, sp.file_name, ps.expires_at
+              FROM session_photos sp
+              JOIN party_sessions ps ON ps.session_id = sp.session_id;
+            """
+        ) as cur:
+            rows = await cur.fetchall()
+
+    expired_ids: list[str] = []
+    expired_files: list[str] = []
+    for row in rows:
+        if parse_iso_datetime(str(row["expires_at"])) <= current_utc:
+            expired_ids.append(str(row["photo_id"]))
+            expired_files.append(str(row["file_name"]))
+
+    deleted_rows = 0
+    if expired_ids:
+        async with db.immediate_transaction() as conn:
+            for i in range(0, len(expired_ids), 500):
+                chunk = expired_ids[i : i + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                cur = await conn.execute(
+                    f"DELETE FROM session_photos WHERE photo_id IN ({placeholders});",
+                    tuple(chunk),
+                )
+                deleted_rows += cur.rowcount if cur.rowcount and cur.rowcount > 0 else len(chunk)
+
+        for fname in expired_files:
+            await asyncio.to_thread(_unlink_sync, photo_dir, fname)
+
+    deleted_orphans = 0
+    if photo_dir.exists():
+        # Order prevents TOCTOU race with concurrent uploads:
+        # 1) snapshot disk files, 2) snapshot in-flight set, 3) query DB keep_files.
+        disk_files = await asyncio.to_thread(_list_regular_files_sync, photo_dir)
+        in_flight = set(_IN_FLIGHT_PHOTO_FILES)
+        async with db.connection() as conn:
+            async with conn.execute("SELECT file_name FROM session_photos;") as cur:
+                remaining_rows = await cur.fetchall()
+        keep_files = {str(r["file_name"]) for r in remaining_rows}
+        protected_files = keep_files | in_flight
+        for fname in disk_files:
+            if fname not in protected_files:
+                if await asyncio.to_thread(_unlink_sync, photo_dir, fname):
+                    deleted_orphans += 1
+
+    total_purged = deleted_rows + deleted_orphans
+    if total_purged > 0:
+        logger.info(
+            "Purged %d session photo item(s) (%d expired rows, %d orphan files)",
+            total_purged,
+            deleted_rows,
+            deleted_orphans,
+        )
+    return total_purged
 
 
 async def load_session_photos(db: Database, session_id: str) -> list[SessionPhotoItem]:
@@ -150,6 +278,7 @@ async def upload_session_photo(
     multipart = None
     file_name: str | None = None
     file_written = False
+    registered_in_flight = False
     try:
         multipart = await parse_ephemeral_multipart(
             request,
@@ -178,38 +307,20 @@ async def upload_session_photo(
         now_dt = utc_now()
         now_iso = to_iso_utc(now_dt)
 
-        # Reserve quota & per-session cap atomically before writing disk bytes
+        # Step 1: Fast read-only quota pre-check before touching disk
+        async with db.connection() as conn:
+            await _check_photo_quotas(conn, session_id, size_bytes, settings)
+
+        # Step 2: Write disk bytes OUTSIDE any SQLite write transaction.
+        # Register before writing so concurrent orphan sweeps never unlink an in-flight upload.
+        _IN_FLIGHT_PHOTO_FILES.add(file_name)
+        registered_in_flight = True
+        file_written = True
+        await asyncio.to_thread(_write_bytes_sync, photo_dir, file_name, image_bytes)
+
+        # Step 3: Short immediate transaction to atomically re-check caps and INSERT
         async with db.immediate_transaction() as conn:
-            async with conn.execute(
-                "SELECT COUNT(*) FROM session_photos WHERE session_id = ?;",
-                (session_id,),
-            ) as cur:
-                row_cnt = await cur.fetchone()
-            existing_count = int(row_cnt[0]) if row_cnt is not None else 0
-            if existing_count >= settings.session_photo_max_per_session:
-                raise GatewayError(
-                    code=ErrorCode.VALIDATION_ERROR.value,
-                    message=f"每场聚会最多上传 {settings.session_photo_max_per_session} 张共享合照",
-                    http_status=422,
-                    retryable=False,
-                )
-
-            async with conn.execute(
-                "SELECT COALESCE(SUM(size_bytes), 0) FROM session_photos;",
-            ) as cur:
-                row_sum = await cur.fetchone()
-            total_used = int(row_sum[0]) if row_sum is not None else 0
-            if total_used + size_bytes > settings.session_photo_total_quota_bytes:
-                raise GatewayError(
-                    code=ErrorCode.STORAGE_QUOTA_EXCEEDED.value,
-                    message="云相册存储空间已达上限，请先清理旧合照后再试",
-                    http_status=503,
-                    retryable=False,
-                )
-
-            file_written = True
-            await asyncio.to_thread(_write_bytes_sync, photo_dir, file_name, image_bytes)
-
+            await _check_photo_quotas(conn, session_id, size_bytes, settings)
             await conn.execute(
                 """
                 INSERT INTO session_photos (
@@ -239,9 +350,14 @@ async def upload_session_photo(
         )
     except BaseException:
         if file_written and file_name is not None:
-            await asyncio.to_thread(_unlink_sync, photo_dir, file_name)
+            try:
+                await asyncio.to_thread(_unlink_sync, photo_dir, file_name)
+            except BaseException:
+                _unlink_sync(photo_dir, file_name)
         raise
     finally:
+        if registered_in_flight and file_name is not None:
+            _IN_FLIGHT_PHOTO_FILES.discard(file_name)
         if multipart is not None:
             multipart.clear()
 
@@ -361,8 +477,12 @@ async def get_shared_session_photo(
             retryable=False,
         )
 
-    raw_bytes = await asyncio.to_thread(_read_bytes_sync, photo_dir, str(row["file_name"]))
-    if raw_bytes is None:
+    target = await asyncio.to_thread(
+        _resolve_existing_photo_path_sync,
+        photo_dir,
+        str(row["file_name"]),
+    )
+    if target is None:
         raise GatewayError(
             code=ErrorCode.SESSION_NOT_FOUND.value,
             message="照片文件不存在或已被清理",
@@ -370,8 +490,8 @@ async def get_shared_session_photo(
             retryable=False,
         )
 
-    return Response(
-        content=raw_bytes,
+    return FileResponse(
+        path=target,
         media_type=str(row["mime_type"]),
         headers={
             "X-Content-Type-Options": "nosniff",

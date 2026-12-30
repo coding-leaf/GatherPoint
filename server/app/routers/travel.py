@@ -5,17 +5,18 @@ Aligned verbatim with docs/api-contract.yaml (OpenAPI 3.1.0, v2.2.0).
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import time
 from collections import deque
-from datetime import date, datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from app.db.database import Database, encode_geohash
+from app.db.database import Database, SingleFlight, encode_geohash
 from app.gateways import GatewayError
 from app.gateways.amap import AmapGateway
 from app.gateways.holiday import get_holiday_status, get_upcoming_14d_windows
@@ -44,6 +45,8 @@ from app.schemas.travel_ai import (
 from app.services.fairness import estimate_walk_seconds, format_opentime_display, haversine_meters
 
 router = APIRouter(prefix="/api/v1/travel", tags=["Travel"])
+
+_BEIJING_TZ = timezone(timedelta(hours=8))
 
 _UUID_V4_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
@@ -109,6 +112,21 @@ class _SlidingWindowRateLimiter:
 
 
 _rate_limiter = _SlidingWindowRateLimiter()
+_commute_singleflight = SingleFlight()
+
+
+def _extract_client_ip(request: Request) -> str:
+    real_ip = request.headers.get("X-Real-IP", "").strip()
+    if real_ip:
+        return real_ip
+    if request.client is not None and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _check_rate_limit(request: Request, bucket: str, subject: str, limit: int) -> None:
+    _rate_limiter.check(bucket, f"sub:{subject}", limit)
+    _rate_limiter.check(f"{bucket}:ip", f"ip:{_extract_client_ip(request)}", limit)
 
 
 def _now_iso() -> str:
@@ -246,7 +264,7 @@ async def get_travel_briefing(
     device_id: str = Depends(require_device_id),
 ) -> TravelBriefingResponse:
     """Compact daily travel briefing combining offline holiday capsule + cached QWeather."""
-    _rate_limiter.check("briefing", device_id, _RATE_LIMITS["briefing"])
+    _check_rate_limit(request, "briefing", device_id, _RATE_LIMITS["briefing"])
 
     if (gcj02_lat is None) != (gcj02_lng is None):
         raise GatewayError(
@@ -256,7 +274,7 @@ async def get_travel_briefing(
             retryable=False,
         )
 
-    today = date.today()
+    today = datetime.now(_BEIJING_TZ).date()
     degradations: list[str] = []
     holiday_dict, holiday_degs = get_holiday_status(today)
     degradations.extend(holiday_degs)
@@ -323,9 +341,18 @@ async def get_travel_briefing(
         # Avoid hammering QWeather if shared quota bucket already tripped.
         quota_tripped = DegradationCode.WEATHER_QUOTA_CIRCUIT_OPEN.value in now_degs
         if not quota_tripped:
-            raw_alerts, alert_meta, alert_degs = await qweather.get_alerts(
-                lat=lat, lng=lng, city=city
+            (
+                (raw_alerts, alert_meta, alert_degs),
+                (min_payload, min_meta, min_degs),
+                (idx_payload, idx_meta, idx_degs),
+                (hourly_payload, hourly_meta, hourly_degs),
+            ) = await asyncio.gather(
+                qweather.get_alerts(lat=lat, lng=lng, city=city),
+                qweather.get_minutely_5m(lat=lat, lng=lng, city=city),
+                qweather.get_indices_1d(lat=lat, lng=lng, city=city),
+                qweather.get_hourly(lat=lat, lng=lng, hours=24, city=city),
             )
+
             metas.append(alert_meta)
             degradations.extend(alert_degs)
             for item in raw_alerts:
@@ -345,9 +372,6 @@ async def get_travel_briefing(
                     )
                 )
 
-            min_payload, min_meta, min_degs = await qweather.get_minutely_5m(
-                lat=lat, lng=lng, city=city
-            )
             metas.append(min_meta)
             degradations.extend(min_degs)
             if isinstance(min_payload, dict):
@@ -370,9 +394,6 @@ async def get_travel_briefing(
                         except Exception:
                             continue
 
-            idx_payload, idx_meta, idx_degs = await qweather.get_indices_1d(
-                lat=lat, lng=lng, city=city
-            )
             metas.append(idx_meta)
             degradations.extend(idx_degs)
             if isinstance(idx_payload, dict) and isinstance(idx_payload.get("daily"), list):
@@ -394,9 +415,6 @@ async def get_travel_briefing(
                         )
                     )
 
-            hourly_payload, hourly_meta, hourly_degs = await qweather.get_hourly(
-                lat=lat, lng=lng, hours=24, city=city
-            )
             metas.append(hourly_meta)
             degradations.extend(hourly_degs)
             hourly_summary = _summarize_next_12h_hourly(hourly_payload)
@@ -536,7 +554,7 @@ async def compare_commute_options(
     device_id: str = Depends(require_device_id),
 ) -> TravelCommuteResponse:
     """Compare same-city commute options returning 1 recommended + up to 2 compact alternatives."""
-    _rate_limiter.check("commute", device_id, _RATE_LIMITS["commute"])
+    _check_rate_limit(request, "commute", device_id, _RATE_LIMITS["commute"])
 
     db: Database = request.app.state.db
     amap: AmapGateway = request.app.state.amap_gateway
@@ -544,248 +562,293 @@ async def compare_commute_options(
     d_lat, d_lng = req.destination.gcj02_lat, req.destination.gcj02_lng
     orig_gh6 = encode_geohash(o_lat, o_lng, precision=6)
     dest_gh6 = encode_geohash(d_lat, d_lng, precision=6)
-    prefer_key = req.prefer_mode.value if req.prefer_mode else "ANY"
-    cache_key = f"{req.city.strip()}:{orig_gh6}:{dest_gh6}:COMPARE:{prefer_key}"
+    cache_key = f"{req.city.strip()}:{orig_gh6}:{dest_gh6}:COMPARE"
 
-    cached = await db.get_commute_cache(cache_key, allow_stale=False)
-    if cached.hit and isinstance(cached.value, dict) and isinstance(cached.value.get("summary"), dict):
-        summary_blob = cached.value["summary"]
+    def _response_from_cached(
+        summary_blob: dict[str, Any],
+        *,
+        cached_at: str | None,
+        ttl_remaining: int,
+        is_stale: bool,
+        extra_degs: list[str] | None = None,
+    ) -> TravelCommuteResponse | None:
         try:
+            raw_degs = list(summary_blob.get("degradations") or [])
+            if extra_degs:
+                raw_degs.extend(extra_degs)
+            raw_options = summary_blob.get("options")
+            if isinstance(raw_options, list) and raw_options:
+                parsed_options = [TravelCommuteOption.model_validate(o) for o in raw_options]
+                recommended, alternatives = _choose_recommended(parsed_options, req.prefer_mode)
+            else:
+                # Backward compatibility for legacy cached entries without raw `options`.
+                recommended = TravelCommuteOption.model_validate(summary_blob["recommended"])
+                alternatives = [
+                    TravelCommuteOption.model_validate(a)
+                    for a in (summary_blob.get("alternatives") or [])[:2]
+                ]
             return TravelCommuteResponse(
                 city=req.city.strip(),
                 origin=req.origin,
                 destination=req.destination,
-                recommended=TravelCommuteOption.model_validate(summary_blob["recommended"]),
-                alternatives=[
-                    TravelCommuteOption.model_validate(a)
-                    for a in (summary_blob.get("alternatives") or [])[:2]
-                ],
+                recommended=recommended,
+                alternatives=alternatives,
                 cache=CacheMeta(
                     cache_hit=True,
                     cache_bucket="commute_grid",
-                    cached_at=datetime.fromisoformat(cached.updated_at or _now_iso()),
-                    ttl_seconds_remaining=cached.ttl_seconds_remaining,
-                    is_stale=False,
+                    cached_at=datetime.fromisoformat(cached_at or _now_iso()),
+                    ttl_seconds_remaining=0 if is_stale else ttl_remaining,
+                    is_stale=is_stale,
                 ),
-                degradations=_coerce_degradations(summary_blob.get("degradations") or []),
+                degradations=_coerce_degradations(raw_degs),
             )
         except Exception:
-            pass
+            return None
+
+    cached = await db.get_commute_cache(cache_key, allow_stale=False)
+    if cached.hit and isinstance(cached.value, dict) and isinstance(cached.value.get("summary"), dict):
+        hit_resp = _response_from_cached(
+            cached.value["summary"],
+            cached_at=cached.updated_at,
+            ttl_remaining=cached.ttl_seconds_remaining,
+            is_stale=False,
+        )
+        if hit_resp is not None:
+            return hit_resp
 
     dest_label = (req.destination_name or "").strip() or "目的地"
     nav_uri = amap.build_nav_uri(dest_label, d_lat, d_lng)
-    degradations: list[str] = []
-    quota_exceeded = False
 
-    drive_res: tuple[int, int] | None = None
-    walk_res: tuple[int, int] | None = None
+    async def _fetch_commute_bundle() -> tuple[dict[str, Any], str, int, bool, bool]:
+        recheck = await db.get_commute_cache(cache_key, allow_stale=False)
+        if recheck.hit and isinstance(recheck.value, dict) and isinstance(recheck.value.get("summary"), dict):
+            return (
+                recheck.value["summary"],
+                recheck.updated_at or _now_iso(),
+                recheck.ttl_seconds_remaining,
+                False,
+                True,
+            )
 
-    # Strictly use distance_type=1 (driving) and distance_type=3 (walking), NEVER type=2.
-    try:
-        measured_drive = await amap.measure_distance(
-            origins=[(o_lat, o_lng)],
-            destination=(d_lat, d_lng),
-            distance_type=1,
+        degradations: list[str] = []
+        quota_exceeded = False
+
+        # Strictly use distance_type=1 (driving) and distance_type=3 (walking), NEVER type=2.
+        raw_drive, raw_walk, raw_transit, raw_bike = await asyncio.gather(
+            amap.measure_distance(
+                origins=[(o_lat, o_lng)],
+                destination=(d_lat, d_lng),
+                distance_type=1,
+                priority=0,
+            ),
+            amap.measure_distance(
+                origins=[(o_lat, o_lng)],
+                destination=(d_lat, d_lng),
+                distance_type=3,
+                priority=0,
+            ),
+            amap.plan_transit((o_lat, o_lng), (d_lat, d_lng), req.city, priority=0),
+            amap.plan_bicycling((o_lat, o_lng), (d_lat, d_lng), priority=0),
+            return_exceptions=True,
         )
-        if measured_drive:
+        for item in (raw_drive, raw_walk, raw_transit, raw_bike):
+            if isinstance(item, BaseException) and not isinstance(item, Exception):
+                raise item
+
+        drive_res: tuple[int, int] | None = None
+        if isinstance(raw_drive, GatewayError):
+            if raw_drive.code == ErrorCode.AMAP_QUOTA_EXCEEDED.value:
+                quota_exceeded = True
+                degradations.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN.value)
+        elif isinstance(raw_drive, list) and raw_drive:
             drive_res = (
-                int(measured_drive[0]["duration_seconds"]),
-                int(measured_drive[0]["distance_meters"]),
+                int(raw_drive[0]["duration_seconds"]),
+                int(raw_drive[0]["distance_meters"]),
             )
-    except GatewayError as exc:
-        if exc.code == ErrorCode.AMAP_QUOTA_EXCEEDED.value:
-            quota_exceeded = True
-            degradations.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN.value)
 
-    try:
-        measured_walk = await amap.measure_distance(
-            origins=[(o_lat, o_lng)],
-            destination=(d_lat, d_lng),
-            distance_type=3,
-        )
-        if measured_walk:
+        walk_res: tuple[int, int] | None = None
+        if isinstance(raw_walk, GatewayError):
+            if raw_walk.code == ErrorCode.AMAP_QUOTA_EXCEEDED.value:
+                quota_exceeded = True
+                degradations.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN.value)
+        elif isinstance(raw_walk, list) and raw_walk:
             walk_res = (
-                int(measured_walk[0]["duration_seconds"]),
-                int(measured_walk[0]["distance_meters"]),
+                int(raw_walk[0]["duration_seconds"]),
+                int(raw_walk[0]["distance_meters"]),
             )
-    except GatewayError as exc:
-        if exc.code == ErrorCode.AMAP_QUOTA_EXCEEDED.value:
+
+        transit_info = raw_transit if isinstance(raw_transit, dict) else None
+        if isinstance(raw_transit, GatewayError) and raw_transit.code == ErrorCode.AMAP_QUOTA_EXCEEDED.value:
             quota_exceeded = True
             degradations.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN.value)
 
-    transit_info = await amap.plan_transit((o_lat, o_lng), (d_lat, d_lng), req.city)
-    bike_info = await amap.plan_bicycling((o_lat, o_lng), (d_lat, d_lng))
+        bike_info = raw_bike if isinstance(raw_bike, dict) else None
+        if isinstance(raw_bike, GatewayError) and raw_bike.code == ErrorCode.AMAP_QUOTA_EXCEEDED.value:
+            quota_exceeded = True
+            degradations.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN.value)
 
-    options: list[TravelCommuteOption] = []
-    if transit_info and transit_info.get("duration_seconds", 0) > 0:
-        t_dur_min = max(1, int(round(int(transit_info["duration_seconds"]) / 60.0)))
-        t_dist_m = max(0, int(transit_info.get("distance_meters") or 0))
-        t_cost_raw = transit_info.get("estimate_cost_yuan")
-        t_cost = int(round(t_cost_raw)) if t_cost_raw is not None and t_cost_raw >= 0 else None
-        t_summary = str(transit_info.get("summary") or "公共交通可达")
-        line_names = [s.strip() for s in t_summary.split("→") if s.strip()] if transit_info.get("summary") else []
-        t_walk_m = int(transit_info.get("walking_distance_meters") or 0)
-        options.append(
-            TravelCommuteOption(
-                mode=CommuteMode.TRANSIT,
-                label="地铁公交",
-                duration_minutes=t_dur_min,
-                distance_meters=t_dist_m,
-                cost_yuan=t_cost,
-                cost_display=f"¥{t_cost}" if t_cost is not None else "价格待定",
-                summary=t_summary,
-                line_names=line_names,
-                transfer_count=max(0, len(line_names) - 1) if line_names else None,
-                walk_seconds=int(round(t_walk_m / 1.2)) if t_walk_m > 0 else None,
-                amap_nav_uri=nav_uri,
-            )
-        )
-    else:
-        degradations.append(DegradationCode.AMAP_TRANSIT_UNAVAILABLE.value)
-
-    if drive_res is not None:
-        d_sec, d_dist_m = drive_res
-        d_dur_min = max(1, int(round(d_sec / 60.0)))
-        taxi_yuan = _estimate_taxi_yuan(
-            d_dist_m,
-            transit_info.get("taxi_cost_yuan") if isinstance(transit_info, dict) else None,
-        )
-        options.append(
-            TravelCommuteOption(
-                mode=CommuteMode.TAXI,
-                label="打车",
-                duration_minutes=d_dur_min,
-                distance_meters=d_dist_m,
-                cost_yuan=taxi_yuan,
-                cost_display=f"约 ¥{taxi_yuan}",
-                summary=f"约 {d_dist_m / 1000.0:.1f} km · 门到门直达",
-                line_names=[],
-                amap_nav_uri=nav_uri,
-            )
-        )
-        options.append(
-            TravelCommuteOption(
-                mode=CommuteMode.DRIVING,
-                label="自驾",
-                duration_minutes=d_dur_min,
-                distance_meters=d_dist_m,
-                cost_yuan=None,
-                cost_display="视油费停车",
-                summary=f"约 {d_dist_m / 1000.0:.1f} km · 驾车路线",
-                line_names=[],
-                amap_nav_uri=nav_uri,
-            )
-        )
-
-    if bike_info and bike_info.get("duration_seconds", 0) > 0:
-        b_dur_min = max(1, int(round(int(bike_info["duration_seconds"]) / 60.0)))
-        b_dist_m = max(0, int(bike_info.get("distance_meters") or 0))
-        options.append(
-            TravelCommuteOption(
-                mode=CommuteMode.BICYCLING,
-                label="骑行",
-                duration_minutes=b_dur_min,
-                distance_meters=b_dist_m,
-                cost_yuan=0,
-                cost_display="免费/¥1.5",
-                summary=f"约 {b_dist_m / 1000.0:.1f} km · 骑行路线",
-                line_names=[],
-                amap_nav_uri=nav_uri,
-            )
-        )
-    else:
-        degradations.append(DegradationCode.AMAP_BICYCLING_UNAVAILABLE.value)
-
-    if walk_res is not None:
-        w_sec, w_dist_m = walk_res
-        if w_dist_m <= 3000 or not options:
+        options: list[TravelCommuteOption] = []
+        if transit_info and transit_info.get("duration_seconds", 0) > 0:
+            t_dur_min = max(1, int(round(int(transit_info["duration_seconds"]) / 60.0)))
+            t_dist_m = max(0, int(transit_info.get("distance_meters") or 0))
+            t_cost_raw = transit_info.get("estimate_cost_yuan")
+            t_cost = int(round(t_cost_raw)) if t_cost_raw is not None and t_cost_raw >= 0 else None
+            t_summary = str(transit_info.get("summary") or "公共交通可达")
+            line_names = [s.strip() for s in t_summary.split("→") if s.strip()] if transit_info.get("summary") else []
+            t_walk_m = int(transit_info.get("walking_distance_meters") or 0)
             options.append(
                 TravelCommuteOption(
-                    mode=CommuteMode.WALKING,
-                    label="步行",
-                    duration_minutes=max(1, int(round(w_sec / 60.0))),
-                    distance_meters=w_dist_m,
-                    cost_yuan=0,
-                    cost_display="免费",
-                    summary=f"约 {w_dist_m / 1000.0:.1f} km · 步行直达",
+                    mode=CommuteMode.TRANSIT,
+                    label="地铁公交",
+                    duration_minutes=t_dur_min,
+                    distance_meters=t_dist_m,
+                    cost_yuan=t_cost,
+                    cost_display=f"¥{t_cost}" if t_cost is not None else "价格待定",
+                    summary=t_summary,
+                    line_names=line_names,
+                    transfer_count=max(0, len(line_names) - 1) if line_names else None,
+                    walk_seconds=int(round(t_walk_m / 1.2)) if t_walk_m > 0 else None,
+                    amap_nav_uri=nav_uri,
+                )
+            )
+        else:
+            degradations.append(DegradationCode.AMAP_TRANSIT_UNAVAILABLE.value)
+
+        if drive_res is not None:
+            d_sec, d_dist_m = drive_res
+            d_dur_min = max(1, int(round(d_sec / 60.0)))
+            taxi_yuan = _estimate_taxi_yuan(
+                d_dist_m,
+                transit_info.get("taxi_cost_yuan") if isinstance(transit_info, dict) else None,
+            )
+            options.append(
+                TravelCommuteOption(
+                    mode=CommuteMode.TAXI,
+                    label="打车",
+                    duration_minutes=d_dur_min,
+                    distance_meters=d_dist_m,
+                    cost_yuan=taxi_yuan,
+                    cost_display=f"约 ¥{taxi_yuan}",
+                    summary=f"约 {d_dist_m / 1000.0:.1f} km · 门到门直达",
                     line_names=[],
-                    walk_seconds=max(0, w_sec),
+                    amap_nav_uri=nav_uri,
+                )
+            )
+            options.append(
+                TravelCommuteOption(
+                    mode=CommuteMode.DRIVING,
+                    label="自驾",
+                    duration_minutes=d_dur_min,
+                    distance_meters=d_dist_m,
+                    cost_yuan=None,
+                    cost_display="视油费停车",
+                    summary=f"约 {d_dist_m / 1000.0:.1f} km · 驾车路线",
+                    line_names=[],
                     amap_nav_uri=nav_uri,
                 )
             )
 
-    if not options:
-        stale = await db.get_commute_cache(cache_key, allow_stale=True)
-        if stale.hit and isinstance(stale.value, dict) and isinstance(stale.value.get("summary"), dict):
-            summary_blob = stale.value["summary"]
-            stale_degs = list(summary_blob.get("degradations") or [])
+        if bike_info and bike_info.get("duration_seconds", 0) > 0:
+            b_dur_min = max(1, int(round(int(bike_info["duration_seconds"]) / 60.0)))
+            b_dist_m = max(0, int(bike_info.get("distance_meters") or 0))
+            options.append(
+                TravelCommuteOption(
+                    mode=CommuteMode.BICYCLING,
+                    label="骑行",
+                    duration_minutes=b_dur_min,
+                    distance_meters=b_dist_m,
+                    cost_yuan=0,
+                    cost_display="免费/¥1.5",
+                    summary=f"约 {b_dist_m / 1000.0:.1f} km · 骑行路线",
+                    line_names=[],
+                    amap_nav_uri=nav_uri,
+                )
+            )
+        else:
+            degradations.append(DegradationCode.AMAP_BICYCLING_UNAVAILABLE.value)
+
+        if walk_res is not None:
+            w_sec, w_dist_m = walk_res
+            if w_dist_m <= 3000 or not options:
+                options.append(
+                    TravelCommuteOption(
+                        mode=CommuteMode.WALKING,
+                        label="步行",
+                        duration_minutes=max(1, int(round(w_sec / 60.0))),
+                        distance_meters=w_dist_m,
+                        cost_yuan=0,
+                        cost_display="免费",
+                        summary=f"约 {w_dist_m / 1000.0:.1f} km · 步行直达",
+                        line_names=[],
+                        walk_seconds=max(0, w_sec),
+                        amap_nav_uri=nav_uri,
+                    )
+                )
+
+        if not options:
+            stale = await db.get_commute_cache(cache_key, allow_stale=True)
+            if stale.hit and isinstance(stale.value, dict) and isinstance(stale.value.get("summary"), dict):
+                stale_blob = dict(stale.value["summary"])
+                stale_degs = list(stale_blob.get("degradations") or [])
+                if quota_exceeded:
+                    stale_degs.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN.value)
+                stale_degs.append(DegradationCode.STALE_CACHE_FALLBACK.value)
+                stale_blob["degradations"] = stale_degs
+                return stale_blob, stale.updated_at or _now_iso(), 0, True, True
             if quota_exceeded:
-                stale_degs.append(DegradationCode.AMAP_QUOTA_CIRCUIT_OPEN.value)
-            stale_degs.append(DegradationCode.STALE_CACHE_FALLBACK.value)
-            return TravelCommuteResponse(
-                city=req.city.strip(),
-                origin=req.origin,
-                destination=req.destination,
-                recommended=TravelCommuteOption.model_validate(summary_blob["recommended"]),
-                alternatives=[
-                    TravelCommuteOption.model_validate(a)
-                    for a in (summary_blob.get("alternatives") or [])[:2]
-                ],
-                cache=CacheMeta(
-                    cache_hit=True,
-                    cache_bucket="commute_grid",
-                    cached_at=datetime.fromisoformat(stale.updated_at or _now_iso()),
-                    ttl_seconds_remaining=0,
-                    is_stale=True,
-                ),
-                degradations=_coerce_degradations(stale_degs),
-            )
-        if quota_exceeded:
+                raise GatewayError(
+                    code=ErrorCode.AMAP_QUOTA_EXCEEDED.value,
+                    message="高德路径测距额度已达安全上限，请稍后再试",
+                    http_status=503,
+                    retryable=False,
+                )
             raise GatewayError(
-                code=ErrorCode.AMAP_QUOTA_EXCEEDED.value,
-                message="高德路径测距额度已达安全上限，请稍后再试",
-                http_status=503,
-                retryable=False,
+                code=ErrorCode.AMAP_DIRECTION_FAILED.value,
+                message="暂时无法获取两地出行方案",
+                http_status=502,
+                retryable=True,
             )
+
+        default_rec, default_alts = _choose_recommended(options, None)
+        unique_degs = _coerce_degradations(degradations)
+        summary_payload = {
+            "options": [o.model_dump(mode="json") for o in options],
+            "recommended": default_rec.model_dump(mode="json"),
+            "alternatives": [a.model_dump(mode="json") for a in default_alts],
+            "degradations": [d.value for d in unique_degs],
+        }
+        cached_at_iso, _ = await db.set_commute_cache(
+            cache_key=cache_key,
+            commute_mode=default_rec.mode.value,
+            duration_seconds=default_rec.duration_minutes * 60,
+            distance_meters=default_rec.distance_meters,
+            estimate_cost_yuan=float(default_rec.cost_yuan) if default_rec.cost_yuan is not None else None,
+            summary=summary_payload,
+            ttl_seconds=_COMMUTE_COMPARE_TTL_SECONDS,
+        )
+        return summary_payload, cached_at_iso, _COMMUTE_COMPARE_TTL_SECONDS, False, False
+
+    summary_blob, cached_at_iso, ttl_remaining, is_stale, is_cache_hit = (
+        await _commute_singleflight.do(cache_key, _fetch_commute_bundle)
+    )
+    resp = _response_from_cached(
+        summary_blob,
+        cached_at=cached_at_iso,
+        ttl_remaining=ttl_remaining,
+        is_stale=is_stale,
+    )
+    if resp is None:
         raise GatewayError(
             code=ErrorCode.AMAP_DIRECTION_FAILED.value,
             message="暂时无法获取两地出行方案",
             http_status=502,
             retryable=True,
         )
-
-    recommended, alternatives = _choose_recommended(options, req.prefer_mode)
-    unique_degs = _coerce_degradations(degradations)
-    summary_payload = {
-        "recommended": recommended.model_dump(mode="json"),
-        "alternatives": [a.model_dump(mode="json") for a in alternatives],
-        "degradations": [d.value for d in unique_degs],
-    }
-    cached_at_iso, _ = await db.set_commute_cache(
-        cache_key=cache_key,
-        commute_mode=recommended.mode.value,
-        duration_seconds=recommended.duration_minutes * 60,
-        distance_meters=recommended.distance_meters,
-        estimate_cost_yuan=float(recommended.cost_yuan) if recommended.cost_yuan is not None else None,
-        summary=summary_payload,
-        ttl_seconds=_COMMUTE_COMPARE_TTL_SECONDS,
-    )
-
-    return TravelCommuteResponse(
-        city=req.city.strip(),
-        origin=req.origin,
-        destination=req.destination,
-        recommended=recommended,
-        alternatives=alternatives,
-        cache=CacheMeta(
-            cache_hit=False,
-            cache_bucket="commute_grid",
-            cached_at=datetime.fromisoformat(cached_at_iso),
-            ttl_seconds_remaining=_COMMUTE_COMPARE_TTL_SECONDS,
-            is_stale=False,
-        ),
-        degradations=unique_degs,
-    )
+    if not is_cache_hit:
+        return resp.model_copy(
+            update={"cache": resp.cache.model_copy(update={"cache_hit": False})}
+        )
+    return resp
 
 
 @router.post(
@@ -805,7 +868,7 @@ async def search_nearby_facilities(
     subject: str = Depends(require_device_or_organizer),
 ) -> TravelNearbyResponse:
     """Dual-anchor nearby facility search cached by geohash6 + category (7d TTL)."""
-    _rate_limiter.check("nearby", subject, _RATE_LIMITS["nearby"])
+    _check_rate_limit(request, "nearby", subject, _RATE_LIMITS["nearby"])
 
     db: Database = request.app.state.db
     amap: AmapGateway = request.app.state.amap_gateway
@@ -841,6 +904,7 @@ async def search_nearby_facilities(
             types=typecode,
             radius=req.radius_meters,
             page_size=10,
+            priority=0,
         )
     except GatewayError as exc:
         stale = await db.get_nearby_cache(cache_key, allow_stale=True)

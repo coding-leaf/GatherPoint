@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -46,6 +47,8 @@ from app.services.planner import PlanningService
 logger = logging.getLogger("gatherpoint.api")
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+
+_MAINTENANCE_INTERVAL_SECONDS = 6 * 3600
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _UUID_V4_RE = re.compile(
@@ -235,6 +238,38 @@ def create_app(
         purged = await checkpoint_store.purge_expired_threads(resolved_settings.thread_ttl_days)
         if purged:
             logger.info("Purged %d expired assistant threads on startup", purged)
+        purged_photos = await photos.purge_expired_session_photos(
+            db, resolved_settings.resolved_session_photo_dir
+        )
+        if purged_photos:
+            logger.info("Purged %d expired/orphan session photos on startup", purged_photos)
+        purged_db = await db.purge_expired_data()
+        if any(purged_db.values()):
+            logger.info("Purged expired business DB rows on startup: %s", purged_db)
+
+        async def _periodic_maintenance_loop() -> None:
+            while True:
+                await asyncio.sleep(_MAINTENANCE_INTERVAL_SECONDS)
+                try:
+                    t_cnt = await checkpoint_store.purge_expired_threads(
+                        resolved_settings.thread_ttl_days
+                    )
+                    p_cnt = await photos.purge_expired_session_photos(
+                        db, resolved_settings.resolved_session_photo_dir
+                    )
+                    d_cnt = await db.purge_expired_data()
+                    logger.info(
+                        "Periodic maintenance done: threads=%d photos=%d db=%s",
+                        t_cnt,
+                        p_cnt,
+                        d_cnt,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.warning("Periodic maintenance iteration failed", exc_info=True)
+
+        maintenance_task = asyncio.create_task(_periodic_maintenance_loop())
 
         owns_client = http_client is None
         client = http_client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))
@@ -269,6 +304,11 @@ def create_app(
         try:
             yield
         finally:
+            maintenance_task.cancel()
+            try:
+                await maintenance_task
+            except asyncio.CancelledError:
+                pass
             await planning_service.shutdown()
             await assistant_service.close()
             if owns_client:

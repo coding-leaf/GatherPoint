@@ -6,9 +6,11 @@ All tests run strictly offline using temp SQLite databases and httpx.MockTranspo
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
+import logging
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -552,6 +554,494 @@ async def test_amap_search_landmarks_optional_types_and_cache_isolation(tmp_path
         assert meta2["cache_hit"] is True
         assert typed2[0]["poi_id"] == "B0FOOD001"
         assert len(calls) == 2
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_deepseek_thinking_disabled_max_tokens_and_truncation_no_retry(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    captured_payloads: list[dict] = []
+    call_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        body = json.loads(request.content.decode("utf-8"))
+        captured_payloads.append(body)
+        if call_count == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": '{"ok": true}'}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
+                },
+            )
+        if call_count == 2:
+            # Truncated output must return None immediately with NO retry.
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": '{"items": ["截断'}, "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 120, "completion_tokens": 4096, "total_tokens": 4216},
+                },
+            )
+        # Truncated empty/whitespace output must also NOT retry.
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "   "}, "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 4096, "total_tokens": 4146},
+            },
+        )
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = DeepSeekGateway(settings, db, client=client)
+
+        with caplog.at_level(logging.INFO, logger="app.gateways.deepseek"):
+            ok_res = await gw.chat_json("sys", "user")
+            assert ok_res == {"ok": True}
+            assert captured_payloads[0]["thinking"] == {"type": "disabled"}
+            assert captured_payloads[0]["max_tokens"] == 8192
+
+            trunc_res = await gw.chat_json("sys", "poi-batch", max_tokens=4096)
+            assert trunc_res is None
+            assert call_count == 2  # NO retry on finish_reason == "length"
+            assert captured_payloads[1]["thinking"] == {"type": "disabled"}
+            assert captured_payloads[1]["max_tokens"] == 4096
+
+            trunc_ws = await gw.chat_json("sys", "poi-batch-ws", max_tokens=4096)
+            assert trunc_ws is None
+            assert call_count == 3  # NO retry even when truncated content is whitespace
+
+        assert any(
+            "finish_reason=length" in rec.message and "completion_tokens=4096" in rec.message
+            for rec in caplog.records
+        )
+        assert any(
+            "prompt_tokens=11" in rec.message and "total_tokens=18" in rec.message
+            for rec in caplog.records
+        )
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_deepseek_whitespace_retry_respects_end_to_end_deadline(tmp_path: Path) -> None:
+    recorded_timeouts: list[dict] = []
+    attempt_num = 0
+
+    async def slow_ws_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempt_num
+        attempt_num += 1
+        recorded_timeouts.append(dict(request.extensions.get("timeout", {})))
+        if attempt_num == 1:
+            await asyncio.sleep(0.35)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "   "}, "finish_reason": "stop"}]},
+        )
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(slow_ws_handler))
+    try:
+        gw = DeepSeekGateway(settings, db, client=client)
+
+        # Case 1: total timeout=1.0s, attempt 1 takes 0.35s -> attempt 2 runs with smaller remaining read timeout
+        res = await gw.chat_json("sys", "user", timeout=1.0)
+        assert res is None
+        assert attempt_num == 2
+        assert recorded_timeouts[0]["read"] == pytest.approx(1.0, abs=0.05)
+        assert recorded_timeouts[1]["read"] <= 0.75
+        assert recorded_timeouts[1]["read"] > 0.2
+
+        # Case 2: total timeout=0.45s, attempt 1 takes 0.35s -> remaining <= 0.2s -> stops without retry
+        attempt_num = 0
+        recorded_timeouts.clear()
+        res_exhausted = await gw.chat_json("sys", "user", timeout=0.45)
+        assert res_exhausted is None
+        assert attempt_num == 1
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_llm_callsite_max_tokens_overrides_and_stream_default(tmp_path: Path) -> None:
+    from app.agent.tools import analyze_chat_screenshot, analyze_menu_image
+    from app.schemas.party import HardAvoidTag
+    from app.schemas.travel_ai import MenuAnalyzeMode
+    from app.services.lifecycle import parse_wechat_text
+
+    seen_payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_payloads.append(body)
+        if body.get("stream"):
+            sse = (
+                'data: {"choices":[{"delta":{"content":"   "},"finish_reason":"length"}],'
+                '"usage":{"prompt_tokens":10,"completion_tokens":8192,"total_tokens":8202}}\n\n'
+                "data: [DONE]\n\n"
+            )
+            return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"drafts":[],"dishes":[]}'}, "finish_reason": "stop"}]},
+        )
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = DeepSeekGateway(settings, db, client=client)
+        fake_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+
+        await analyze_chat_screenshot(gw, fake_png, "image/png", city="杭州市")
+        assert seen_payloads[-1]["max_tokens"] == 16384
+        assert seen_payloads[-1]["thinking"] == {"type": "disabled"}
+
+        await analyze_menu_image(
+            gw,
+            fake_png,
+            "image/png",
+            mode=MenuAnalyzeMode.SOLO,
+            session_id=None,
+            hard_avoid_tags=[HardAvoidTag.NO_SPICY],
+            guest_count=4,
+        )
+        assert seen_payloads[-1]["max_tokens"] == 16384
+
+        await parse_wechat_text(gw, "杭州市", "小明：我在文泽路，预算100")
+        assert seen_payloads[-1]["max_tokens"] == 16384
+
+        stream_events = [
+            ev
+            async for ev in gw.stream_chat_with_tools(
+                messages=[{"role": "user", "content": "hi"}],
+                tools=[],
+            )
+        ]
+        assert seen_payloads[-1]["max_tokens"] == 8192
+        assert seen_payloads[-1]["thinking"] == {"type": "disabled"}
+        # Truncated empty stream must NOT retry (only 1 stream request sent)
+        stream_requests = [p for p in seen_payloads if p.get("stream")]
+        assert len(stream_requests) == 1
+        assert stream_events[-1].type == "error"
+        assert stream_events[-1].error == "truncated_empty_response"
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_amap_and_qweather_override_shared_client_timeout(tmp_path: Path) -> None:
+    seen_timeouts: dict[str, dict] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_timeouts[request.url.host] = dict(request.extensions.get("timeout", {}))
+        if request.url.host == "restapi.amap.com":
+            return httpx.Response(200, json=_amap_v5_text_payload())
+        return httpx.Response(
+            200,
+            json={
+                "code": "200",
+                "updateTime": "2026-12-30T12:00+08:00",
+                "now": {"temp": "10", "text": "晴", "icon": "100", "windScale": "2", "precip": "0.0"},
+            },
+        )
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    # Intentionally inject a loose 15.0s client like main.py does.
+    shared_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler),
+        timeout=httpx.Timeout(15.0, connect=10.0),
+    )
+    try:
+        amap = AmapGateway(settings, db, client=shared_client)
+        qw = QWeatherGateway(settings, db, client=shared_client)
+
+        await amap.search_landmarks("杭州市", "文泽路", 5)
+        await qw.get_now(30.25, 120.16, city="杭州市")
+
+        assert seen_timeouts["restapi.amap.com"]["read"] == 8.0
+        assert seen_timeouts["restapi.amap.com"]["connect"] == 4.0
+        assert seen_timeouts["test-qw.example.invalid"]["read"] == 6.0
+        assert seen_timeouts["test-qw.example.invalid"]["connect"] == 3.0
+    finally:
+        await shared_client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_stream_incomplete_tool_call_eof_emits_error_not_tool_calls(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        # Clean EOF mid-tool-call: NO finish_reason and NO [DONE] sentinel.
+        sse = (
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function",'
+            '"function":{"name":"search_places","arguments":"{\\"keyword\\":\\"火"}}]}}]}\n\n'
+        )
+        return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = DeepSeekGateway(settings, db, client=client)
+        events = [
+            ev
+            async for ev in gw.stream_chat_with_tools(
+                messages=[{"role": "user", "content": "帮我搜火锅"}],
+                tools=[],
+            )
+        ]
+        assert not any(ev.type == "tool_calls_complete" for ev in events)
+        assert not any(ev.type == "done" for ev in events)
+        assert events[-1].type == "error"
+        assert events[-1].error == "incomplete_stream"
+        assert events[-1].finish_reason is None
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_amap_no_quota_burn_on_missing_key_or_cancelled_wait(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v5/place/text":
+            return httpx.Response(200, json=_amap_v5_text_payload())
+        return httpx.Response(200, json={"status": "1", "results": [{"origin_id": "1", "distance": "1000", "duration": "300"}]})
+
+    # Case 1: missing amap_web_key must NOT charge search or lbs quota
+    settings_no_key = _make_settings(tmp_path, amap_web_key="")
+    db = Database(settings_no_key.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = AmapGateway(settings_no_key, db, client=client)
+        with pytest.raises(Exception) as exc1:
+            await gw.search_landmarks("杭州市", "西湖", 5)
+        assert getattr(exc1.value, "http_status", None) == 503
+        with pytest.raises(Exception) as exc2:
+            await gw.search_around("杭州市", 30.25, 120.16, "050000")
+        assert getattr(exc2.value, "http_status", None) == 503
+        with pytest.raises(Exception) as exc3:
+            await gw.measure_distance([(30.25, 120.16)], (30.26, 120.17), distance_type=1)
+        assert getattr(exc3.value, "http_status", None) == 503
+        assert await gw.plan_transit((30.25, 120.16), (30.26, 120.17), "杭州市") is None
+        assert await gw.plan_bicycling((30.25, 120.16), (30.26, 120.17)) is None
+
+        quotas = await db.get_quota_snapshot(limits=settings_no_key.default_quota_limits())
+        amap_search = next(q for q in quotas if q["quota_bucket"] == "amap:search")
+        amap_lbs = next(q for q in quotas if q["quota_bucket"] == "amap:lbs")
+        assert amap_search["call_count"] == 0
+        assert amap_lbs["call_count"] == 0
+    finally:
+        await client.aclose()
+        await db.close()
+
+    # Case 2: task cancelled while waiting in token bucket must NOT charge quota
+    settings_key = _make_settings(tmp_path / "cancel", amap_qps_limit=2.0)
+    db2 = Database(settings_key.resolved_db_path)
+    await db2.init_db()
+    client2 = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw2 = AmapGateway(settings_key, db2, client=client2)
+        # Consume immediate slot so the next call has to sleep ~0.5s in token bucket.
+        await gw2._bucket.acquire(priority=0)
+
+        t_cancelled = asyncio.create_task(gw2.search_landmarks("杭州市", "取消排队", 5))
+        await asyncio.sleep(0.05)
+        t_cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t_cancelled
+
+        await asyncio.sleep(0.05)
+        quotas2 = await db2.get_quota_snapshot(limits=settings_key.default_quota_limits())
+        amap_search2 = next(q for q in quotas2 if q["quota_bucket"] == "amap:search")
+        assert amap_search2["call_count"] == 0
+    finally:
+        await client2.aclose()
+        await db2.close()
+
+
+@pytest.mark.asyncio
+async def test_amap_token_bucket_serves_foreground_priority_first() -> None:
+    from app.gateways.amap import AsyncTokenBucket
+
+    bucket = AsyncTokenBucket(rate=2.0)
+    order: list[str] = []
+
+    # Occupy the immediate token so queued callers wait for the next 0.5s ticks.
+    await bucket.acquire(priority=0)
+
+    async def waiter(label: str, prio: int) -> None:
+        await bucket.acquire(priority=prio)
+        order.append(label)
+
+    bg1 = asyncio.create_task(waiter("bg1", 1))
+    bg2 = asyncio.create_task(waiter("bg2", 1))
+    await asyncio.sleep(0.02)
+    fg = asyncio.create_task(waiter("fg", 0))
+
+    await asyncio.gather(bg1, bg2, fg)
+    assert order == ["fg", "bg1", "bg2"]
+
+
+@pytest.mark.asyncio
+async def test_amap_search_around_stale_fallback_on_quota_and_error(tmp_path: Path) -> None:
+    mode = "ok"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if mode == "ok":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "pois": [
+                        {
+                            "id": "B0AROUND1",
+                            "name": "老头儿油爆虾",
+                            "address": "江汉路",
+                            "adname": "滨江区",
+                            "location": "120.212100,30.208200",
+                            "typecode": "050100",
+                            "business": {"rating": "4.6", "cost": "75"},
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(500, json={"status": "0", "infocode": "10001"})
+
+    settings = _make_settings(tmp_path, amap_search_daily_limit=1, amap_search_monthly_limit=10)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = AmapGateway(settings, db, client=client)
+
+        fresh = await gw.search_around("杭州市", 30.2081, 120.2121, "050000", radius=1500)
+        assert len(fresh) == 1 and fresh[0]["poi_id"] == "B0AROUND1"
+
+        # Expire cache while quota is exhausted (1/1) -> stale fallback succeeds
+        past = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        async with db.immediate_transaction() as conn:
+            await conn.execute("UPDATE geo_search_cache SET expires_at = ?;", (past,))
+
+        stale_on_quota = await gw.search_around("杭州市", 30.2081, 120.2121, "050000", radius=1500)
+        assert len(stale_on_quota) == 1 and stale_on_quota[0]["poi_id"] == "B0AROUND1"
+
+        # Raise quota and trigger upstream 500 -> stale fallback still succeeds
+        gw.settings = _make_settings(tmp_path, amap_search_daily_limit=10, amap_search_monthly_limit=10)
+        mode = "fail"
+        stale_on_err = await gw.search_around("杭州市", 30.2081, 120.2121, "050000", radius=1500)
+        assert len(stale_on_err) == 1 and stale_on_err[0]["poi_id"] == "B0AROUND1"
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_qweather_city_agnostic_key_stale_caps_and_negative_city_cache(tmp_path: Path) -> None:
+    calls: list[tuple[str, dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, dict(request.url.params)))
+        if request.url.path == "/v7/weather/now":
+            return httpx.Response(
+                200,
+                json={
+                    "code": "200",
+                    "updateTime": "2026-12-30T12:00+08:00",
+                    "now": {"temp": "18", "text": "晴", "icon": "100", "windScale": "2", "precip": "0.0"},
+                },
+            )
+        if request.url.path == "/v7/minutely/5m":
+            return httpx.Response(
+                200,
+                json={"code": "200", "summary": "未来两小时无雨", "minutely": []},
+            )
+        if request.url.path.startswith("/weatheralert/v1/current/"):
+            return httpx.Response(200, json={"code": "200", "alerts": []})
+        if request.url.path == "/geo/v2/city/lookup":
+            return httpx.Response(200, json={"code": "404"})
+        return httpx.Response(404, json={"code": "404"})
+
+    settings = _make_settings(tmp_path, qweather_daily_limit=20, qweather_monthly_limit=20)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = QWeatherGateway(settings, db, client=client)
+
+        # 1. "福州市", "福州", and "" (GPS) at identical coords share the exact same geohash5 cache key
+        d1, m1, _ = await gw.get_now(26.0745, 119.2965, city="福州市")
+        d2, m2, _ = await gw.get_now(26.0745, 119.2965, city="福州")
+        d3, m3, _ = await gw.get_now(26.0745, 119.2965, city="")
+        assert d1 is not None and d2 is not None and d3 is not None
+        assert m1["cache_hit"] is False
+        assert m2["cache_hit"] is True
+        assert m3["cache_hit"] is True
+        assert sum(1 for p, _ in calls if p == "/v7/weather/now") == 1
+
+        # 2. Stale caps: MINUTELY_5M/ALERT capped at 2h; NOW capped at 24h
+        await gw.get_minutely_5m(26.0745, 119.2965, city="福州市")
+        await gw.get_alerts(26.0745, 119.2965, city="福州市")
+        # Expire everything by 3 hours -> MINUTELY_5M & ALERT rejected as too stale, NOW still accepted
+        three_h_ago = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+        async with db.immediate_transaction() as conn:
+            await conn.execute("UPDATE weather_cache SET expires_at = ?;", (three_h_ago,))
+        # Exhaust quota so gateway can only serve stale cache if within cap
+        gw.settings = _make_settings(tmp_path, qweather_daily_limit=1, qweather_monthly_limit=1)
+
+        now_stale, now_meta, now_deg = await gw.get_now(26.0745, 119.2965, city="福州市")
+        assert now_stale is not None and now_meta["is_stale"] is True
+        assert "STALE_CACHE_FALLBACK" in now_deg
+
+        min_stale, min_meta, _ = await gw.get_minutely_5m(26.0745, 119.2965, city="福州市")
+        assert min_stale is None and min_meta["is_stale"] is False
+
+        alert_stale, alert_meta, _ = await gw.get_alerts(26.0745, 119.2965, city="福州市")
+        assert alert_stale == [] and alert_meta["is_stale"] is False
+
+        # Expire NOW by 25 hours -> rejected beyond 24h stale cap
+        twenty_five_h_ago = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+        async with db.immediate_transaction() as conn:
+            await conn.execute("UPDATE weather_cache SET expires_at = ? WHERE endpoint_kind = 'NOW';", (twenty_five_h_ago,))
+        now_too_old, now_old_meta, _ = await gw.get_now(26.0745, 119.2965, city="福州市")
+        assert now_too_old is None and now_old_meta["is_stale"] is False
+
+        # 3. Unknown city negative cache (1h) prevents repeated upstream quota burn
+        gw.settings = _make_settings(tmp_path, qweather_daily_limit=20, qweather_monthly_limit=20)
+        geo_before = sum(1 for p, _ in calls if p == "/geo/v2/city/lookup")
+        c1, deg1 = await gw.lookup_city_center("不存在的星城")
+        assert c1 is None and "WEATHER_UNAVAILABLE_SKIPPED" in deg1
+        geo_after_first = sum(1 for p, _ in calls if p == "/geo/v2/city/lookup")
+        assert geo_after_first == geo_before + 1
+
+        c2, deg2 = await gw.lookup_city_center("不存在的星城")
+        assert c2 is None and "WEATHER_UNAVAILABLE_SKIPPED" in deg2
+        geo_after_second = sum(1 for p, _ in calls if p == "/geo/v2/city/lookup")
+        assert geo_after_second == geo_after_first
+
+        cached_neg = await db.get_geo_cache("city_center:不存在的星城", allow_stale=False)
+        assert cached_neg.hit is True
+        assert cached_neg.value == [{"not_found": True}]
+        assert 3500 <= cached_neg.ttl_seconds_remaining <= 3600
     finally:
         await client.aclose()
         await db.close()

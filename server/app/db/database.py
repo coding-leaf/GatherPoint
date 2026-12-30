@@ -1,9 +1,11 @@
-"""Business SQLite database layer (12 tables, WAL, atomic quota fuse, caches, geohash, singleflight)."""
+"""Business SQLite database layer (13 tables, WAL, RW split, atomic quota fuse, caches, geohash, singleflight)."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -12,6 +14,8 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import aiosqlite
+
+logger = logging.getLogger("gatherpoint.db")
 
 T = TypeVar("T")
 
@@ -44,9 +48,7 @@ CREATE TABLE IF NOT EXISTS party_sessions (
     updated_at              TEXT NOT NULL,
     expires_at              TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_sessions_share_code ON party_sessions(share_code);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON party_sessions(expires_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_organizer_token_hash ON party_sessions(organizer_token_hash);
 
 CREATE TABLE IF NOT EXISTS participant_expectations (
     id                      TEXT PRIMARY KEY,
@@ -98,6 +100,7 @@ CREATE TABLE IF NOT EXISTS cached_poi_profiles (
     ai_expires_at           TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_poi_city_group ON cached_poi_profiles(city, category_group);
+CREATE INDEX IF NOT EXISTS idx_poi_city_group_geo ON cached_poi_profiles(city, category_group, gcj02_lat, gcj02_lng);
 CREATE INDEX IF NOT EXISTS idx_poi_raw_expires ON cached_poi_profiles(raw_expires_at);
 
 CREATE TABLE IF NOT EXISTS generation_jobs (
@@ -118,6 +121,7 @@ CREATE TABLE IF NOT EXISTS generation_jobs (
     finished_at                   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_session_status ON generation_jobs(session_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON generation_jobs(status);
 
 CREATE TABLE IF NOT EXISTS recommendation_plans (
     plan_id                 TEXT PRIMARY KEY,
@@ -143,6 +147,8 @@ CREATE TABLE IF NOT EXISTS recommendation_plans (
     updated_at              TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_plans_session_job ON recommendation_plans(session_id, job_id, rank_order);
+CREATE INDEX IF NOT EXISTS idx_plans_dining_poi ON recommendation_plans(dining_poi_id);
+CREATE INDEX IF NOT EXISTS idx_plans_after_poi ON recommendation_plans(after_poi_id);
 
 -- =====================================================================
 -- 二、轻量协作表（1 张）
@@ -168,6 +174,7 @@ CREATE TABLE IF NOT EXISTS hub_grid_cache (
     updated_at              TEXT NOT NULL,
     expires_at              TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_hub_grid_expires ON hub_grid_cache(expires_at);
 
 CREATE TABLE IF NOT EXISTS geo_search_cache (
     cache_key               TEXT PRIMARY KEY,
@@ -175,6 +182,7 @@ CREATE TABLE IF NOT EXISTS geo_search_cache (
     updated_at              TEXT NOT NULL,
     expires_at              TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_geo_search_expires ON geo_search_cache(expires_at);
 
 CREATE TABLE IF NOT EXISTS commute_cache (
     cache_key               TEXT PRIMARY KEY,
@@ -186,6 +194,7 @@ CREATE TABLE IF NOT EXISTS commute_cache (
     updated_at              TEXT NOT NULL,
     expires_at              TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_commute_expires ON commute_cache(expires_at);
 
 CREATE TABLE IF NOT EXISTS weather_cache (
     cache_key               TEXT PRIMARY KEY,
@@ -203,6 +212,7 @@ CREATE TABLE IF NOT EXISTS nearby_cache (
     updated_at              TEXT NOT NULL,
     expires_at              TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_nearby_expires ON nearby_cache(expires_at);
 
 CREATE TABLE IF NOT EXISTS api_quota_usage (
     provider                TEXT NOT NULL,
@@ -251,8 +261,8 @@ def _ensure_utc8(now: datetime | None = None) -> datetime:
     if now is None:
         return datetime.now(BEIJING_TZ)
     if now.tzinfo is None:
-        return now.replace(tzinfo=timezone.utc)
-    return now
+        return now.replace(tzinfo=timezone.utc).astimezone(BEIJING_TZ)
+    return now.astimezone(BEIJING_TZ)
 
 
 def _to_iso(dt: datetime) -> str:
@@ -336,48 +346,47 @@ class CacheLookupResult:
 
 
 class SingleFlight:
-    """Coalesce concurrent async calls sharing the same cache/request key."""
+    """Coalesce concurrent async calls sharing the same cache/request key.
+
+    Runs the shared coroutine in a detached Task and shields every caller so
+    cancelling one waiter never cancels other callers sharing the same key.
+    """
 
     def __init__(self) -> None:
-        self._inflight: dict[str, asyncio.Future[Any]] = {}
+        self._inflight: dict[str, asyncio.Task[Any]] = {}
         self._guard = asyncio.Lock()
+
+    @staticmethod
+    def _consume_exception(task: asyncio.Task[Any]) -> None:
+        if not task.cancelled():
+            task.exception()
 
     async def do(self, key: str, coro_factory: Callable[[], Awaitable[T]]) -> T:
         async with self._guard:
-            existing = self._inflight.get(key)
-            if existing is not None:
-                is_owner = False
-                fut = existing
-            else:
-                fut = asyncio.get_running_loop().create_future()
-                self._inflight[key] = fut
-                is_owner = True
+            task = self._inflight.get(key)
+            if task is None or task.done():
+                async def _runner() -> T:
+                    try:
+                        return await coro_factory()
+                    finally:
+                        async with self._guard:
+                            if self._inflight.get(key) is task:
+                                self._inflight.pop(key, None)
 
-        if not is_owner:
-            return await asyncio.shield(fut)
+                task = asyncio.create_task(_runner())
+                self._inflight[key] = task
+                task.add_done_callback(self._consume_exception)
 
-        try:
-            result = await coro_factory()
-        except BaseException as exc:
-            if not fut.done():
-                fut.set_exception(exc)
-            raise
-        else:
-            if not fut.done():
-                fut.set_result(result)
-            return result
-        finally:
-            async with self._guard:
-                if self._inflight.get(key) is fut:
-                    self._inflight.pop(key, None)
+        return await asyncio.shield(task)
 
 
 class Database:
-    """Async SQLite manager for the 12-table GatherPoint business database."""
+    """Async SQLite manager for the 13-table GatherPoint business database with RW connection split."""
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self._conn: aiosqlite.Connection | None = None
+        self._read_conn: aiosqlite.Connection | None = None
         self._write_lock = asyncio.Lock()
 
     def _require_conn(self) -> aiosqlite.Connection:
@@ -385,38 +394,145 @@ class Database:
             raise RuntimeError("Database is not initialized; call init_db() first.")
         return self._conn
 
+    def _require_read_conn(self) -> aiosqlite.Connection:
+        if self._read_conn is None:
+            raise RuntimeError("Database read connection is not initialized; call init_db() first.")
+        return self._read_conn
+
     async def init_db(self) -> None:
-        """Open SQLite connection with WAL pragmas and create all 12 tables."""
+        """Open writer + read-only SQLite connections with WAL caps and create all 13 tables."""
         if self._conn is not None:
             return
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        is_memory = str(self.db_path) == ":memory:"
+        if not is_memory:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = await aiosqlite.connect(str(self.db_path), isolation_level=None)
         conn.row_factory = aiosqlite.Row
-        await conn.execute("PRAGMA journal_mode=WAL;")
-        await conn.execute("PRAGMA synchronous=NORMAL;")
-        await conn.execute("PRAGMA busy_timeout=5000;")
-        await conn.execute("PRAGMA foreign_keys=ON;")
-        await conn.executescript(BUSINESS_SCHEMA_DDL)
-        await conn.commit()
+        try:
+            await conn.execute("PRAGMA auto_vacuum=INCREMENTAL;")
+            await conn.execute("PRAGMA journal_mode=WAL;")
+            await conn.execute("PRAGMA synchronous=NORMAL;")
+            await conn.execute("PRAGMA busy_timeout=5000;")
+            await conn.execute("PRAGMA foreign_keys=ON;")
+            await conn.execute("PRAGMA wal_autocheckpoint=200;")
+            await conn.execute("PRAGMA journal_size_limit=2097152;")
+            await conn.execute("PRAGMA cache_size=-8000;")
+            await conn.execute("PRAGMA temp_store=MEMORY;")
+            await conn.executescript(BUSINESS_SCHEMA_DDL)
+            await conn.execute("DROP INDEX IF EXISTS idx_sessions_share_code;")
+            await conn.execute("DROP INDEX IF EXISTS idx_sessions_organizer_token_hash;")
+            await self._ensure_one_active_job_index(conn)
+            await conn.commit()
+
+            if is_memory:
+                read_conn = conn
+            else:
+                ro_uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
+                read_conn = await aiosqlite.connect(ro_uri, uri=True, isolation_level=None)
+                read_conn.row_factory = aiosqlite.Row
+                try:
+                    await read_conn.execute("PRAGMA query_only=ON;")
+                    await read_conn.execute("PRAGMA foreign_keys=ON;")
+                    await read_conn.execute("PRAGMA busy_timeout=5000;")
+                    await read_conn.execute("PRAGMA cache_size=-4000;")
+                    await read_conn.execute("PRAGMA temp_store=MEMORY;")
+                except BaseException:
+                    await read_conn.close()
+                    raise
+        except BaseException:
+            await conn.close()
+            raise
+
         self._conn = conn
+        self._read_conn = read_conn
+
+    @staticmethod
+    async def _ensure_one_active_job_index(conn: aiosqlite.Connection) -> None:
+        """Deduplicate legacy active generation jobs per session before creating the unique partial index."""
+        now_iso = _to_iso(_ensure_utc8())
+        error_payload = json.dumps(
+            {
+                "code": "INTERNAL_ERROR",
+                "message": "服务升级清理重复进行中任务，请重新发起。",
+                "retryable": True,
+            },
+            ensure_ascii=False,
+        )
+        await conn.execute(
+            """
+            UPDATE generation_jobs
+               SET status = 'FAILED',
+                   stage = 'DONE',
+                   error_payload_json = ?,
+                   updated_at = ?,
+                   finished_at = ?
+             WHERE status IN ('QUEUED', 'RUNNING')
+               AND EXISTS (
+                   SELECT 1
+                     FROM generation_jobs AS newer
+                    WHERE newer.session_id = generation_jobs.session_id
+                      AND newer.status IN ('QUEUED', 'RUNNING')
+                      AND (
+                          newer.created_at > generation_jobs.created_at
+                          OR (
+                              newer.created_at = generation_jobs.created_at
+                              AND newer.rowid > generation_jobs.rowid
+                          )
+                      )
+               );
+            """,
+            (error_payload, now_iso, now_iso),
+        )
+        await conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_one_active_per_session
+                ON generation_jobs(session_id)
+                WHERE status IN ('QUEUED', 'RUNNING');
+            """
+        )
 
     async def close(self) -> None:
-        """Close the SQLite connection."""
-        if self._conn is not None:
-            await self._conn.close()
-            self._conn = None
+        """Optimize/checkpoint and close both read-only and writer SQLite connections."""
+        read_conn = self._read_conn
+        writer_conn = self._conn
+        self._read_conn = None
+        self._conn = None
+        if read_conn is not None and read_conn is not writer_conn:
+            try:
+                await read_conn.close()
+            except Exception:
+                logger.warning("Failed to close read-only SQLite connection", exc_info=True)
+        if writer_conn is not None:
+            try:
+                await writer_conn.execute("PRAGMA optimize;")
+                await writer_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            except Exception:
+                logger.warning("SQLite optimize/checkpoint on close failed", exc_info=True)
+            try:
+                await writer_conn.close()
+            except Exception:
+                logger.warning("Failed to close writer SQLite connection", exc_info=True)
 
     async def is_wal_enabled(self) -> bool:
-        """Return True if the active connection is in WAL journal mode."""
-        conn = self._require_conn()
+        """Return True if the active database is in WAL journal mode."""
+        conn = self._require_read_conn()
         async with conn.execute("PRAGMA journal_mode;") as cursor:
             row = await cursor.fetchone()
         return bool(row and str(row[0]).lower() == "wal")
 
     @asynccontextmanager
     async def connection(self) -> AsyncIterator[aiosqlite.Connection]:
-        """Yield the active SQLite connection (for read queries / health checks)."""
-        yield self._require_conn()
+        """Yield the dedicated read-only SQLite connection (never interleaves with writer tx)."""
+        yield self._require_read_conn()
+
+    @staticmethod
+    async def _safe_rollback(conn: aiosqlite.Connection) -> None:
+        """Rollback an active transaction safely; ignore 'no transaction is active'."""
+        try:
+            await conn.execute("ROLLBACK;")
+        except (sqlite3.OperationalError, aiosqlite.OperationalError) as exc:
+            if "no transaction is active" not in str(exc).lower():
+                raise
 
     @asynccontextmanager
     async def immediate_transaction(self) -> AsyncIterator[aiosqlite.Connection]:
@@ -427,7 +543,7 @@ class Database:
             try:
                 yield conn
             except BaseException:
-                await conn.execute("ROLLBACK;")
+                await asyncio.shield(self._safe_rollback(conn))
                 raise
             else:
                 await conn.execute("COMMIT;")
@@ -457,6 +573,55 @@ class Database:
                 (error_payload, now_iso, now_iso),
             )
             return cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else 0
+
+    async def purge_expired_data(
+        self,
+        now: datetime | None = None,
+        *,
+        cache_stale_grace_days: int = 7,
+        session_grace_days: int = 30,
+    ) -> dict[str, int]:
+        """Delete long-expired cache/session rows, then run passive WAL checkpoint & incremental vacuum."""
+        ts = _ensure_utc8(now)
+        cache_cutoff_iso = _to_iso(ts - timedelta(days=cache_stale_grace_days))
+        session_cutoff_iso = _to_iso(ts - timedelta(days=session_grace_days))
+        cache_tables = (
+            "geo_search_cache",
+            "hub_grid_cache",
+            "commute_cache",
+            "weather_cache",
+            "nearby_cache",
+        )
+        counts: dict[str, int] = {}
+
+        conn = self._require_conn()
+        async with self._write_lock:
+            await conn.execute("BEGIN IMMEDIATE;")
+            try:
+                for table in cache_tables:
+                    cursor = await conn.execute(
+                        f"DELETE FROM {table} WHERE julianday(expires_at) <= julianday(?);",
+                        (cache_cutoff_iso,),
+                    )
+                    counts[table] = cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else 0
+
+                cursor = await conn.execute(
+                    "DELETE FROM party_sessions WHERE julianday(expires_at) <= julianday(?);",
+                    (session_cutoff_iso,),
+                )
+                counts["party_sessions"] = cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else 0
+                await conn.execute("COMMIT;")
+            except BaseException:
+                await asyncio.shield(self._safe_rollback(conn))
+                raise
+
+            try:
+                await conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+                await conn.execute("PRAGMA incremental_vacuum(200);")
+            except Exception:
+                logger.warning("SQLite maintenance checkpoint/vacuum failed", exc_info=True)
+
+        return counts
 
     # ------------------------------------------------------------------
     # Atomic daily + monthly API quota fuse
@@ -594,7 +759,7 @@ class Database:
         else:
             effective_limits = dict(limits)
 
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             """
             SELECT provider, quota_bucket, period_type, call_count, hard_limit
@@ -681,7 +846,7 @@ class Database:
         allow_stale: bool = False,
         now: datetime | None = None,
     ) -> CacheLookupResult:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             "SELECT results_json, updated_at, expires_at FROM geo_search_cache WHERE cache_key = ?;",
             (cache_key,),
@@ -722,7 +887,7 @@ class Database:
         allow_stale: bool = False,
         now: datetime | None = None,
     ) -> CacheLookupResult:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             "SELECT snapshot_json, updated_at, expires_at FROM weather_cache WHERE cache_key = ?;",
             (cache_key,),
@@ -765,7 +930,7 @@ class Database:
         allow_stale: bool = False,
         now: datetime | None = None,
     ) -> CacheLookupResult:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             """
             SELECT commute_mode, duration_seconds, distance_meters,
@@ -848,6 +1013,54 @@ class Database:
             )
         return updated_at, expires_at
 
+    async def set_commute_cache_batch(
+        self,
+        entries: list[dict[str, Any]],
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        """Upsert multiple commute_cache entries inside a single immediate transaction."""
+        if not entries:
+            return
+        ts = _ensure_utc8(now)
+        updated_at = _to_iso(ts)
+        rows = []
+        for item in entries:
+            ttl_seconds = int(item.get("ttl_seconds", 7 * 86400))
+            expires_at = _to_iso(ts + timedelta(seconds=ttl_seconds))
+            summary = item.get("summary")
+            summary_json = json.dumps(summary, ensure_ascii=False) if summary is not None else None
+            rows.append(
+                (
+                    str(item["cache_key"]),
+                    str(item["commute_mode"]),
+                    int(item["duration_seconds"]),
+                    int(item["distance_meters"]),
+                    item.get("estimate_cost_yuan"),
+                    summary_json,
+                    updated_at,
+                    expires_at,
+                )
+            )
+        async with self.immediate_transaction() as conn:
+            await conn.executemany(
+                """
+                INSERT INTO commute_cache (
+                    cache_key, commute_mode, duration_seconds, distance_meters,
+                    estimate_cost_yuan, summary_json, updated_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    commute_mode = excluded.commute_mode,
+                    duration_seconds = excluded.duration_seconds,
+                    distance_meters = excluded.distance_meters,
+                    estimate_cost_yuan = excluded.estimate_cost_yuan,
+                    summary_json = excluded.summary_json,
+                    updated_at = excluded.updated_at,
+                    expires_at = excluded.expires_at;
+                """,
+                rows,
+            )
+
     async def get_nearby_cache(
         self,
         cache_key: str,
@@ -855,7 +1068,7 @@ class Database:
         allow_stale: bool = False,
         now: datetime | None = None,
     ) -> CacheLookupResult:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             "SELECT items_json, updated_at, expires_at FROM nearby_cache WHERE cache_key = ?;",
             (cache_key,),
@@ -898,7 +1111,7 @@ class Database:
         allow_stale: bool = False,
         now: datetime | None = None,
     ) -> CacheLookupResult:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             "SELECT poi_ids_json, updated_at, expires_at FROM hub_grid_cache WHERE cache_key = ?;",
             (cache_key,),
@@ -937,7 +1150,7 @@ class Database:
     # ------------------------------------------------------------------
 
     async def find_session_by_organizer_token_hash(self, token_hash: str) -> dict[str, Any] | None:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             "SELECT * FROM party_sessions WHERE organizer_token_hash = ? LIMIT 1;",
             (token_hash,),
@@ -946,7 +1159,7 @@ class Database:
         return dict(row) if row is not None else None
 
     async def find_session_by_share_code(self, share_code: str) -> dict[str, Any] | None:
-        conn = self._require_conn()
+        conn = self._require_read_conn()
         async with conn.execute(
             "SELECT * FROM party_sessions WHERE share_code = ? LIMIT 1;",
             (share_code,),

@@ -926,8 +926,9 @@ async def analyze_chat_screenshot(
         user_prompt=f"{city_hint}\n请提取群聊截图中的聚会参与者草案、标题与时间提示。",
         image_bytes=image_bytes,
         mime_type=mime_type,
-        timeout=25.0,
+        timeout=35.0,
         temperature=0.1,
+        max_tokens=16384,
     )
     if not isinstance(parsed, dict):
         return ParseChatImageResponse(
@@ -1030,8 +1031,9 @@ async def analyze_menu_image(
         user_prompt=user_prompt,
         image_bytes=image_bytes,
         mime_type=mime_type,
-        timeout=25.0,
+        timeout=35.0,
         temperature=0.1,
+        max_tokens=16384,
     )
     if not isinstance(parsed, dict):
         waiter_card = _build_waiter_card(clamped_guests, dedup_tags, [])

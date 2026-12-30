@@ -30,3 +30,6 @@
 | 2026-12-30 | native-map-navigation | native-map-navigation | [plan.md](2026-12-30-native-map-navigation/plan.md) |
 | 2026-12-30 | ui-compact-polish | ui-compact-polish | [plan.md](2026-12-30-ui-compact-polish/plan.md) |
 | 2026-12-30 | ai-assistant-redesign | ai-assistant-redesign | [plan.md](2026-12-30-ai-assistant-redesign/plan.md) |
+| 2026-12-30 | plan-timeout-and-progress-ux | plan-timeout-and-progress-ux | [plan.md](2026-12-30-plan-timeout-and-progress-ux/plan.md) |
+| 2026-12-30 | server-sqlite-streaming-and-timeouts | server-sqlite-streaming-and-timeouts | [plan.md](2026-12-30-server-sqlite-streaming-and-timeouts/plan.md) |
+| 2026-12-30 | prod-2c2g-ops-and-polling-polish | prod-2c2g-ops-and-polling-polish | [plan.md](2026-12-30-prod-2c2g-ops-and-polling-polish/plan.md) |

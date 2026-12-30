@@ -753,3 +753,222 @@ def test_openapi_slice_1b_has_19_ops_zero_nullable_zero_votes(tmp_path: Path) ->
         "getAfterPartySuggestions",
     }
     assert expected_ops.issubset(op_ids), f"Missing Slice 1B ops: {sorted(expected_ops - op_ids)}"
+
+
+def test_polling_weak_etag_304_and_state_mutation(tmp_path: Path) -> None:
+    recorded_urls: list[str] = []
+    settings = _make_settings(tmp_path)
+    async_client = httpx.AsyncClient(transport=_mock_transport(recorded_urls))
+    app = create_app(settings, http_client=async_client)
+
+    with TestClient(app) as client:
+        created = _create_session(client, mode="COMBO", hours_ahead=24)
+        session_id = created["session"]["session_id"]
+        share_code = created["session"]["share_code"]
+        headers = {"X-Organizer-Token": created["organizer_token"]}
+
+        # 1. GET /sessions/{id}: initial 200 with weak ETag -> matching If-None-Match returns 304
+        r_sess_1 = client.get(f"/api/v1/sessions/{session_id}", headers=headers)
+        assert r_sess_1.status_code == 200
+        etag_sess_1 = r_sess_1.headers.get("etag")
+        assert etag_sess_1 is not None and etag_sess_1.startswith('W/"') and etag_sess_1.endswith('"')
+
+        r_sess_304 = client.get(
+            f"/api/v1/sessions/{session_id}",
+            headers={**headers, "If-None-Match": etag_sess_1},
+        )
+        assert r_sess_304.status_code == 304
+        assert r_sess_304.content == b""
+        assert r_sess_304.headers.get("etag") == etag_sess_1
+
+        # Comma-separated strong tag & wildcard both match weak ETag
+        strong_tag = etag_sess_1[2:]
+        r_sess_304_list = client.get(
+            f"/api/v1/sessions/{session_id}",
+            headers={**headers, "If-None-Match": f'"unrelated-tag", {strong_tag}'},
+        )
+        assert r_sess_304_list.status_code == 304
+
+        r_sess_304_star = client.get(
+            f"/api/v1/sessions/{session_id}",
+            headers={**headers, "If-None-Match": "*"},
+        )
+        assert r_sess_304_star.status_code == 304
+
+        # 2. GET /public/sessions/{code}: initial 200 with weak ETag -> matching returns 304
+        r_pub_1 = client.get(f"/api/v1/public/sessions/{share_code}")
+        assert r_pub_1.status_code == 200
+        etag_pub_1 = r_pub_1.headers.get("etag")
+        assert etag_pub_1 is not None and etag_pub_1.startswith('W/"')
+
+        r_pub_304 = client.get(
+            f"/api/v1/public/sessions/{share_code}",
+            headers={"If-None-Match": etag_pub_1},
+        )
+        assert r_pub_304.status_code == 304
+        assert r_pub_304.content == b""
+        assert r_pub_304.headers.get("etag") == etag_pub_1
+
+        # 3. Mutate session state (add participants) -> both endpoints return 200 with NEW ETags
+        r_batch = client.post(
+            f"/api/v1/sessions/{session_id}/participants/batch",
+            headers=headers,
+            json={"participants": [_participant_payload(1), _participant_payload(2), _participant_payload(3)]},
+        )
+        assert r_batch.status_code == 201
+
+        r_sess_2 = client.get(
+            f"/api/v1/sessions/{session_id}",
+            headers={**headers, "If-None-Match": etag_sess_1},
+        )
+        assert r_sess_2.status_code == 200
+        etag_sess_2 = r_sess_2.headers.get("etag")
+        assert etag_sess_2 is not None and etag_sess_2 != etag_sess_1
+
+        r_pub_2 = client.get(
+            f"/api/v1/public/sessions/{share_code}",
+            headers={"If-None-Match": etag_pub_1},
+        )
+        assert r_pub_2.status_code == 200
+        etag_pub_2 = r_pub_2.headers.get("etag")
+        assert etag_pub_2 is not None and etag_pub_2 != etag_pub_1
+
+        # 4. GET /sessions/{id}/jobs/{job_id}: 200 -> 304 -> mismatched returns 200
+        gen = client.post(f"/api/v1/sessions/{session_id}/generate", headers=headers, json={})
+        assert gen.status_code == 202
+        job_id = gen.json()["job_id"]
+        _poll_job_until_done(client, session_id, job_id, headers)
+
+        r_job_1 = client.get(f"/api/v1/sessions/{session_id}/jobs/{job_id}", headers=headers)
+        assert r_job_1.status_code == 200
+        etag_job_1 = r_job_1.headers.get("etag")
+        assert etag_job_1 is not None and etag_job_1.startswith('W/"')
+
+        r_job_304 = client.get(
+            f"/api/v1/sessions/{session_id}/jobs/{job_id}",
+            headers={**headers, "If-None-Match": etag_job_1},
+        )
+        assert r_job_304.status_code == 304
+        assert r_job_304.content == b""
+        assert r_job_304.headers.get("etag") == etag_job_1
+
+        r_job_miss = client.get(
+            f"/api/v1/sessions/{session_id}/jobs/{job_id}",
+            headers={**headers, "If-None-Match": 'W/"0000000000000000"'},
+        )
+        assert r_job_miss.status_code == 200
+        assert r_job_miss.headers.get("etag") == etag_job_1
+
+
+def test_input_validation_hygiene_whitespace_and_exclude_caps(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    app = create_app(settings)
+
+    with TestClient(app) as client:
+        target = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+
+        # Whitespace-only CreateSessionRequest.title / city -> 422
+        assert (
+            client.post(
+                "/api/v1/sessions",
+                json={"title": "   ", "city": "杭州市", "target_time": target, "time_slot": "DINNER", "mode": "COMBO"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/sessions",
+                json={"title": "周五聚会", "city": "   ", "target_time": target, "time_slot": "DINNER", "mode": "COMBO"},
+            ).status_code
+            == 422
+        )
+
+        # Valid session for subsequent checks
+        created = _create_session(client)
+        session_id = created["session"]["session_id"]
+        share_code = created["session"]["share_code"]
+        headers = {"X-Organizer-Token": created["organizer_token"]}
+
+        # Whitespace-only ParticipantUpsertRequest.nickname / origin_name -> 422
+        assert (
+            client.post(
+                f"/api/v1/sessions/{session_id}/participants",
+                headers=headers,
+                json=_participant_payload(1, nickname="   "),
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                f"/api/v1/sessions/{session_id}/participants",
+                headers=headers,
+                json=_participant_payload(1, origin_name=" \t "),
+            ).status_code
+            == 422
+        )
+
+        # Whitespace-only PublicParticipantSubmitRequest.nickname / origin_name -> 422
+        pub_bad_nick = _participant_payload(1, nickname="   ")
+        pub_bad_nick.pop("is_active")
+        pub_bad_nick.pop("source")
+        assert (
+            client.post(
+                f"/api/v1/public/sessions/{share_code}/participants",
+                headers={"Idempotency-Key": "ws-test-key-0001"},
+                json=pub_bad_nick,
+            ).status_code
+            == 422
+        )
+        pub_bad_orig = _participant_payload(1, origin_name="   ")
+        pub_bad_orig.pop("is_active")
+        pub_bad_orig.pop("source")
+        assert (
+            client.post(
+                f"/api/v1/public/sessions/{share_code}/participants",
+                headers={"Idempotency-Key": "ws-test-key-0002"},
+                json=pub_bad_orig,
+            ).status_code
+            == 422
+        )
+
+        # Whitespace-only CheckinUpsertRequest.nickname -> 422
+        assert (
+            client.put(
+                f"/api/v1/public/sessions/{share_code}/checkin",
+                headers={"Idempotency-Key": "ws-checkin-0001"},
+                json={"nickname": "   ", "status": "ON_THE_WAY"},
+            ).status_code
+            == 422
+        )
+
+        # Whitespace-only ParseChatRequest.raw_text -> 422
+        assert (
+            client.post(
+                f"/api/v1/sessions/{session_id}/parse-chat",
+                headers=headers,
+                json={"raw_text": "        "},
+            ).status_code
+            == 422
+        )
+
+        # Whitespace-only GeoSearchRequest.city / keyword -> 422
+        assert client.post("/api/v1/geo/search", headers=headers, json={"city": "   ", "keyword": "西湖"}).status_code == 422
+        assert client.post("/api/v1/geo/search", headers=headers, json={"city": "杭州市", "keyword": "   "}).status_code == 422
+
+        # Oversized SwapPlanRequest.exclude_poi_ids (>100 items or >64 chars) -> 422
+        assert (
+            client.post(
+                f"/api/v1/sessions/{session_id}/plans/plan_dummy_01/swap",
+                headers=headers,
+                json={"target": "DINING", "exclude_poi_ids": [f"P{i}" for i in range(101)]},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                f"/api/v1/sessions/{session_id}/plans/plan_dummy_01/swap",
+                headers=headers,
+                json={"target": "DINING", "exclude_poi_ids": ["P" * 65]},
+            ).status_code
+            == 422
+        )

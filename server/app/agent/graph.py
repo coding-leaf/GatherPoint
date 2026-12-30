@@ -1,9 +1,10 @@
 """LangGraph-backed AI assistant service with 4-layer prefix-cache-friendly ReAct engine.
 
 Safety invariants:
-- ``AsyncSqliteSaver`` shares ``CheckpointStore``'s single ``aiosqlite`` connection and
-  ``_write_lock`` (no re-entrant lock calls; ``delete_thread_for_device`` atomically deletes
-  all thread & checkpoint rows in one transaction).
+- ``StateGraph`` compiles statelessly without ``AsyncSqliteSaver``; conversation memory lives
+  solely in ``CheckpointStore`` (``assistant_threads`` / ``assistant_messages``) to avoid dead
+  WAL write amplification (``delete_thread_for_device`` and ``purge_expired_threads`` retain
+  backward-compatible cleanup of legacy ``checkpoints`` / ``writes`` tables).
 - Raw image bytes and base64 data URLs NEVER enter LangGraph state or SQLite checkpoints;
   per-request transient image data stays strictly in ``_TurnRuntime`` (ContextVar) and is
   cleaned up only AFTER ``graph_task`` has exited.
@@ -26,7 +27,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, TypedDict
 from uuid import uuid4
 
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 
 from app.agent.tools import (
@@ -88,6 +88,8 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 MAX_READONLY_TOOL_ROUNDS = 2
 MAX_SEARCH_PLACES_PER_TURN = 2
 _CHAT_TIMEOUT_SECONDS = 45.0
+_SSE_KEEPALIVE_INTERVAL_SECONDS = 12.0
+_TOOL_TIMEOUT_SECONDS = 10.0
 _MODEL_CONTEXT_SAFETY_CEILING = 64000
 _MAX_POI_ANCHOR_TOKENS = 100
 
@@ -376,6 +378,7 @@ class _TurnRuntime:
     weather_summary: str = ""
     commute_summary: str = ""
     llm_failed: bool = False
+    turn_deadline: float = 0.0
 
     def add_degradation(self, code: DegradationCode) -> None:
         if code not in self.degradations:
@@ -411,34 +414,27 @@ class AssistantService:
 
         self.image_semaphore = asyncio.Semaphore(2)
         self._chat_semaphore = asyncio.Semaphore(3)
-        self._saver: AsyncSqliteSaver | None = None
+        self._active_tasks: set[asyncio.Task[Any]] = set()
         self._graph: Any | None = None
 
     async def init(self) -> None:
-        """Bind AsyncSqliteSaver to CheckpointStore's single connection + shared lock."""
+        """Initialize CheckpointStore and compile stateless LangGraph workflow."""
         if self._graph is not None:
             return
         await self.checkpoint_store.init_db()
-        conn, shared_lock = self.checkpoint_store.get_shared_connection_and_lock()
-        if not hasattr(conn, "is_alive"):
-            # Compat shim: aiosqlite 0.22+ removed Connection.is_alive(), which
-            # langgraph-checkpoint-sqlite 2.0.11 still calls inside AsyncSqliteSaver.setup().
-            conn.is_alive = lambda: bool(  # type: ignore[attr-defined]
-                getattr(conn, "_running", False) and getattr(conn, "_connection", None) is not None
-            )
-        saver = AsyncSqliteSaver(conn)
-        # Share the exact same asyncio.Lock so CheckpointStore and AsyncSqliteSaver never interleave.
-        saver.lock = shared_lock
-        await saver.setup()
-        self._saver = saver
-        self._graph = self._build_graph(saver)
+        self._graph = self._build_graph()
 
     async def close(self) -> None:
-        """Release graph/saver refs (the shared SQLite connection is owned by CheckpointStore)."""
+        """Cancel and await active SSE graph tasks cleanly on shutdown."""
+        tasks = list(self._active_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._active_tasks.clear()
         self._graph = None
-        self._saver = None
 
-    def _build_graph(self, checkpointer: AsyncSqliteSaver) -> Any:
+    def _build_graph(self) -> Any:
         workflow = StateGraph(AssistantState)
         workflow.add_node("prepare_turn", self._node_prepare_turn)
         workflow.add_node("call_model", self._node_call_model)
@@ -467,7 +463,7 @@ class AssistantService:
         )
         workflow.add_edge("emit_draft_terminal", "finalize_turn")
         workflow.add_edge("finalize_turn", END)
-        return workflow.compile(checkpointer=checkpointer)
+        return workflow.compile()
 
     async def _emit(self, event_name: str, data: Any) -> None:
         ctx = _TURN_CTX.get()
@@ -632,18 +628,27 @@ class AssistantService:
         """
         tool_calls: list[dict[str, Any]] = []
         finish_reason: str | None = None
+        usage: dict[str, Any] | None = None
+        error_reason: str | None = None
         had_error = False
+        saw_done = False
         stream_live = tool_choice == "none"
         buffered_chunks: list[str] = []
         emitted_this_round = False
+        t0 = time.monotonic()
+        ctx = _TURN_CTX.get()
+        llm_timeout = 25.0
+        if ctx is not None and ctx.turn_deadline > 0:
+            remaining = ctx.turn_deadline - t0
+            llm_timeout = min(25.0, max(1.0, remaining))
 
         async for ev in self.deepseek.stream_chat_with_tools(
             messages=messages,
             tools=list(OPENAI_ASSISTANT_TOOLS),
             has_image=has_image,
-            timeout=25.0,
+            timeout=llm_timeout,
             temperature=0.2,
-            max_tokens=1024,
+            max_tokens=8192,
             tool_choice=tool_choice,
         ):
             if ev.type == "text_delta":
@@ -656,15 +661,62 @@ class AssistantService:
                 tool_calls = list(ev.tool_calls)
                 if ev.finish_reason:
                     finish_reason = ev.finish_reason
+                if isinstance(ev.usage, dict):
+                    usage = ev.usage
             elif ev.type == "done":
+                saw_done = True
                 if ev.finish_reason:
                     finish_reason = ev.finish_reason
+                if isinstance(ev.usage, dict):
+                    usage = ev.usage
             elif ev.type == "error":
                 had_error = True
+                error_reason = ev.error
                 if ev.finish_reason:
                     finish_reason = ev.finish_reason
+                if isinstance(ev.usage, dict):
+                    usage = ev.usage
                 logger.warning("DeepSeek stream event error=%s", ev.error)
                 break
+
+        elapsed_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
+        prompt_tokens = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+        completion_tokens = usage.get("completion_tokens") if isinstance(usage, dict) else None
+        total_tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
+
+        if tool_calls and not saw_done and not had_error:
+            logger.warning(
+                "DeepSeek stream ended before done with tool_calls; discarding partial calls elapsed_ms=%d finish_reason=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s",
+                elapsed_ms,
+                finish_reason,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+            )
+            tool_calls = []
+            had_error = True
+            error_reason = "incomplete_tool_call_stream"
+        elif had_error or finish_reason == "length":
+            logger.warning(
+                "DeepSeek LLM round finished with warning elapsed_ms=%d finish_reason=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s tool_calls=%d reason=%s",
+                elapsed_ms,
+                finish_reason,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+                len(tool_calls),
+                error_reason or "truncated",
+            )
+        else:
+            logger.info(
+                "DeepSeek LLM round complete elapsed_ms=%d finish_reason=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s tool_calls=%d",
+                elapsed_ms,
+                finish_reason,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+                len(tool_calls),
+            )
 
         # Flush buffered text ONLY when confirmed as a non-error, non-tool-call turn.
         if not stream_live and not had_error and not tool_calls and buffered_chunks:
@@ -879,7 +931,10 @@ class AssistantService:
                 raw_lng = parsed_args.get("lng")
                 lat_val = float(raw_lat) if isinstance(raw_lat, (int, float)) else (default_lat if city == default_city else None)
                 lng_val = float(raw_lng) if isinstance(raw_lng, (int, float)) else (default_lng if city == default_city else None)
-                w_res, degs = await tool_fetch_weather(self.qweather, city, lat_val, lng_val)
+                w_res, degs = await asyncio.wait_for(
+                    tool_fetch_weather(self.qweather, city, lat_val, lng_val),
+                    timeout=_TOOL_TIMEOUT_SECONDS,
+                )
                 summary = str(w_res.get("summary") or "天气核查完成")[:120]
                 if ctx is not None and w_res.get("summary"):
                     ctx.weather_summary = str(w_res["summary"])
@@ -905,17 +960,20 @@ class AssistantService:
                 # Only use device GPS when searching default city without an explicit anchor landmark.
                 use_lat = default_lat if (not anchor_place and city == default_city) else None
                 use_lng = default_lng if (not anchor_place and city == default_city) else None
-                pois, degs = await tool_search_real_pois(
-                    self.amap,
-                    city,
-                    keyword,
-                    use_lat,
-                    use_lng,
-                    limit=limit,
-                    anchor_place=anchor_place,
-                    category=category,
-                    indoor_only=indoor_only,
-                    budget_max=budget_max,
+                pois, degs = await asyncio.wait_for(
+                    tool_search_real_pois(
+                        self.amap,
+                        city,
+                        keyword,
+                        use_lat,
+                        use_lng,
+                        limit=limit,
+                        anchor_place=anchor_place,
+                        category=category,
+                        indoor_only=indoor_only,
+                        budget_max=budget_max,
+                    ),
+                    timeout=_TOOL_TIMEOUT_SECONDS,
                 )
                 if ctx is not None:
                     existing_ids = {p.poi_id for p in ctx.poi_cards}
@@ -953,13 +1011,16 @@ class AssistantService:
                 if origin_pt is None and origin_place is None and city == default_city and default_lat is not None and default_lng is not None:
                     origin_pt = (default_lat, default_lng)
 
-                c_res, degs = await tool_compare_commute(
-                    self.amap,
-                    city,
-                    origin=origin_pt,
-                    destination=dest_pt,
-                    origin_place=origin_place,
-                    dest_place=dest_place,
+                c_res, degs = await asyncio.wait_for(
+                    tool_compare_commute(
+                        self.amap,
+                        city,
+                        origin=origin_pt,
+                        destination=dest_pt,
+                        origin_place=origin_place,
+                        dest_place=dest_place,
+                    ),
+                    timeout=_TOOL_TIMEOUT_SECONDS,
                 )
                 summary = str(c_res.get("summary") or "路线比对完成")[:120]
                 if ctx is not None and c_res.get("summary"):
@@ -972,6 +1033,11 @@ class AssistantService:
                 }
                 if degs:
                     status = "degraded"
+        except asyncio.TimeoutError:
+            logger.warning("Read-only tool %s failed reason=tool_timeout", tool_name)
+            status = "degraded"
+            summary = "查询超时，已跳过"
+            payload = {"ok": False, "degraded": True, "error": "tool_timeout"}
         except Exception as exc:
             logger.warning("Read-only tool %s failed error=%s", tool_name, type(exc).__name__)
             status = "error"
@@ -1086,9 +1152,8 @@ class AssistantService:
 
         participants: list[ParticipantDraft] = _sanitize_llm_drafts(args.get("participants"))
 
-        # Best-effort same-city geocoding for participant origin_text via cached search_landmarks.
-        enriched: list[ParticipantDraft] = []
-        for p in participants[:8]:
+        # Best-effort concurrent same-city geocoding for participant origin_text via cached search_landmarks.
+        async def _geocode_participant(p: ParticipantDraft) -> ParticipantDraft:
             if p.origin_gcj02_lat is None and p.origin_text:
                 try:
                     cands, _meta, _deg = await self.amap.search_landmarks(
@@ -1101,7 +1166,7 @@ class AssistantService:
                         lat_v = top.get("gcj02_lat")
                         lng_v = top.get("gcj02_lng")
                         if isinstance(lat_v, (int, float)) and isinstance(lng_v, (int, float)):
-                            p = p.model_copy(
+                            return p.model_copy(
                                 update={
                                     "origin_name": str(top.get("name") or p.origin_text),
                                     "origin_gcj02_lat": float(lat_v),
@@ -1111,7 +1176,9 @@ class AssistantService:
                             )
                 except GatewayError:
                     pass
-            enriched.append(p)
+            return p
+
+        enriched = list(await asyncio.gather(*(_geocode_participant(p) for p in participants[:8])))
 
         draft_card = build_session_draft_card(
             city=draft_city,
@@ -1211,12 +1278,15 @@ class AssistantService:
         image_bytes: bytearray | None = None,
         image_mime: str | None = None,
         preacquired_image_semaphore: bool = False,
+        preacquired_chat_semaphore: bool = False,
+        image_permit_held: list[bool] | None = None,
+        chat_permit_held: list[bool] | None = None,
     ) -> AsyncIterator[str]:
         """Yield SSE frames for a LangGraph-backed 4-layer ReAct assistant turn.
 
-        When ``preacquired_image_semaphore=True``, caller transfers ownership of the
-        already-acquired ``image_semaphore`` permit; this generator guarantees release
-        in ``finally`` on every exit path including client disconnect / ``CancelledError``.
+        When ``preacquired_image_semaphore=True`` (or ``image_permit_held`` is supplied),
+        caller transfers ownership of the acquired permit; release is guarded by a single-shot
+        boolean flag so early disconnects or cancellation never leak or double-release.
         """
         resolved_thread_id = (thread_id or "").strip() or f"thr_{uuid4().hex}"
         has_image = bool(image_bytes is not None and len(image_bytes) > 0 and image_mime)
@@ -1228,8 +1298,16 @@ class AssistantService:
             image_mime=image_mime,
         )
 
-        acquired_chat = False
-        acquired_img = bool(preacquired_image_semaphore)
+        chat_held = (
+            chat_permit_held
+            if chat_permit_held is not None
+            else [bool(preacquired_chat_semaphore)]
+        )
+        img_held = (
+            image_permit_held
+            if image_permit_held is not None
+            else [bool(preacquired_image_semaphore)]
+        )
         token = None
         graph_task: asyncio.Task[dict[str, Any]] | None = None
         try:
@@ -1249,11 +1327,12 @@ class AssistantService:
                 )
             )
 
-            await self._chat_semaphore.acquire()
-            acquired_chat = True
-            if has_image and not acquired_img:
+            if not chat_held[0]:
+                await self._chat_semaphore.acquire()
+                chat_held[0] = True
+            if has_image and not img_held[0]:
                 await self.image_semaphore.acquire()
-                acquired_img = True
+                img_held[0] = True
 
             token = _TURN_CTX.set(runtime)
             initial_state: AssistantState = {
@@ -1266,22 +1345,31 @@ class AssistantService:
                 "lat": lat,
                 "lng": lng,
             }
-            config = {"configurable": {"thread_id": resolved_thread_id}}
 
             async def _invoke_graph() -> dict[str, Any]:
                 try:
-                    return await self._graph.ainvoke(initial_state, config=config)
+                    return await self._graph.ainvoke(initial_state)
                 finally:
-                    await runtime.event_queue.put(None)
+                    runtime.event_queue.put_nowait(None)
 
-            graph_task = asyncio.create_task(_invoke_graph())
             deadline = time.monotonic() + _CHAT_TIMEOUT_SECONDS
+            runtime.turn_deadline = deadline
+            graph_task = asyncio.create_task(_invoke_graph())
+            self._active_tasks.add(graph_task)
+            graph_task.add_done_callback(self._active_tasks.discard)
 
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise asyncio.TimeoutError
-                item = await asyncio.wait_for(runtime.event_queue.get(), timeout=remaining)
+                wait_timeout = min(_SSE_KEEPALIVE_INTERVAL_SECONDS, remaining)
+                try:
+                    item = await asyncio.wait_for(runtime.event_queue.get(), timeout=wait_timeout)
+                except asyncio.TimeoutError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    yield ": keepalive\n\n"
+                    continue
                 if item is None:
                     break
                 ev_name, ev_data = item
@@ -1396,9 +1484,11 @@ class AssistantService:
             runtime.image_bytes = None
             runtime.image_mime = None
             runtime.data_url = None
-            if acquired_img:
+            if img_held[0]:
+                img_held[0] = False
                 self.image_semaphore.release()
-            if acquired_chat:
+            if chat_held[0]:
+                chat_held[0] = False
                 self._chat_semaphore.release()
 
     async def get_thread(self, thread_id: str, device_id: str) -> AssistantThreadResponse:

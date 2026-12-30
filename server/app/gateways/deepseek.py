@@ -6,6 +6,7 @@ import base64
 import json
 import logging
 import re
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -19,6 +20,29 @@ logger = logging.getLogger(__name__)
 
 _ALLOWED_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp"})
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+_DEFAULT_MAX_TOKENS = 8192
+_MIN_REMAINING_BUDGET_SECONDS = 0.2
+
+
+def _build_remaining_timeout(remaining: float, max_read: float) -> httpx.Timeout:
+    """Build an explicit httpx.Timeout capped by remaining end-to-end budget."""
+    safe_rem = max(0.05, remaining)
+    return httpx.Timeout(
+        read=min(safe_rem, max(0.05, max_read)),
+        connect=min(5.0, safe_rem),
+        write=min(10.0, safe_rem),
+        pool=min(5.0, safe_rem),
+    )
+
+
+def _extract_usage_counts(usage: Any) -> tuple[Any, Any, Any]:
+    if not isinstance(usage, dict):
+        return None, None, None
+    return (
+        usage.get("prompt_tokens"),
+        usage.get("completion_tokens"),
+        usage.get("total_tokens"),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,43 +127,98 @@ class DeepSeekGateway:
     async def _post_completion(
         self,
         messages: list[dict[str, Any]],
-        timeout: float,
+        timeout: float | httpx.Timeout,
         temperature: float = 0.1,
+        max_tokens: int = _DEFAULT_MAX_TOKENS,
     ) -> str | None:
         payload = {
             "model": self.settings.llm_model,
             "messages": messages,
             "temperature": temperature,
+            "max_tokens": max_tokens,
+            "thinking": {"type": "disabled"},
             "response_format": {"type": "json_object"},
         }
+        req_timeout = (
+            timeout
+            if isinstance(timeout, httpx.Timeout)
+            else _build_remaining_timeout(float(timeout), float(timeout))
+        )
+        t0 = time.monotonic()
         try:
             resp = await self._get_client().post(
                 self._endpoint_url(),
                 json=payload,
                 headers=self._headers(),
-                timeout=timeout,
+                timeout=req_timeout,
             )
+        except httpx.ReadTimeout as exc:
+            elapsed_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
+            logger.warning(
+                "DeepSeek request read_timeout elapsed_ms=%d max_tokens=%d reason=read_timeout error=%s",
+                elapsed_ms,
+                max_tokens,
+                type(exc).__name__,
+            )
+            return None
         except httpx.HTTPError as exc:
-            logger.warning("DeepSeek request failed error=%s", type(exc).__name__)
+            elapsed_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
+            logger.warning(
+                "DeepSeek request failed elapsed_ms=%d max_tokens=%d reason=http_error error=%s",
+                elapsed_ms,
+                max_tokens,
+                type(exc).__name__,
+            )
             return None
 
+        elapsed_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
         if resp.status_code != 200:
-            logger.warning("DeepSeek HTTP error status=%d", resp.status_code)
+            logger.warning(
+                "DeepSeek HTTP error status=%d elapsed_ms=%d max_tokens=%d reason=http_status",
+                resp.status_code,
+                elapsed_ms,
+                max_tokens,
+            )
             return None
 
         try:
             data = resp.json()
         except ValueError:
-            logger.warning("DeepSeek returned invalid JSON envelope")
+            logger.warning(
+                "DeepSeek returned invalid JSON envelope elapsed_ms=%d max_tokens=%d reason=invalid_envelope",
+                elapsed_ms,
+                max_tokens,
+            )
             return None
 
         if not isinstance(data, dict):
             return None
+        prompt_tokens, completion_tokens, total_tokens = _extract_usage_counts(data.get("usage"))
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices:
+            logger.warning(
+                "DeepSeek returned empty choices elapsed_ms=%d max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s reason=empty_choices",
+                elapsed_ms,
+                max_tokens,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+            )
             return None
         first = choices[0]
         if not isinstance(first, dict):
+            return None
+        raw_fr = first.get("finish_reason")
+        finish_reason = str(raw_fr) if isinstance(raw_fr, str) and raw_fr else None
+        if finish_reason == "length":
+            logger.warning(
+                "DeepSeek output truncated finish_reason=length elapsed_ms=%d max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s reason=truncated",
+                elapsed_ms,
+                max_tokens,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+            )
             return None
         message = first.get("message")
         if not isinstance(message, dict):
@@ -149,8 +228,25 @@ class DeepSeekGateway:
             return None
         # DeepSeek whitespace-only (e.g., U+0020) defense.
         if not content.strip():
-            logger.warning("DeepSeek returned empty/whitespace-only content")
+            logger.warning(
+                "DeepSeek returned empty/whitespace-only content elapsed_ms=%d finish_reason=%s max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s reason=empty_whitespace",
+                elapsed_ms,
+                finish_reason,
+                max_tokens,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+            )
             return ""
+        logger.info(
+            "DeepSeek completion ok elapsed_ms=%d finish_reason=%s max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s",
+            elapsed_ms,
+            finish_reason,
+            max_tokens,
+            prompt_tokens,
+            completion_tokens,
+            total_tokens,
+        )
         return content
 
     async def chat_json(
@@ -159,6 +255,7 @@ class DeepSeekGateway:
         user_prompt: str,
         timeout: float = 12.0,
         temperature: float = 0.1,
+        max_tokens: int = _DEFAULT_MAX_TOKENS,
     ) -> dict[str, Any] | None:
         """Send a JSON-mode chat prompt and return parsed dict or None on any failure."""
         if not self.is_configured:
@@ -180,9 +277,26 @@ class DeepSeekGateway:
             {"role": "user", "content": user_prompt},
         ]
 
-        # Retry at most once specifically when DeepSeek outputs empty/whitespace-only content.
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        # Retry at most once specifically when DeepSeek outputs empty/whitespace-only content,
+        # sharing a single end-to-end deadline across attempts.
         for attempt in range(2):
-            raw = await self._post_completion(messages, timeout=timeout, temperature=temperature)
+            remaining = deadline - time.monotonic()
+            if remaining <= _MIN_REMAINING_BUDGET_SECONDS:
+                logger.warning(
+                    "DeepSeek chat_json budget exhausted before attempt=%d remaining=%.2fs total_timeout=%.2fs reason=budget_exhausted",
+                    attempt + 1,
+                    remaining,
+                    timeout,
+                )
+                return None
+            req_timeout = _build_remaining_timeout(remaining, float(timeout))
+            raw = await self._post_completion(
+                messages,
+                timeout=req_timeout,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
             if raw is None:
                 return None
             if raw == "":
@@ -192,6 +306,10 @@ class DeepSeekGateway:
             parsed = extract_json_object(raw)
             if parsed is not None:
                 return parsed
+            logger.warning(
+                "DeepSeek chat_json returned unparseable JSON max_tokens=%d reason=json_parse_failed",
+                max_tokens,
+            )
             return None
         return None
 
@@ -203,6 +321,7 @@ class DeepSeekGateway:
         mime_type: str,
         timeout: float = 25.0,
         temperature: float = 0.1,
+        max_tokens: int = _DEFAULT_MAX_TOKENS,
     ) -> dict[str, Any] | None:
         """Send a transient in-memory image + prompt to native-vision deepseek-flash.
 
@@ -241,15 +360,37 @@ class DeepSeekGateway:
                     ],
                 },
             ]
+            deadline = time.monotonic() + max(0.0, float(timeout))
             for attempt in range(2):
-                raw = await self._post_completion(messages, timeout=timeout, temperature=temperature)
+                remaining = deadline - time.monotonic()
+                if remaining <= _MIN_REMAINING_BUDGET_SECONDS:
+                    logger.warning(
+                        "DeepSeek chat_vision_json budget exhausted before attempt=%d remaining=%.2fs total_timeout=%.2fs reason=budget_exhausted",
+                        attempt + 1,
+                        remaining,
+                        timeout,
+                    )
+                    return None
+                req_timeout = _build_remaining_timeout(remaining, float(timeout))
+                raw = await self._post_completion(
+                    messages,
+                    timeout=req_timeout,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
                 if raw is None:
                     return None
                 if raw == "":
                     if attempt == 0:
                         continue
                     return None
-                return extract_json_object(raw)
+                parsed = extract_json_object(raw)
+                if parsed is None:
+                    logger.warning(
+                        "DeepSeek chat_vision_json returned unparseable JSON max_tokens=%d reason=json_parse_failed",
+                        max_tokens,
+                    )
+                return parsed
             return None
         finally:
             b64 = None
@@ -264,7 +405,7 @@ class DeepSeekGateway:
         has_image: bool = False,
         timeout: float = 25.0,
         temperature: float = 0.2,
-        max_tokens: int = 1024,
+        max_tokens: int = _DEFAULT_MAX_TOKENS,
         tool_choice: str | dict[str, Any] | None = None,
     ) -> AsyncIterator[DeepSeekStreamEvent]:
         """True SSE streaming chat with OpenAI-compatible parallel tool calling.
@@ -311,12 +452,26 @@ class DeepSeekGateway:
         if tool_choice is not None:
             payload["tool_choice"] = tool_choice
 
+        deadline = time.monotonic() + max(0.0, float(timeout))
         for attempt in range(2):
+            remaining = deadline - time.monotonic()
+            if remaining <= _MIN_REMAINING_BUDGET_SECONDS:
+                logger.warning(
+                    "DeepSeek stream budget exhausted before attempt=%d remaining=%.2fs total_timeout=%.2fs reason=budget_exhausted",
+                    attempt + 1,
+                    remaining,
+                    timeout,
+                )
+                yield DeepSeekStreamEvent(type="error", error="timeout_budget_exhausted")
+                return
+            req_timeout = _build_remaining_timeout(remaining, float(timeout))
             tool_calls_by_index: dict[int, dict[str, Any]] = {}
             pending_ws: list[str] = []
             non_ws_seen = False
+            saw_done_sentinel = False
             finish_reason: str | None = None
             usage: dict[str, Any] | None = None
+            t0 = time.monotonic()
 
             try:
                 async with self._get_client().stream(
@@ -324,10 +479,16 @@ class DeepSeekGateway:
                     self._endpoint_url(),
                     json=payload,
                     headers=self._headers(),
-                    timeout=timeout,
+                    timeout=req_timeout,
                 ) as resp:
                     if resp.status_code != 200:
-                        logger.warning("DeepSeek stream HTTP error status=%d", resp.status_code)
+                        elapsed_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
+                        logger.warning(
+                            "DeepSeek stream HTTP error status=%d elapsed_ms=%d max_tokens=%d reason=http_status",
+                            resp.status_code,
+                            elapsed_ms,
+                            max_tokens,
+                        )
                         yield DeepSeekStreamEvent(type="error", error=f"http_{resp.status_code}")
                         return
 
@@ -337,6 +498,7 @@ class DeepSeekGateway:
                             continue
                         data_str = line[5:].strip()
                         if data_str == "[DONE]":
+                            saw_done_sentinel = True
                             break
                         try:
                             chunk = json.loads(data_str)
@@ -411,13 +573,80 @@ class DeepSeekGateway:
                                     fn_args = fn.get("arguments")
                                     if isinstance(fn_args, str) and fn_args:
                                         entry["function"]["arguments"] += fn_args
+            except httpx.ReadTimeout as exc:
+                elapsed_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
+                prompt_tokens, completion_tokens, total_tokens = _extract_usage_counts(usage)
+                logger.warning(
+                    "DeepSeek stream read_timeout elapsed_ms=%d finish_reason=%s max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s reason=read_timeout error=%s",
+                    elapsed_ms,
+                    finish_reason,
+                    max_tokens,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                    type(exc).__name__,
+                )
+                yield DeepSeekStreamEvent(type="error", error=type(exc).__name__)
+                return
             except httpx.HTTPError as exc:
-                logger.warning("DeepSeek stream failed error=%s", type(exc).__name__)
+                elapsed_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
+                prompt_tokens, completion_tokens, total_tokens = _extract_usage_counts(usage)
+                logger.warning(
+                    "DeepSeek stream failed elapsed_ms=%d finish_reason=%s max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s reason=http_error error=%s",
+                    elapsed_ms,
+                    finish_reason,
+                    max_tokens,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                    type(exc).__name__,
+                )
                 yield DeepSeekStreamEvent(type="error", error=type(exc).__name__)
                 return
 
+            elapsed_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
+            prompt_tokens, completion_tokens, total_tokens = _extract_usage_counts(usage)
+
             if tool_calls_by_index:
+                if not saw_done_sentinel and finish_reason is None:
+                    logger.warning(
+                        "DeepSeek stream ended mid-tool-call without completion elapsed_ms=%d max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s tool_calls=%d reason=incomplete_stream",
+                        elapsed_ms,
+                        max_tokens,
+                        prompt_tokens,
+                        completion_tokens,
+                        total_tokens,
+                        len(tool_calls_by_index),
+                    )
+                    yield DeepSeekStreamEvent(
+                        type="error",
+                        error="incomplete_stream",
+                        finish_reason=None,
+                        usage=usage,
+                    )
+                    return
                 ordered_calls = [tool_calls_by_index[idx] for idx in sorted(tool_calls_by_index)]
+                if finish_reason == "length":
+                    logger.warning(
+                        "DeepSeek stream truncated tool_calls elapsed_ms=%d finish_reason=length max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s tool_calls=%d reason=truncated",
+                        elapsed_ms,
+                        max_tokens,
+                        prompt_tokens,
+                        completion_tokens,
+                        total_tokens,
+                        len(ordered_calls),
+                    )
+                else:
+                    logger.info(
+                        "DeepSeek stream tool_calls complete elapsed_ms=%d finish_reason=%s max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s tool_calls=%d",
+                        elapsed_ms,
+                        finish_reason,
+                        max_tokens,
+                        prompt_tokens,
+                        completion_tokens,
+                        total_tokens,
+                        len(ordered_calls),
+                    )
                 yield DeepSeekStreamEvent(
                     type="tool_calls_complete",
                     tool_calls=ordered_calls,
@@ -432,7 +661,32 @@ class DeepSeekGateway:
                 return
 
             if not non_ws_seen:
-                logger.warning("DeepSeek stream returned empty/whitespace-only content (attempt=%d)", attempt + 1)
+                if finish_reason == "length":
+                    logger.warning(
+                        "DeepSeek stream truncated with empty content elapsed_ms=%d finish_reason=length max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s reason=truncated",
+                        elapsed_ms,
+                        max_tokens,
+                        prompt_tokens,
+                        completion_tokens,
+                        total_tokens,
+                    )
+                    yield DeepSeekStreamEvent(
+                        type="error",
+                        error="truncated_empty_response",
+                        finish_reason=finish_reason,
+                        usage=usage,
+                    )
+                    return
+                logger.warning(
+                    "DeepSeek stream returned empty/whitespace-only content (attempt=%d) elapsed_ms=%d finish_reason=%s max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s reason=empty_whitespace",
+                    attempt + 1,
+                    elapsed_ms,
+                    finish_reason,
+                    max_tokens,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                )
                 if attempt == 0:
                     continue
                 yield DeepSeekStreamEvent(
@@ -443,6 +697,25 @@ class DeepSeekGateway:
                 )
                 return
 
+            if finish_reason == "length":
+                logger.warning(
+                    "DeepSeek stream text truncated elapsed_ms=%d finish_reason=length max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s reason=truncated",
+                    elapsed_ms,
+                    max_tokens,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                )
+            else:
+                logger.info(
+                    "DeepSeek stream complete elapsed_ms=%d finish_reason=%s max_tokens=%d prompt_tokens=%s completion_tokens=%s total_tokens=%s",
+                    elapsed_ms,
+                    finish_reason,
+                    max_tokens,
+                    prompt_tokens,
+                    completion_tokens,
+                    total_tokens,
+                )
             yield DeepSeekStreamEvent(
                 type="done",
                 finish_reason=finish_reason or "stop",

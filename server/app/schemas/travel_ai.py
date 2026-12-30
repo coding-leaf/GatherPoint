@@ -10,7 +10,7 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.schemas.foundation import (
     CacheMeta,
@@ -269,7 +269,7 @@ class TravelBriefingResponse(BaseModel):
 
 
 class TravelCommuteRequest(BaseModel):
-    city: str = Field(..., min_length=2, max_length=32)
+    city: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=32)]
     origin: Gcj02Point
     origin_name: str | None = Field(default=None, max_length=64)
     destination: Gcj02Point
@@ -306,7 +306,7 @@ class TravelCommuteResponse(BaseModel):
 
 
 class TravelNearbyRequest(BaseModel):
-    city: str = Field(..., min_length=2, max_length=32)
+    city: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=32)]
     anchor_type: NearbyAnchorType
     anchor: Gcj02Point
     anchor_name: str | None = Field(default=None, max_length=64)
@@ -553,12 +553,14 @@ class MenuAnalyzeResponse(BaseModel):
 
 
 class FootprintRecapRequest(BaseModel):
-    title: str = Field(..., min_length=1, max_length=64)
-    city: str = Field(..., min_length=1, max_length=32)
-    hub_name: str = Field(..., min_length=1, max_length=64)
-    dining_name: str = Field(..., min_length=1, max_length=80)
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    city: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
+    hub_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+    dining_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
     after_name: str | None = Field(default=None, max_length=80)
-    participant_names: list[str] = Field(default_factory=list, max_length=12)
+    participant_names: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=24)]
+    ] = Field(default_factory=list, max_length=12)
     actual_cost_per_person: float | None = Field(default=None, ge=0.0, le=10000.0)
     rating_level: str | None = Field(default=None, max_length=24)
     summary_note: str | None = Field(default=None, max_length=300)

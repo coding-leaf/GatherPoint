@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.schemas.foundation import (
     DegradationCode,
@@ -445,8 +445,8 @@ class PublicConfirmedPlan(BaseModel):
 
 
 class CreateSessionRequest(BaseModel):
-    title: str = Field(default="周五小聚", min_length=1, max_length=40)
-    city: str = Field(..., min_length=2, max_length=32)
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] = "周五小聚"
+    city: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=32)]
     target_time: datetime
     time_slot: TimeSlot
     mode: SessionMode
@@ -512,8 +512,8 @@ class SessionDetailResponse(BaseModel):
 
 
 class UpdateSessionRequest(BaseModel):
-    title: str | None = Field(default=None, min_length=1, max_length=40)
-    city: str | None = Field(default=None, min_length=2, max_length=32)
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] | None = None
+    city: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=32)] | None = None
     target_time: datetime | None = None
     time_slot: TimeSlot | None = None
     mode: SessionMode | None = None
@@ -521,8 +521,8 @@ class UpdateSessionRequest(BaseModel):
 
 
 class ParticipantUpsertRequest(BaseModel):
-    nickname: str = Field(..., min_length=1, max_length=24)
-    origin_name: str = Field(..., min_length=1, max_length=64)
+    nickname: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24)]
+    origin_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
     origin_gcj02_lat: float = Field(..., ge=-90.0, le=90.0)
     origin_gcj02_lng: float = Field(..., ge=-180.0, le=180.0)
     travel_mode: TravelMode
@@ -534,8 +534,8 @@ class ParticipantUpsertRequest(BaseModel):
 
 
 class ParticipantPatchRequest(BaseModel):
-    nickname: str | None = Field(default=None, min_length=1, max_length=24)
-    origin_name: str | None = Field(default=None, min_length=1, max_length=64)
+    nickname: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24)] | None = None
+    origin_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] | None = None
     origin_gcj02_lat: float | None = Field(default=None, ge=-90.0, le=90.0)
     origin_gcj02_lng: float | None = Field(default=None, ge=-180.0, le=180.0)
     travel_mode: TravelMode | None = None
@@ -580,7 +580,7 @@ class ParticipantDeleteResponse(BaseModel):
 
 
 class ParseChatRequest(BaseModel):
-    raw_text: str = Field(..., min_length=4, max_length=4000)
+    raw_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=4, max_length=4000)]
 
 
 class ParticipantDraft(BaseModel):
@@ -628,7 +628,7 @@ class PublicSessionResponse(BaseModel):
 
 
 class CheckinUpsertRequest(BaseModel):
-    nickname: str = Field(..., min_length=1, max_length=24)
+    nickname: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24)]
     status: CheckinStatus
     seat_note: str | None = Field(default=None, max_length=40)
 
@@ -658,8 +658,8 @@ class AfterPartyResponse(BaseModel):
 
 
 class PublicParticipantSubmitRequest(BaseModel):
-    nickname: str = Field(..., min_length=1, max_length=24)
-    origin_name: str = Field(..., min_length=1, max_length=64)
+    nickname: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24)]
+    origin_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
     origin_gcj02_lat: float = Field(..., ge=-90.0, le=90.0)
     origin_gcj02_lng: float = Field(..., ge=-180.0, le=180.0)
     travel_mode: TravelMode
@@ -744,7 +744,9 @@ class GenerationJobResponse(BaseModel):
 
 class SwapPlanRequest(BaseModel):
     target: SwapTarget
-    exclude_poi_ids: list[str] = Field(default_factory=list)
+    exclude_poi_ids: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)]
+    ] = Field(default_factory=list, max_length=100)
 
 
 class SwapPlanResponse(BaseModel):

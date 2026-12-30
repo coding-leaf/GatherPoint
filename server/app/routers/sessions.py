@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, Path, Request, Response
+from pydantic import BaseModel
 
 from app.config import Settings
 from app.db.database import Database
@@ -46,6 +48,33 @@ from app.services.lifecycle import (
 from app.services.planner import PlanningService
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions"])
+
+
+def _normalize_etag(tag: str) -> str:
+    cleaned = tag.strip()
+    if cleaned.startswith(("W/", "w/")):
+        cleaned = cleaned[2:].strip()
+    return cleaned
+
+
+def apply_weak_etag(
+    request: Request,
+    response: Response,
+    model: BaseModel,
+) -> Any:
+    """Attach a weak ETag header; return 304 Not Modified when If-None-Match matches."""
+    digest = hashlib.sha256(model.model_dump_json().encode("utf-8")).hexdigest()[:16]
+    etag = f'W/"{digest}"'
+    response.headers["ETag"] = etag
+
+    raw_if_none_match = request.headers.get("if-none-match")
+    if raw_if_none_match:
+        target = _normalize_etag(etag)
+        for part in raw_if_none_match.split(","):
+            candidate = part.strip()
+            if candidate == "*" or (candidate and _normalize_etag(candidate) == target):
+                return Response(status_code=304, headers={"ETag": etag})
+    return model
 
 
 async def _assemble_session_detail(
@@ -192,13 +221,15 @@ async def create_session(
 )
 async def get_session_detail(
     request: Request,
+    response: Response,
     session_id: str = Path(..., min_length=8, max_length=64),
     session: dict[str, Any] = Depends(require_organizer_session),
 ) -> SessionDetailResponse:
     """Return full organizer view (applies 12h lazy CONFIRMED -> COMPLETED)."""
     db: Database = request.app.state.db
     settings: Settings = request.app.state.settings
-    return await _assemble_session_detail(db, session, settings.public_base_url)
+    detail = await _assemble_session_detail(db, session, settings.public_base_url)
+    return apply_weak_etag(request, response, detail)
 
 
 @router.patch(

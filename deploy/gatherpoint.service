@@ -16,14 +16,17 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 
 # Single worker (--workers 1) is mandatory on 2C2G to match SQLite WAL,
 # in-process singleflight locks, and bounded memory footprint.
-ExecStart=/opt/gatherpoint/server/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+ExecStart=/opt/gatherpoint/server/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --timeout-graceful-shutdown 12 --proxy-headers --forwarded-allow-ips=127.0.0.1 --limit-concurrency 64 --no-access-log
 
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=15
 
-# Resource and process hardening for 2C2G host
-MemoryMax=1200M
+# Resource and process hardening for co-hosted 2C2G host
+# (Dedicated-host deployments can raise MemoryHigh=900M / MemoryMax=1150M.)
+LimitNOFILE=4096
+MemoryHigh=350M
+MemoryMax=450M
 PrivateTmp=true
 NoNewPrivileges=true
 ProtectSystem=strict

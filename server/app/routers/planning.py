@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, Path, Request, Response
 
+from app.routers.sessions import apply_weak_etag
 from app.schemas.foundation import ErrorResponse
 from app.schemas.party import (
     AfterPartyRequest,
@@ -57,13 +58,15 @@ async def start_plan_generation(
 )
 async def get_generation_job(
     request: Request,
+    response: Response,
     session_id: str = Path(..., min_length=8, max_length=64),
     job_id: str = Path(..., min_length=8, max_length=64),
     session: dict[str, Any] = Depends(require_organizer_session),
 ) -> GenerationJobResponse:
     """Poll generation job status and terminal inline result/conflict/error."""
     planning_service: PlanningService = request.app.state.planning_service
-    return await planning_service.get_job_response(session, job_id)
+    job_resp = await planning_service.get_job_response(session, job_id)
+    return apply_weak_etag(request, response, job_resp)
 
 
 @router.get(

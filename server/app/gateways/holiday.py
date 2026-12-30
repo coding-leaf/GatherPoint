@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+
+_BEIJING_TZ = timezone(timedelta(hours=8))
 
 _WEEKDAY_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
@@ -65,7 +67,7 @@ def get_holiday_status(
     target_date: date | None = None,
 ) -> tuple[dict[str, Any] | None, list[str]]:
     """Return HolidayInfo-compatible dict computed locally (0 external API quota)."""
-    day = target_date or date.today()
+    day = target_date or datetime.now(_BEIJING_TZ).date()
     weekday_label = _WEEKDAY_LABELS[day.weekday()]
     try:
         import chinese_calendar  # type: ignore[import-untyped]
@@ -111,7 +113,7 @@ def get_upcoming_14d_windows(
 
     100% local offline calculation backed by chinesecalendar (0 external API quota).
     """
-    base = start_date or date.today()
+    base = start_date or datetime.now(_BEIJING_TZ).date()
     horizon = max(1, min(days, 31))
     try:
         import chinese_calendar  # type: ignore[import-untyped]

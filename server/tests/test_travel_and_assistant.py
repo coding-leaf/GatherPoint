@@ -1843,3 +1843,695 @@ def test_transitional_text_not_leaked_and_invalid_draft_json_rejected(tmp_path: 
         full_text = "".join(d["delta"] for n, d in events if n == "text_delta")
         assert "我先帮你查。" not in full_text
         assert "截断" in full_text
+
+
+# =========================================================================
+# Slice 2: Stateless Graph (no AsyncSqliteSaver), Keepalive, Deadlines,
+# Semaphore Leak/429 Fix, Vision 35s Timeout & Briefing Concurrency
+# =========================================================================
+
+
+def test_tab3_no_langgraph_checkpoints_and_preserves_multiturn_memory(tmp_path: Path) -> None:
+    seen_histories: list[list[dict[str, Any]]] = []
+
+    def _memory_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "llm.example.invalid":
+            body = json.loads(request.content.decode("utf-8"))
+            seen_histories.append(body.get("messages", []))
+            turn_num = len(seen_histories)
+            return _sse_resp(
+                [
+                    {
+                        "choices": [
+                            {
+                                "delta": {"content": f"收到第{turn_num}轮提问。"},
+                                "finish_reason": "stop",
+                            }
+                        ]
+                    }
+                ]
+            )
+        return httpx.Response(404)
+
+    settings = _make_settings(tmp_path)
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=httpx.MockTransport(_memory_handler)))
+
+    with TestClient(app) as client:
+        r1 = client.post(
+            "/api/v1/ai/chat/stream",
+            headers={"X-Device-Id": _DEVICE_A},
+            files={"message": (None, "第一轮：我想吃清淡的火锅"), "city": (None, "杭州市")},
+        )
+        assert r1.status_code == 200
+        ev1 = _parse_sse_events(r1.text)
+        thread_id = next(d["thread_id"] for n, d in ev1 if n == "meta")
+        assert any(n == "done" for n, _ in ev1)
+
+        r2 = client.post(
+            "/api/v1/ai/chat/stream",
+            headers={"X-Device-Id": _DEVICE_A},
+            files={
+                "message": (None, "第二轮：人均120以内"),
+                "thread_id": (None, thread_id),
+                "city": (None, "杭州市"),
+            },
+        )
+        assert r2.status_code == 200
+        assert any(n == "done" for n, _ in _parse_sse_events(r2.text))
+
+        # Multi-turn memory via assistant_messages is intact.
+        assert len(seen_histories) == 2
+        turn2_contents = [m.get("content", "") for m in seen_histories[1] if m.get("role") in ("user", "assistant")]
+        assert any("第一轮：我想吃清淡的火锅" in str(c) for c in turn2_contents)
+        assert any("收到第1轮提问。" in str(c) for c in turn2_contents)
+
+        # Verify zero checkpoints/writes tables or rows were created in langgraph_checkpoints.db.
+        async def _check_checkpoint_tables() -> tuple[set[str], int]:
+            conn, _lock = app.state.checkpoint_store.get_shared_connection_and_lock()
+            async with conn.execute("SELECT name FROM sqlite_master WHERE type='table';") as cur:
+                tables = {str(row[0]) for row in await cur.fetchall()}
+            assert "checkpoints" not in tables
+            assert "writes" not in tables
+            async with conn.execute(
+                "SELECT COUNT(*) FROM assistant_messages WHERE thread_id = ?;",
+                (thread_id,),
+            ) as cur:
+                msg_count = int((await cur.fetchone())[0])
+            return tables, msg_count
+
+        tables, msg_count = client.portal.call(_check_checkpoint_tables)
+        assert "assistant_threads" in tables
+        assert "assistant_messages" in tables
+        assert msg_count == 4
+
+
+@pytest.mark.asyncio
+async def test_sse_keepalive_heartbeat_and_deadline_propagation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import app.agent.graph as graph_mod
+    from app.agent.graph import AssistantService
+    from app.db.checkpoint import CheckpointStore
+    from app.db.database import Database
+    from app.gateways.amap import AmapGateway
+    from app.gateways.deepseek import DeepSeekGateway, DeepSeekStreamEvent
+    from app.gateways.qweather import QWeatherGateway
+
+    monkeypatch.setattr(graph_mod, "_SSE_KEEPALIVE_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr(graph_mod, "_CHAT_TIMEOUT_SECONDS", 2.0)
+
+    observed_timeouts: list[float] = []
+
+    async def _slow_stream(*args: Any, **kwargs: Any):
+        observed_timeouts.append(float(kwargs.get("timeout", -1.0)))
+        await asyncio.sleep(0.16)
+        yield DeepSeekStreamEvent(type="text_delta", text="慢响应完成")
+        yield DeepSeekStreamEvent(type="done", finish_reason="stop")
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    cp = CheckpointStore(settings.resolved_checkpoint_db_path)
+    await cp.init_db()
+    client = httpx.AsyncClient()
+    amap = AmapGateway(settings, db, client=client)
+    qw = QWeatherGateway(settings, db, client=client)
+    ds = DeepSeekGateway(settings, db, client=client)
+    ds.stream_chat_with_tools = _slow_stream  # type: ignore[method-assign]
+    service = AssistantService(settings, db, cp, amap, qw, ds)
+    await service.init()
+
+    try:
+        frames: list[str] = []
+        async for frame in service.stream_chat(device_id=_DEVICE_A, message="慢一点", city="杭州市"):
+            frames.append(frame)
+
+        assert ": keepalive\n\n" in frames
+        joined = "".join(frames)
+        assert "慢响应完成" in joined
+        assert "event: done" in joined
+        # Remaining turn deadline (<= 2.0s) propagated into stream_chat_with_tools
+        assert len(observed_timeouts) == 1
+        assert 0.5 <= observed_timeouts[0] <= 2.0
+    finally:
+        await service.close()
+        await client.aclose()
+        await cp.close()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_assistant_service_close_cancels_active_graph_tasks(tmp_path: Path) -> None:
+    import asyncio
+    from app.agent.graph import AssistantService
+    from app.db.checkpoint import CheckpointStore
+    from app.db.database import Database
+    from app.gateways.amap import AmapGateway
+    from app.gateways.deepseek import DeepSeekGateway
+    from app.gateways.qweather import QWeatherGateway
+
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def _hanging_stream(*args: Any, **kwargs: Any):
+        started.set()
+        try:
+            await asyncio.sleep(10.0)
+            yield  # pragma: no cover
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    cp = CheckpointStore(settings.resolved_checkpoint_db_path)
+    await cp.init_db()
+    client = httpx.AsyncClient()
+    service = AssistantService(
+        settings,
+        db,
+        cp,
+        AmapGateway(settings, db, client=client),
+        QWeatherGateway(settings, db, client=client),
+        DeepSeekGateway(settings, db, client=client),
+    )
+    service.deepseek.stream_chat_with_tools = _hanging_stream  # type: ignore[method-assign]
+    await service.init()
+
+    try:
+        gen = service.stream_chat(device_id=_DEVICE_A, message="挂起任务", city="杭州市")
+        first = await gen.__anext__()
+        assert "event: meta" in first
+        pending_next = asyncio.create_task(gen.__anext__())
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        assert len(service._active_tasks) == 1
+
+        await service.close()
+        assert cancelled.is_set()
+        assert len(service._active_tasks) == 0
+
+        pending_next.cancel()
+        try:
+            await pending_next
+        except (asyncio.CancelledError, StopAsyncIteration):
+            pass
+        await gen.aclose()
+    finally:
+        await client.aclose()
+        await cp.close()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_tool_timeout_and_parallel_draft_geocoding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import app.agent.graph as graph_mod
+    from app.agent.graph import AssistantService
+    from app.db.checkpoint import CheckpointStore
+    from app.db.database import Database
+    from app.gateways.amap import AmapGateway
+    from app.gateways.deepseek import DeepSeekGateway, DeepSeekStreamEvent
+    from app.gateways.qweather import QWeatherGateway
+
+    monkeypatch.setattr(graph_mod, "_TOOL_TIMEOUT_SECONDS", 0.05)
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    cp = CheckpointStore(settings.resolved_checkpoint_db_path)
+    await cp.init_db()
+    client = httpx.AsyncClient()
+    service = AssistantService(
+        settings,
+        db,
+        cp,
+        AmapGateway(settings, db, client=client),
+        QWeatherGateway(settings, db, client=client),
+        DeepSeekGateway(settings, db, client=client),
+    )
+
+    # 1. Slow weather tool times out deterministically without crashing turn.
+    async def _slow_weather(*args: Any, **kwargs: Any):
+        await asyncio.sleep(0.5)
+        return {"available": True}, []
+
+    monkeypatch.setattr(graph_mod, "tool_fetch_weather", _slow_weather)
+
+    call_count = 0
+
+    async def _llm_tool_then_answer(*args: Any, **kwargs: Any):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            yield DeepSeekStreamEvent(
+                type="tool_calls_complete",
+                tool_calls=[
+                    {
+                        "id": "call_slow_w",
+                        "type": "function",
+                        "function": {"name": "get_weather", "arguments": '{"city":"杭州市"}'},
+                    }
+                ],
+                finish_reason="tool_calls",
+            )
+            yield DeepSeekStreamEvent(type="done", finish_reason="tool_calls")
+        else:
+            yield DeepSeekStreamEvent(type="text_delta", text="天气超时已降级。")
+            yield DeepSeekStreamEvent(type="done", finish_reason="stop")
+
+    service.deepseek.stream_chat_with_tools = _llm_tool_then_answer  # type: ignore[method-assign]
+    await service.init()
+
+    try:
+        frames: list[str] = []
+        async for frame in service.stream_chat(device_id=_DEVICE_A, message="天气如何", city="杭州市"):
+            frames.append(frame)
+        events = _parse_sse_events("".join(frames))
+        step_done = next(d for n, d in events if n == "step_done")
+        assert step_done["status"] == "degraded"
+        assert "超时" in (step_done["summary"] or "")
+        assert any(n == "done" for n, _ in events)
+
+        # 2. Parallel participant geocoding in _node_emit_draft_terminal
+        active_geo = 0
+        max_active_geo = 0
+
+        async def _fake_search_landmarks(*, city: str, keyword: str, limit: int = 1):
+            nonlocal active_geo, max_active_geo
+            active_geo += 1
+            max_active_geo = max(max_active_geo, active_geo)
+            await asyncio.sleep(0.05)
+            active_geo -= 1
+            return (
+                [{"name": f"{keyword}站", "gcj02_lat": 30.25, "gcj02_lng": 120.16}],
+                {},
+                [],
+            )
+
+        service.amap.search_landmarks = _fake_search_landmarks  # type: ignore[method-assign]
+        await service._node_emit_draft_terminal(
+            {
+                "city": "杭州市",
+                "user_message": "组个局",
+                "pending_draft_args": {
+                    "title": "并行地理编码局",
+                    "participants": [
+                        {"nickname": "甲", "origin_text": "文泽路"},
+                        {"nickname": "乙", "origin_text": "龙翔桥"},
+                        {"nickname": "丙", "origin_text": "武林广场"},
+                    ],
+                },
+            }
+        )
+        assert max_active_geo >= 2
+    finally:
+        await service.close()
+        await client.aclose()
+        await cp.close()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_semaphore_timeout_429_and_unconsumed_streaming_response_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import app.routers.assistant as assistant_router
+    from fastapi.responses import StreamingResponse
+    from app.db.checkpoint import CheckpointStore
+    from app.db.database import Database
+    from app.gateways import GatewayError
+
+    monkeypatch.setattr(assistant_router, "_SEMAPHORE_ACQUIRE_TIMEOUT_SECONDS", 0.05)
+
+    settings = _make_settings(tmp_path)
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=_mock_transport([])))
+    async with app.router.lifespan_context(app):
+        service = app.state.assistant_service
+        # 1. Exhaust image_semaphore -> parse_chat_image / chat_stream returns 429 RATE_LIMITED
+        await service.image_semaphore.acquire()
+        await service.image_semaphore.acquire()
+        assert service.image_semaphore._value == 0
+
+        with pytest.raises(GatewayError) as exc_info:
+            await assistant_router._acquire_semaphore_or_429(service.image_semaphore)
+        assert exc_info.value.http_status == 429
+        assert exc_info.value.code == "RATE_LIMITED"
+        assert exc_info.value.retryable is True
+
+        # Via HTTP endpoint on exhausted image_semaphore -> 429 RATE_LIMITED
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+            r_429 = await ac.post(
+                "/api/v1/ai/parse-chat-image",
+                headers={"X-Device-Id": _DEVICE_A},
+                files={"image": ("chat.png", _VALID_PNG_HEADER, "image/png")},
+            )
+            assert r_429.status_code == 429
+            assert r_429.json()["error"]["code"] == "RATE_LIMITED"
+
+        service.image_semaphore.release()
+        service.image_semaphore.release()
+        assert service.image_semaphore._value == 2
+
+        # 2. Unconsumed StreamingResponse releases pre-acquired image_semaphore & _chat_semaphore via background
+        boundary = "----TestBoundarySlice2"
+        png_payload = _make_png_bytes(70 * 1024)
+        body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="message"\r\n\r\n测试提前断连\r\n'
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="image"; filename="big.png"\r\n'
+            f"Content-Type: image/png\r\n\r\n"
+        ).encode("utf-8") + png_payload + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+        class _FakeRequest:
+            def __init__(self) -> None:
+                from starlette.datastructures import Headers
+
+                self._app = app
+                self.headers = Headers(
+                    {
+                        "x-device-id": _DEVICE_A,
+                        "content-type": f"multipart/form-data; boundary={boundary}",
+                        "content-length": str(len(body)),
+                    }
+                )
+
+            @property
+            def app(self) -> Any:
+                return self._app
+
+            async def stream(self):
+                yield body
+
+        fake_req = _FakeRequest()
+        resp = await assistant_router.stream_assistant_chat(fake_req)  # type: ignore[arg-type]
+        assert isinstance(resp, StreamingResponse)
+        assert resp.background is not None
+        # Both permits are currently held before consumption
+        assert service.image_semaphore._value == 1
+        assert service._chat_semaphore._value == 2
+
+        # Simulate disconnect before __aiter__: invoke background task directly (twice to prove idempotency!)
+        await resp.background()
+        await resp.background()
+        assert service.image_semaphore._value == 2
+        assert service._chat_semaphore._value == 3
+
+
+@pytest.mark.asyncio
+async def test_vision_analyzers_use_35s_timeout_and_16384_max_tokens() -> None:
+    from app.agent.tools import analyze_chat_screenshot, analyze_menu_image
+    from app.schemas.party import HardAvoidTag
+    from app.schemas.travel_ai import MenuAnalyzeMode
+
+    recorded_calls: list[dict[str, Any]] = []
+
+    class _FakeDeepSeek:
+        is_configured = True
+
+        async def chat_vision_json(self, **kwargs: Any) -> dict[str, Any]:
+            recorded_calls.append(kwargs)
+            return {"drafts": [], "dishes": []}
+
+    fake_ds = _FakeDeepSeek()
+    await analyze_chat_screenshot(fake_ds, _VALID_PNG_HEADER, "image/png", city="杭州市")  # type: ignore[arg-type]
+    await analyze_menu_image(
+        fake_ds,  # type: ignore[arg-type]
+        _VALID_PNG_HEADER,
+        "image/png",
+        mode=MenuAnalyzeMode.SOLO,
+        session_id=None,
+        hard_avoid_tags=[HardAvoidTag.NO_SPICY],
+        guest_count=2,
+    )
+
+    assert len(recorded_calls) == 2
+    for call in recorded_calls:
+        assert call["timeout"] == 35.0
+        assert call["max_tokens"] == 16384
+
+
+def test_travel_briefing_runs_qweather_calls_concurrently_and_uses_beijing_date(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    from app.gateways import qweather as qweather_mod
+    from app.routers import travel as travel_router
+
+    settings = _make_settings(tmp_path)
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=_mock_transport([])))
+
+    active_calls = 0
+    max_active_calls = 0
+
+    async def _track_concurrency(result: Any) -> Any:
+        nonlocal active_calls, max_active_calls
+        active_calls += 1
+        max_active_calls = max(max_active_calls, active_calls)
+        await asyncio.sleep(0.08)
+        active_calls -= 1
+        return result
+
+    with TestClient(app) as client:
+        qw = app.state.qweather_gateway
+
+        async def _fake_now(lat: float, lng: float, city: str):
+            return {"temp_c": 16, "text": "晴", "icon": "100"}, {"cache_hit": False, "is_stale": False}, []
+
+        async def _fake_alerts(lat: float, lng: float, city: str):
+            return await _track_concurrency(([], {"cache_hit": False, "is_stale": False}, []))
+
+        async def _fake_minutely(lat: float, lng: float, city: str):
+            return await _track_concurrency(({"summary": "无雨", "bars": []}, {"cache_hit": False, "is_stale": False}, []))
+
+        async def _fake_indices(lat: float, lng: float, city: str):
+            return await _track_concurrency(([], {"cache_hit": False, "is_stale": False}, []))
+
+        async def _fake_hourly(lat: float, lng: float, hours: int = 24, city: str = ""):
+            return await _track_concurrency((None, {"cache_hit": False, "is_stale": False}, []))
+
+        monkeypatch.setattr(qw, "get_now", _fake_now)
+        monkeypatch.setattr(qw, "get_alerts", _fake_alerts)
+        monkeypatch.setattr(qw, "get_minutely_5m", _fake_minutely)
+        monkeypatch.setattr(qw, "get_indices_1d", _fake_indices)
+        monkeypatch.setattr(qw, "get_hourly", _fake_hourly)
+
+        # Verify BEIJING_TZ usage: mock datetime in travel router to 2026-12-30T16:30:00Z (= 2026-12-31 00:30+08:00)
+        class _FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                base = datetime(2026, 12, 30, 16, 30, 0, tzinfo=timezone.utc)
+                return base.astimezone(tz) if tz is not None else base.replace(tzinfo=None)
+
+        monkeypatch.setattr(travel_router, "datetime", _FixedDateTime)
+        _ = qweather_mod
+
+        resp = client.get(
+            "/api/v1/travel/briefing",
+            params={"city": "杭州市", "gcj02_lat": 30.208, "gcj02_lng": 120.212},
+            headers={"X-Device-Id": _DEVICE_A},
+        )
+        assert resp.status_code == 200, resp.text
+        assert max_active_calls >= 2
+        body = resp.json()
+        assert body["holiday"] is not None
+        assert body["holiday"]["date"] == "2026-12-31"
+
+
+def test_get_assistant_thread_caps_to_latest_60_messages_chronologically(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=_mock_transport([])))
+    thread_id = "thread_cap_60_test_01"
+
+    with TestClient(app) as client:
+        async def _seed_messages() -> None:
+            cp = app.state.checkpoint_store
+            base = datetime(2026, 12, 30, 8, 0, tzinfo=timezone.utc)
+            # 38 turns = 76 messages (u00, a00, ..., u37, a37)
+            for idx in range(38):
+                await cp.append_turn_messages(
+                    thread_id=thread_id,
+                    device_id=_DEVICE_A,
+                    session_id=None,
+                    title="截断测试",
+                    user_content=f"u{idx:02d}",
+                    user_metadata={},
+                    assistant_content=f"a{idx:02d}",
+                    assistant_metadata={},
+                    now=base + timedelta(minutes=idx),
+                )
+
+        client.portal.call(_seed_messages)
+
+        resp = client.get(f"/api/v1/ai/threads/{thread_id}", headers={"X-Device-Id": _DEVICE_A})
+        assert resp.status_code == 200, resp.text
+        messages = resp.json()["messages"]
+        assert len(messages) == 60
+        expected_contents: list[str] = []
+        for idx in range(8, 38):
+            expected_contents.append(f"u{idx:02d}")
+            expected_contents.append(f"a{idx:02d}")
+        assert [m["content"] for m in messages] == expected_contents
+
+
+def test_travel_and_footprint_validation_hygiene(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path, llm_api_key="")
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=_mock_transport([])))
+
+    with TestClient(app) as client:
+        headers = {"X-Device-Id": _DEVICE_A}
+
+        # Whitespace-only city on /travel/commute -> 422
+        r_commute_ws = client.post(
+            "/api/v1/travel/commute",
+            headers=headers,
+            json={
+                "city": "   ",
+                "origin": {"gcj02_lat": 30.312, "gcj02_lng": 120.348, "crs": "GCJ-02"},
+                "destination": {"gcj02_lat": 30.208, "gcj02_lng": 120.212, "crs": "GCJ-02"},
+            },
+        )
+        assert r_commute_ws.status_code == 422
+
+        base_recap = {
+            "title": "周末小聚",
+            "city": "杭州市",
+            "hub_name": "滨江天街",
+            "dining_name": "清淡杭帮菜",
+            "participant_names": ["小明", "小红"],
+            "style": "GROUP_CHAT",
+        }
+        # Whitespace-only title/city -> 422
+        assert (
+            client.post("/api/v1/ai/footprint/recap", headers=headers, json={**base_recap, "title": "   "}).status_code
+            == 422
+        )
+        assert (
+            client.post("/api/v1/ai/footprint/recap", headers=headers, json={**base_recap, "city": "   "}).status_code
+            == 422
+        )
+
+        # Participant name > 24 chars -> 422
+        assert (
+            client.post(
+                "/api/v1/ai/footprint/recap",
+                headers=headers,
+                json={**base_recap, "participant_names": ["字" * 25]},
+            ).status_code
+            == 422
+        )
+
+        # Participant name == 24 chars -> 200
+        r_ok = client.post(
+            "/api/v1/ai/footprint/recap",
+            headers=headers,
+            json={**base_recap, "participant_names": ["字" * 24]},
+        )
+        assert r_ok.status_code == 200, r_ok.text
+
+
+def test_travel_commute_prefer_mode_cache_concurrency_and_ip_rate_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    from uuid import uuid4
+
+    recorded: list[tuple[str, str, dict[str, str]]] = []
+    settings = _make_settings(tmp_path)
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=_mock_transport(recorded)))
+
+    active_amap = 0
+    max_active_amap = 0
+
+    with TestClient(app) as client:
+        amap = app.state.amap_gateway
+        orig_measure = amap.measure_distance
+        orig_transit = amap.plan_transit
+        orig_bike = amap.plan_bicycling
+
+        async def _wrap_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
+            nonlocal active_amap, max_active_amap
+            active_amap += 1
+            max_active_amap = max(max_active_amap, active_amap)
+            await asyncio.sleep(0.06)
+            try:
+                return await fn(*args, **kwargs)
+            finally:
+                active_amap -= 1
+
+        async def _measure(*args: Any, **kwargs: Any) -> Any:
+            return await _wrap_call(orig_measure, *args, **kwargs)
+
+        async def _transit(*args: Any, **kwargs: Any) -> Any:
+            return await _wrap_call(orig_transit, *args, **kwargs)
+
+        async def _bike(*args: Any, **kwargs: Any) -> Any:
+            return await _wrap_call(orig_bike, *args, **kwargs)
+
+        monkeypatch.setattr(amap, "measure_distance", _measure)
+        monkeypatch.setattr(amap, "plan_transit", _transit)
+        monkeypatch.setattr(amap, "plan_bicycling", _bike)
+
+        base_payload = {
+            "city": "杭州市",
+            "origin": {"gcj02_lat": 30.281, "gcj02_lng": 120.141, "crs": "GCJ-02"},
+            "origin_name": "黄龙体育中心",
+            "destination": {"gcj02_lat": 30.241, "gcj02_lng": 120.171, "crs": "GCJ-02"},
+            "destination_name": "湖滨银泰in77",
+        }
+        headers = {"X-Device-Id": _DEVICE_A, "X-Real-IP": "203.0.113.42"}
+
+        # 1. Cold miss runs 4 Amap calls concurrently
+        r1 = client.post("/api/v1/travel/commute", headers=headers, json={**base_payload, "prefer_mode": "TRANSIT"})
+        assert r1.status_code == 200, r1.text
+        assert r1.json()["cache"]["cache_hit"] is False
+        assert r1.json()["recommended"]["mode"] == "TRANSIT"
+        assert max_active_amap >= 2
+        amap_calls_after_cold = sum(1 for _, url, _ in recorded if "restapi.amap.com" in url)
+        assert amap_calls_after_cold == 4
+
+        # 2. Toggling prefer_mode hits SAME cache with 0 extra Amap calls and reranks locally
+        for mode in ("DRIVING", "TAXI"):
+            r_mode = client.post("/api/v1/travel/commute", headers=headers, json={**base_payload, "prefer_mode": mode})
+            assert r_mode.status_code == 200, r_mode.text
+            body = r_mode.json()
+            assert body["cache"]["cache_hit"] is True
+            assert body["recommended"]["mode"] == mode
+            assert sum(1 for _, url, _ in recorded if "restapi.amap.com" in url) == amap_calls_after_cold
+
+        # 3. Rotating X-Device-Id from the SAME client IP is rate-limited at 10 req/min
+        same_ip = "203.0.113.77"
+        for i in range(10):
+            r_ip = client.post(
+                "/api/v1/travel/commute",
+                headers={"X-Device-Id": str(uuid4()), "X-Real-IP": same_ip},
+                json={**base_payload, "prefer_mode": "TRANSIT"},
+            )
+            assert r_ip.status_code == 200, f"request {i + 1} should succeed: {r_ip.text}"
+
+        r_blocked = client.post(
+            "/api/v1/travel/commute",
+            headers={"X-Device-Id": str(uuid4()), "X-Real-IP": same_ip},
+            json={**base_payload, "prefer_mode": "TRANSIT"},
+        )
+        assert r_blocked.status_code == 429, r_blocked.text
+        assert r_blocked.json()["error"]["code"] == "RATE_LIMITED"
+
+        # Different IP still succeeds
+        r_other_ip = client.post(
+            "/api/v1/travel/commute",
+            headers={"X-Device-Id": str(uuid4()), "X-Real-IP": "203.0.113.78"},
+            json={**base_payload, "prefer_mode": "TRANSIT"},
+        )
+        assert r_other_ip.status_code == 200, r_other_ip.text
