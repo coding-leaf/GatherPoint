@@ -9,7 +9,7 @@
     }
   },
   ".trellis/spec/server-contracts.md": {
-    "specHash": "67df2d9b3927dd981ea9862748900f4a",
+    "specHash": "a4267159a242a2894f7f238a09d744c8",
     "files": {
       "server/app/gateways/qweather.py": "8d59d9066d8a1bfe4417335ab677fe21",
       "server/app/main.py": "6326e631efc8fcf1a51797a8f932f1b9",

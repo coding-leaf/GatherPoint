@@ -1,0 +1,16 @@
+{
+  "slug": "backend-qualitative-ranking",
+  "dirName": "2026-12-30-backend-qualitative-ranking",
+  "title": "聚点｜服务端无破坏去定量选案换芯（Slice 2）",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-30T07:33:52.743Z",
+  "instanceId": "tsk_80b2f2e81886160b",
+  "baseCommit": "58f38f548086f697bb6a233cc360949340d8cafa",
+  "approvedGovernancePaths": [
+    "无（`server-contracts.md` 中仅说明 `score_breakdown.bonus_score` 上限 5，本片兼容返回 `0` 满足 `0..5`，不触发 Spec 失效；如归档后需补充定性排序说明再经用户确认走 `tlx-distill`）。"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T07:46:42.605Z",
+  "archivedAt": "2026-12-30T07:56:47.097Z"
+}

@@ -282,8 +282,8 @@ CREATE TABLE IF NOT EXISTS recommendation_plans (
     member_commutes_json    TEXT NOT NULL,             -- MemberCommute[]
     total_cost_estimate     INTEGER,
     cost_complete_flag      INTEGER NOT NULL,          -- 1=全站均有人均，0=含「人均待定」
-    match_score             INTEGER NOT NULL CHECK (match_score >= 0 AND match_score <= 100),
-    score_breakdown_json    TEXT NOT NULL,             -- 5 维得分明细
+    match_score             INTEGER NOT NULL CHECK (match_score >= 0 AND match_score <= 100), -- 已废弃：固定写 0 保持契约兼容
+    score_breakdown_json    TEXT NOT NULL,             -- 已废弃：固定写全 0 保持契约兼容
     explain_reasons_json    TEXT NOT NULL,             -- 人话透明拆解理由
     candidate_pool_json     TEXT NOT NULL,             -- Top 10–15 候选池（「换一家」按钮零外呼源）
     created_at              TEXT NOT NULL,
@@ -510,8 +510,8 @@ sequenceDiagram
 ### 5.3 核心算法与数据残缺兜底规则
 
 1. **公平会合商圈两阶段漏斗**：中心点粗筛 `hub_grid_cache`（`/v5/place/around`，`060101|060102`）取 Top 3 商圈 → `/v3/distance`（`type=1` 驾车 / `type=3` 步行；**`type=2` 公交已下线**）打包测距，`TRANSIT` 单独走 `/v3/direction/transit/integrated`（异常降级驾车×1.4 并附 `AMAP_TRANSIT_FALLBACK_DRIVE`）；木桶代价函数 $\text{Cost}(H) = 0.5 \cdot \max_i t_i + 0.3 \cdot \bar{t} + 0.2 \cdot \sigma(t)$。
-2. **5 条硬底线与 35% 缺价/45% 缺图诚实处理**：① 黑名单 100% 剔除；② 剔除 `is_group_friendly == false`（源头排除 `050300` 快餐）；③ 任一成员硬忌口不兼容剔除；④ 雨雪/极端天气剔除 `OUTDOOR` 且 `COMBO` 步行 `≤500m`（晴天 `≤800m`），两店非空 `indoor_cpid` 相等才标 `same_mall_complex=true`；⑤ 仅对明确有 `avg_cost` 且超 $B_{\min}$ 剔除，`avg_cost IS NULL` 施加 **-15 分惩罚**并标 `cost_complete_flag=false`（UI 展示 **`人均待定`**）；缺营业时间展示 **`营业时间建议致电确认`**；缺图（~45%）回退暖色 `#FFF1E8` 品类矢量块。
-3. **透明 100 分拆解**：`位置公平(35)` + `预算契合(25)` + `口味与业态(20)` + `真实口碑与聚会友好(15)` + `红榜与天气适配(5)`。
+2. **5 条硬底线与 35% 缺价/45% 缺图诚实处理**：① 黑名单 100% 剔除；② 剔除 `is_group_friendly == false`（源头排除 `050300` 快餐）；③ 任一成员硬忌口不兼容剔除；④ 雨雪/极端天气剔除 `OUTDOOR` 且 `COMBO` 步行 `≤500m`（晴天 `≤800m`），两店非空 `indoor_cpid` 相等才标 `same_mall_complex=true`；⑤ 仅对明确有 `avg_cost` 且超 $B_{\min}$ 剔除，`avg_cost IS NULL` 显式归入 **Tier 1（缺价后置）** 并标 `cost_complete_flag=false` 与 `COST_UNKNOWN_INCLUDED`（UI 展示 **`人均待定`**）；缺营业时间展示 **`营业时间建议致电确认`**；缺图（~45%）回退暖色 `#FFF1E8` 品类矢量块。
+3. **无权重事实词典序与三视角去重选案（取代跨量纲 100 分加权）**：正餐/续摊池及候选组合均按零权重全序元组排序（有价 Tier 0 优先 → 同栋/红榜/偏好命中/原始星级/人均 → `poi_id` 兜底）；在已锁定的 Top 3 公平商圈安全域内按「最均衡 / 预算最稳妥 / 偏好与口碑精选」三个互补视角去重推选至多 3 套方案，旧 `match_score` 与 `score_breakdown` 字段固定填 `0` 仅作跨端契约兼容、前端零消费。
 4. **「换一家」零外呼换店**：仅从 `candidate_pool_json` 纯读替换，在 `BEGIN IMMEDIATE` 中复验预算与雨天步行约束，`DINING_ONLY` 换 `AFTER` 返 `422`；步行秒数确定性计算 `round(haversine_meters * 1.35 / (70.0 / 60.0))`。
 
 ### 5.4 LangGraph 快慢双轨与 Human-in-the-Loop（慢轨）

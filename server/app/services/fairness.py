@@ -166,7 +166,13 @@ _VEGETARIAN_OK_KEYWORDS = (
 )
 _ALCOHOL_HEAVY_KEYWORDS = ("酒吧", "精酿", "小酒馆", "清吧", "酒廊", "livehouse", "居酒屋", "izakaya", "bar", "pub")
 
-UNKNOWN_COST_PENALTY = 15
+DEPRECATED_SCORE_BREAKDOWN: dict[str, int] = {
+    "fairness_score": 0,
+    "budget_score": 0,
+    "preference_score": 0,
+    "quality_score": 0,
+    "bonus_score": 0,
+}
 DEFAULT_CLEAR_MAX_WALK_METERS = 800
 DEFAULT_RAIN_MAX_WALK_METERS = 500
 WALK_DETOUR_FACTOR = 1.35
@@ -559,6 +565,20 @@ def _compute_cost_fields(
     return None, False, "正餐与续摊均人均待定"
 
 
+def _valid_positive_cost(poi: dict[str, Any]) -> int | None:
+    raw = poi.get("avg_cost")
+    if isinstance(raw, (int, float)) and raw > 0:
+        return int(raw)
+    return None
+
+
+def _valid_positive_rating(poi: dict[str, Any]) -> float | None:
+    raw = poi.get("rating")
+    if isinstance(raw, (int, float)) and raw > 0:
+        return float(raw)
+    return None
+
+
 def compute_score_breakdown_and_reasons(
     *,
     dining: dict[str, Any],
@@ -569,85 +589,25 @@ def compute_score_breakdown_and_reasons(
     same_mall: bool,
     walk_seconds: int | None,
 ) -> tuple[int, dict[str, int], list[str], int | None, bool, str, list[str]]:
-    """Compute transparent 5-dimension ScoreBreakdown (0..100) + human Chinese reasons."""
+    """Build deterministic factual reasons and cost/degradation metadata.
+
+    Cross-dimension quantitative scoring (35/25/20/15/5 and -15 penalty) is retired:
+    legacy `match_score` and `score_breakdown` return zero placeholders strictly for
+    OpenAPI/SQLite/Room wire compatibility.
+    """
     budget_cap = int(constraints["effective_budget_cap"])
     weather_is_rainy = bool(constraints["weather_is_rainy"])
-    prefer_categories = constraints["prefer_categories"]
-    ignore_soft = bool(constraints["ignore_soft_preferences"])
     hard_avoids = constraints["hard_avoid_tags"]
 
-    fairness_cost, max_min, avg_min, _ = compute_fairness_metrics(member_commutes)
-    # 1. Fairness (0..35)
-    if max_min <= 20:
-        fairness_score = 35
-    elif max_min <= 35:
-        fairness_score = 30
-    elif max_min <= 50:
-        fairness_score = 24
-    elif max_min <= 70:
-        fairness_score = 16
-    else:
-        fairness_score = max(6, int(round(35 - fairness_cost * 0.35)))
-
-    # 2. Budget (0..25)
+    _, max_min, avg_min, _ = compute_fairness_metrics(member_commutes)
     total_cost, cost_complete, cost_display = _compute_cost_fields(dining, after, budget_cap)
-    if cost_complete and total_cost is not None and budget_cap > 0:
-        ratio = total_cost / float(budget_cap)
-        if ratio <= 0.75:
-            budget_score = 25
-        elif ratio <= 0.9:
-            budget_score = 22
-        elif ratio <= 1.0:
-            budget_score = 18
-        else:
-            budget_score = max(5, int(round(18 - (ratio - 1.0) * 30)))
-    else:
-        budget_score = 14
-
-    # 3. Preference (0..20)
-    if ignore_soft or not prefer_categories:
-        preference_score = 14
-    else:
-        hits = _preference_match_count(dining, prefer_categories)
-        if after is not None:
-            hits += _preference_match_count(after, prefer_categories)
-        if hits >= 2:
-            preference_score = 20
-        elif hits == 1:
-            preference_score = 17
-        else:
-            preference_score = 10
-
-    # 4. Quality (0..15)
-    ratings = [float(p["rating"]) for p in (dining, after) if p is not None and p.get("rating") is not None]
-    if ratings:
-        avg_rating = sum(ratings) / len(ratings)
-        quality_score = max(4, min(15, int(round((avg_rating - 3.0) * 7.5))))
-    else:
-        quality_score = 8
-
-    # 5. Bonus: whitelist & weather/mall synergy (0..5)
-    bonus_raw = 0
     is_wl = str(dining["poi_id"]) in whitelist_ids or (after is not None and str(after["poi_id"]) in whitelist_ids)
-    if is_wl:
-        bonus_raw += 3
-    if same_mall:
-        bonus_raw += 3 if weather_is_rainy else 2
-    elif weather_is_rainy and dining.get("indoor_flag") in ("INDOOR", "MALL_COMPLEX"):
-        bonus_raw += 2
-    bonus_score = min(5, bonus_raw)
 
-    # Hard Invariant 4: honest penalty when avg_cost is missing (never fabricate 0)
     degradations: list[str] = []
-    penalty = 0
     if not cost_complete:
-        penalty = UNKNOWN_COST_PENALTY
         degradations.append("COST_UNKNOWN_INCLUDED")
 
-    raw_total = fairness_score + budget_score + preference_score + quality_score + bonus_score - penalty
-    match_score = max(0, min(100, int(raw_total)))
-
-    # Human-readable Chinese explanations (zero engineering jargon)
+    # Human-readable Chinese factual explanations (zero engineering jargon, zero synthetic scores)
     reasons: list[str] = []
     if member_commutes:
         reasons.append(f"全员最长路程约 {max_min} 分钟，平均约 {avg_min:.0f} 分钟")
@@ -667,14 +627,37 @@ def compute_score_breakdown_and_reasons(
     if weather_is_rainy and dining.get("indoor_flag") in ("INDOOR", "MALL_COMPLEX"):
         reasons.append("当前天气不适户外，已优先安排室内场地")
 
-    breakdown = {
-        "fairness_score": fairness_score,
-        "budget_score": budget_score,
-        "preference_score": preference_score,
-        "quality_score": quality_score,
-        "bonus_score": bonus_score,
-    }
-    return match_score, breakdown, reasons, total_cost, cost_complete, cost_display, degradations
+    return 0, dict(DEPRECATED_SCORE_BREAKDOWN), reasons, total_cost, cost_complete, cost_display, degradations
+
+
+def _dining_lex_key(
+    poi: dict[str, Any],
+    *,
+    whitelist_ids: set[str],
+    prefer_categories: list[str] | set[str],
+    ignore_soft: bool,
+    weather_is_rainy: bool,
+) -> tuple[int, int, int, int, float, int, str]:
+    """Strict zero-weight total-order tuple for dining POIs (smaller sorts first)."""
+    poi_id = str(poi.get("poi_id") or "")
+    avg_cost = _valid_positive_cost(poi)
+    has_cost = avg_cost is not None
+    pref_hits = 0 if ignore_soft else _preference_match_count(poi, prefer_categories)
+    if weather_is_rainy:
+        indoor_flag = str(poi.get("indoor_flag") or "")
+        indoor_rank = 0 if indoor_flag == "MALL_COMPLEX" else (1 if indoor_flag == "INDOOR" else 2)
+    else:
+        indoor_rank = 0
+    rating = _valid_positive_rating(poi)
+    return (
+        0 if has_cost else 1,
+        0 if poi_id in whitelist_ids else 1,
+        -pref_hits,
+        indoor_rank,
+        -(rating if rating is not None else -1.0),
+        avg_cost if avg_cost is not None else 10**9,
+        poi_id,
+    )
 
 
 def filter_and_score_dining_pois(
@@ -684,7 +667,7 @@ def filter_and_score_dining_pois(
     whitelist_ids: set[str],
     constraints: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Apply all hard invariants to DINING POIs and rank priced/matching ones first."""
+    """Apply all hard invariants to DINING POIs and sort by zero-weight factual tuples."""
     budget_cap = int(constraints["effective_budget_cap"])
     hard_avoids = constraints["hard_avoid_tags"]
     weather_is_rainy = bool(constraints["weather_is_rainy"])
@@ -692,7 +675,7 @@ def filter_and_score_dining_pois(
     prefer_categories = constraints["prefer_categories"]
     ignore_soft = bool(constraints["ignore_soft_preferences"])
 
-    passed: list[tuple[float, dict[str, Any]]] = []
+    passed: list[tuple[tuple[int, int, int, int, float, int, str], dict[str, Any]]] = []
     for poi in pois:
         poi_id = str(poi.get("poi_id") or "")
         if not poi_id or poi_id in blacklist_ids:
@@ -706,25 +689,51 @@ def filter_and_score_dining_pois(
         if not _poi_satisfies_hard_avoids(poi, hard_avoids, after_mode=False):
             continue
 
-        avg_cost = poi.get("avg_cost")
-        if isinstance(avg_cost, (int, float)) and avg_cost > 0:
+        avg_cost = _valid_positive_cost(poi)
+        if avg_cost is not None:
             if avg_cost > budget_cap:
                 continue
-            cost_penalty = 0.0
-        else:
-            if not allow_unknown_cost:
-                continue
-            cost_penalty = float(UNKNOWN_COST_PENALTY)
+        elif not allow_unknown_cost:
+            continue
 
-        rating = float(poi["rating"]) if poi.get("rating") is not None else 3.8
-        wl_boost = 10.0 if poi_id in whitelist_ids else 0.0
-        pref_boost = 0.0 if ignore_soft else float(_preference_match_count(poi, prefer_categories)) * 6.0
-        indoor_boost = 4.0 if weather_is_rainy and poi.get("indoor_flag") == "MALL_COMPLEX" else 0.0
-        rank_key = rating * 5.0 + wl_boost + pref_boost + indoor_boost - cost_penalty
-        passed.append((rank_key, poi))
+        sort_key = _dining_lex_key(
+            poi,
+            whitelist_ids=whitelist_ids,
+            prefer_categories=prefer_categories,
+            ignore_soft=ignore_soft,
+            weather_is_rainy=weather_is_rainy,
+        )
+        passed.append((sort_key, poi))
 
-    passed.sort(key=lambda item: item[0], reverse=True)
+    passed.sort(key=lambda item: item[0])
     return [item[1] for item in passed]
+
+
+def _after_lex_key(
+    poi: dict[str, Any],
+    *,
+    same_mall: bool,
+    walk_sec: int,
+    whitelist_ids: set[str],
+    prefer_categories: list[str] | set[str],
+    ignore_soft: bool,
+) -> tuple[int, int, int, int, int, float, int, str]:
+    """Strict zero-weight total-order tuple for after-party POIs (smaller sorts first)."""
+    poi_id = str(poi.get("poi_id") or "")
+    avg_cost = _valid_positive_cost(poi)
+    has_cost = avg_cost is not None
+    pref_hits = 0 if ignore_soft else _preference_match_count(poi, prefer_categories)
+    rating = _valid_positive_rating(poi)
+    return (
+        0 if same_mall else 1,
+        0 if has_cost else 1,
+        0 if poi_id in whitelist_ids else 1,
+        -pref_hits,
+        walk_sec,
+        -(rating if rating is not None else -1.0),
+        avg_cost if avg_cost is not None else 10**9,
+        poi_id,
+    )
 
 
 def filter_and_score_after_pois(
@@ -737,7 +746,7 @@ def filter_and_score_after_pois(
 ) -> list[tuple[dict[str, Any], bool, int]]:
     """Apply hard invariants to AFTER-party POIs relative to a dining anchor.
 
-    Returns list of `(poi, same_mall_complex, walk_seconds)` sorted by preference.
+    Returns list of `(poi, same_mall_complex, walk_seconds)` sorted by zero-weight factual tuples.
     """
     budget_cap = int(constraints["effective_budget_cap"])
     hard_avoids = constraints["hard_avoid_tags"]
@@ -750,10 +759,9 @@ def filter_and_score_after_pois(
     d_id = str(anchor_dining.get("poi_id") or "")
     d_lat = float(anchor_dining["gcj02_lat"])
     d_lng = float(anchor_dining["gcj02_lng"])
-    d_raw = anchor_dining.get("avg_cost")
-    d_cost = int(d_raw) if isinstance(d_raw, (int, float)) and d_raw > 0 else None
+    d_cost = _valid_positive_cost(anchor_dining)
 
-    candidates: list[tuple[float, dict[str, Any], bool, int]] = []
+    candidates: list[tuple[tuple[int, int, int, int, int, float, int, str], dict[str, Any], bool, int]] = []
     for poi in pois:
         poi_id = str(poi.get("poi_id") or "")
         if not poi_id or poi_id == d_id or poi_id in blacklist_ids:
@@ -770,29 +778,44 @@ def filter_and_score_after_pois(
         if not same_mall and walk_sec > max_walk_seconds:
             continue
 
-        a_raw = poi.get("avg_cost")
-        a_cost = int(a_raw) if isinstance(a_raw, (int, float)) and a_raw > 0 else None
+        a_cost = _valid_positive_cost(poi)
         if a_cost is not None:
             if a_cost > budget_cap:
                 continue
             if d_cost is not None and (d_cost + a_cost) > budget_cap:
                 continue
-            cost_penalty = 0.0
-        else:
-            if not allow_unknown_cost:
-                continue
-            cost_penalty = float(UNKNOWN_COST_PENALTY)
+        elif not allow_unknown_cost:
+            continue
 
-        rating = float(poi["rating"]) if poi.get("rating") is not None else 3.8
-        wl_boost = 10.0 if poi_id in whitelist_ids else 0.0
-        mall_boost = 12.0 if same_mall else 0.0
-        pref_boost = 0.0 if ignore_soft else float(_preference_match_count(poi, prefer_categories)) * 6.0
-        dist_penalty = walk_sec / 120.0
-        rank_key = rating * 4.0 + wl_boost + mall_boost + pref_boost - dist_penalty - cost_penalty
-        candidates.append((rank_key, poi, same_mall, walk_sec))
+        sort_key = _after_lex_key(
+            poi,
+            same_mall=same_mall,
+            walk_sec=walk_sec,
+            whitelist_ids=whitelist_ids,
+            prefer_categories=prefer_categories,
+            ignore_soft=ignore_soft,
+        )
+        candidates.append((sort_key, poi, same_mall, walk_sec))
 
-    candidates.sort(key=lambda item: item[0], reverse=True)
+    candidates.sort(key=lambda item: item[0])
     return [(c[1], c[2], c[3]) for c in candidates]
+
+
+def _candidate_entry_lex_key(entry: dict[str, Any]) -> tuple[int, int, int, int, float, int, str]:
+    """Primary zero-weight total-order tuple for paired plan candidates (smaller sorts first)."""
+    cost_complete = bool(entry.get("cost_complete_flag"))
+    total_cost = entry.get("total_cost_estimate")
+    valid_cost = int(total_cost) if (cost_complete and isinstance(total_cost, (int, float)) and total_cost > 0) else 10**9
+    dining_rating = entry.get("dining_rating")
+    return (
+        0 if cost_complete else 1,
+        0 if entry.get("same_mall_complex") else 1,
+        0 if entry.get("is_whitelisted") else 1,
+        -int(entry.get("pref_hits") or 0),
+        -(float(dining_rating) if isinstance(dining_rating, (int, float)) and dining_rating > 0 else -1.0),
+        valid_cost,
+        str(entry["dining"]["poi_id"]),
+    )
 
 
 def score_and_rank_candidates(
@@ -805,7 +828,7 @@ def score_and_rank_candidates(
     blacklist_ids: set[str],
     pool_limit: int = 15,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Pair dining (+ optional after-party) candidates and build ranked plans + swap pool.
+    """Pair dining (+ optional after-party) candidates and build zero-weight ranked plans + swap pool.
 
     Returns `(ranked_entries, candidate_pool)` where `candidate_pool` has keys
     `dining_ids` and `after_ids` (up to `pool_limit` verified poi_ids each).
@@ -820,6 +843,8 @@ def score_and_rank_candidates(
         return [], {"dining_ids": [], "after_ids": []}
 
     effective_mode = str(constraints["effective_mode"])
+    prefer_categories = constraints["prefer_categories"]
+    ignore_soft = bool(constraints["ignore_soft_preferences"])
     ranked: list[dict[str, Any]] = []
     pool_after_ids: list[str] = []
     seen_after: set[str] = set()
@@ -835,6 +860,7 @@ def score_and_rank_candidates(
                 same_mall=False,
                 walk_seconds=None,
             )
+            pref_hits = 0 if ignore_soft else _preference_match_count(d_poi, prefer_categories)
             ranked.append(
                 {
                     "dining": d_poi,
@@ -848,6 +874,9 @@ def score_and_rank_candidates(
                     "cost_complete_flag": complete,
                     "total_cost_display": display,
                     "degradations": degs,
+                    "is_whitelisted": str(d_poi["poi_id"]) in whitelist_ids,
+                    "pref_hits": pref_hits,
+                    "dining_rating": _valid_positive_rating(d_poi),
                 }
             )
     else:
@@ -877,6 +906,13 @@ def score_and_rank_candidates(
                 same_mall=same_mall,
                 walk_seconds=walk_sec,
             )
+            pref_hits = (
+                0
+                if ignore_soft
+                else _preference_match_count(d_poi, prefer_categories)
+                + _preference_match_count(best_after, prefer_categories)
+            )
+            is_wl = str(d_poi["poi_id"]) in whitelist_ids or str(best_after["poi_id"]) in whitelist_ids
             ranked.append(
                 {
                     "dining": d_poi,
@@ -890,19 +926,129 @@ def score_and_rank_candidates(
                     "cost_complete_flag": complete,
                     "total_cost_display": display,
                     "degradations": degs,
+                    "is_whitelisted": is_wl,
+                    "pref_hits": pref_hits,
+                    "dining_rating": _valid_positive_rating(d_poi),
                 }
             )
 
-    ranked.sort(
-        key=lambda item: (
-            item["match_score"],
-            1 if item["cost_complete_flag"] else 0,
-            1 if item["same_mall_complex"] else 0,
-        ),
-        reverse=True,
-    )
+    ranked.sort(key=_candidate_entry_lex_key)
     pool_dining_ids = [str(p["poi_id"]) for p in filtered_dining[:pool_limit]]
     return ranked, {"dining_ids": pool_dining_ids, "after_ids": pool_after_ids}
+
+
+def select_diverse_top_plans(
+    candidate_plans: list[dict[str, Any]],
+    *,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    """Select up to `limit` deduplicated plans across the Top-3 fair hub safe domain.
+
+    Uses zero-weight lexicographic selection across three complementary angles:
+    1) Fairest hub anchor (best commute fairness, then factual entry tuple)
+    2) Lowest complete per-person budget anchor (strictly Tier-0 complete cost)
+    3) Preference / whitelist / raw rating anchor
+    Backfills remaining slots deterministically prioritizing distinct hubs and dining POIs.
+    """
+    if not candidate_plans or limit <= 0:
+        return []
+
+    def hub_fairness_key(item: dict[str, Any]) -> tuple[float, int, str]:
+        hub = item["hub"]
+        return (
+            float(hub.get("fairness_cost", 0.0)),
+            int(hub.get("max_commute_minutes", 0)),
+            str(hub.get("hub_id", "")),
+        )
+
+    def dining_id(item: dict[str, Any]) -> str:
+        return str(item["entry"]["dining"]["poi_id"])
+
+    def hub_id(item: dict[str, Any]) -> str:
+        return str(item["hub"]["hub_id"])
+
+    selected: list[dict[str, Any]] = []
+    used_dining_ids: set[str] = set()
+    used_hub_ids: set[str] = set()
+
+    def pick_one(pool: list[dict[str, Any]], key_fn: Any) -> None:
+        if len(selected) >= limit or not pool:
+            return
+        chosen = min(pool, key=key_fn)
+        selected.append(chosen)
+        used_dining_ids.add(dining_id(chosen))
+        used_hub_ids.add(hub_id(chosen))
+
+    # Angle 1: Fairest commute hub anchor
+    pick_one(
+        candidate_plans,
+        lambda item: (hub_fairness_key(item), _candidate_entry_lex_key(item["entry"])),
+    )
+
+    # Angle 2: Lowest complete budget anchor inside safe fair-hub domain
+    complete_remaining = [
+        item
+        for item in candidate_plans
+        if dining_id(item) not in used_dining_ids
+        and bool(item["entry"].get("cost_complete_flag"))
+        and isinstance(item["entry"].get("total_cost_estimate"), (int, float))
+        and item["entry"]["total_cost_estimate"] > 0
+    ]
+    pick_one(
+        complete_remaining,
+        lambda item: (
+            int(item["entry"]["total_cost_estimate"]),
+            0 if hub_id(item) not in used_hub_ids else 1,
+            hub_fairness_key(item),
+            _candidate_entry_lex_key(item["entry"]),
+        ),
+    )
+
+    # Angle 3: Whitelist / preference / raw rating anchor inside safe fair-hub domain
+    remaining_for_quality = [
+        item for item in candidate_plans if dining_id(item) not in used_dining_ids
+    ]
+    pick_one(
+        remaining_for_quality,
+        lambda item: (
+            0 if item["entry"].get("is_whitelisted") else 1,
+            -int(item["entry"].get("pref_hits") or 0),
+            0 if item["entry"].get("dining_rating") is not None else 1,
+            -(
+                float(item["entry"]["dining_rating"])
+                if isinstance(item["entry"].get("dining_rating"), (int, float))
+                else -1.0
+            ),
+            0 if hub_id(item) not in used_hub_ids else 1,
+            0 if item["entry"].get("cost_complete_flag") else 1,
+            hub_fairness_key(item),
+            dining_id(item),
+        ),
+    )
+
+    # Deterministic backfill: prefer distinct hubs first, then any distinct dining POI
+    if len(selected) < limit:
+        ordered_rest = sorted(
+            candidate_plans,
+            key=lambda item: (_candidate_entry_lex_key(item["entry"]), hub_fairness_key(item)),
+        )
+        for item in ordered_rest:
+            if len(selected) >= limit:
+                break
+            if dining_id(item) in used_dining_ids or hub_id(item) in used_hub_ids:
+                continue
+            selected.append(item)
+            used_dining_ids.add(dining_id(item))
+            used_hub_ids.add(hub_id(item))
+        for item in ordered_rest:
+            if len(selected) >= limit:
+                break
+            if dining_id(item) in used_dining_ids:
+                continue
+            selected.append(item)
+            used_dining_ids.add(dining_id(item))
+
+    return selected
 
 
 def build_conflict_relaxations(

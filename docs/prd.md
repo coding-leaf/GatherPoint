@@ -49,7 +49,7 @@ flowchart TD
 
     E --> F["公平商圈漏斗（木桶短板公平：最小化最远耗时与极差）"]
     F --> G["和风天气 + 高德真店 POI 召回 + AI 批量语义打标与缓存"]
-    G --> H["硬底线一票否决 + 透明 5 维加权评分"]
+    G --> H["硬底线一票否决 + 有价/待定分层 + 三视角无权重词典序选案"]
     H --> S2["Tab 2 阶段 2 地图 + 三段式 BottomSheet（仅绘当前选中方案轨迹）"]
     S2 -->|"需要商量"| GMSG["复制方案发群（微信群扣 1/2/3，无二轮网页投票）"]
     S2 -->|"某站不满意 / 切偏好"| SWAP["显式 48dp「换一家」（0 外呼） / 3 档本地重排"]
@@ -112,15 +112,15 @@ flowchart TD
    - 高德约 **45% 缺实拍图**：自动降级为同尺寸暖色品类矢量图标块（`#FFF1E8` 底 + `#C2410C` 图标），绝不灰框裂图；
    - 高德约 **35% 缺人均/营业时间**：严格展示灰态徽章 **`人均待定`** / **`营业时间建议致电确认`**，绝不编造价格区间。
 
-### FR-04：硬底线过滤、紧凑方案卡与 5 维详情抽屉（P0）
-1. **底线一票否决与冲突裁决**：剔除黑名单、`is_group_friendly = false`、硬忌口不兼容店铺；预算以全员最低预算上限 $B_{\min}$ 为基准（`COMBO` 总人均 $\le B_{\min}\times 1.1$）；降雨或极端天气剔除纯室外点并锁定同商圈步行 $\le 500\text{m}$ 室内组合。无解时绝不给空屏，居中展示「条件冲突」卡，明示卡死原因与最多 **3 个 `48dp` 一键放宽重算按钮**。
-2. **3 档本地实时重排**：Sheet 顶栏提供 `最公平 | 最省钱 | 高口碑` 均分分段器与 `48dp` 筛选图标，基于已有 5 维得分明细本地毫秒重排（0 外呼）。
+### FR-04：硬底线过滤、紧凑方案卡与条件核对详情抽屉（P0）
+1. **底线一票否决与冲突裁决**：剔除黑名单、`is_group_friendly = false`、硬忌口不兼容店铺；预算以全员最低预算上限 $B_{\min}$ 为基准（`COMBO` 总人均 $\le B_{\min}$）；降雨或极端天气剔除纯室外点并锁定同商圈步行 $\le 500\text{m}$ 室内组合。无解时绝不给空屏，居中展示「条件冲突」卡，明示卡死原因与最多 **3 个 `48dp` 一键放宽重算按钮**。
+2. **多视角无权重推选与 3 档本地实时重排**：服务端在 Top 3 公平商圈安全域内按「最均衡 / 预算最稳妥 / 偏好与口碑精选」三个互补视角去重推选至多 3 套候选方案（缺价显式分层后置，不编造跨量纲综合分）；Sheet 顶栏提供 `最公平 | 最省钱 | 高口碑` 均分分段器与 `48dp` 筛选图标，基于客观事实做零权重纯字典序本地毫秒重排（0 外呼）。
 3. **紧凑方案卡（严控高度 `≤230dp`）**：
-   - 第 1 行：通栏店名 + 右侧 `#FFF1E8` / `#C2410C` 总分徽章；
-   - 第 2 行：`56×56dp` 圆角缩略图（缺图走暖色矢量占位）+ 评分、人均/诚实缺省徽章、室内避雨语义标签、二站衔接与等宽数字摘要；
-   - 第 3 行：1–2 行简洁匹配理由；
+   - 第 1 行：通栏店名 + 右侧客观最远耗时胶囊（如 `最远 24 分钟`，无综合分徽章）；
+   - 第 2 行：`56×56dp` 圆角缩略图（缺图走暖色矢量占位）+ 完整人均或诚实 **`人均待定`** 徽章、室内避雨语义标签、商家原始星级与二站衔接摘要；
+   - 第 3 行：1–2 行随当前排序视角动态生成的客观事实理由；
    - 第 4 行：双 `48dp` 显式按钮——次按钮 **`换一家`**（保持约束从缓存池 0 外呼毫秒切店）+ 主按钮 **`定案发海报`**。BottomSheet 内**严禁边缘横向滑动切店**，避免与系统返回手势冲突。
-4. **5 维详情半屏抽屉与决策可视化**：点击方案卡展开——多图横滑画廊（缺图大号暖色品类封面）、**透明 5 维加权评分堆叠条**（明示 `35/25/20/15/5` 分项权重及未知人均 `-15` 诚实扣分）、**全员通勤公平度横向条形图**（标示均值与极差）、每人独立路程+打车费明细、顺路搭子提示、驾车附近停车场、营业时间（缺则“营业时间建议致电确认”）、一键拨号、复制地址、拉黑避雷与高德导航。
+4. **条件核对详情抽屉与通勤可视化**：点击方案卡展开——多图横滑画廊（缺图大号暖色品类封面）、**「条件核对」事实清单**（客观呈现全员最远/均值耗时、预算达标或人均待定核实提醒、两站同栋/步行衔接、商家原始星级与忌口/红榜筛选依据，不再展示跨量纲打分堆叠条）、**全员通勤公平度横向条形图**（标示均值与极差）、每人独立路程+打车费明细、顺路搭子提示、驾车附近停车场、营业时间（缺则“营业时间建议致电确认”）、一键拨号、复制地址、拉黑避雷与高德导航。
 5. **聚会决策大转盘与跨 Tab 心愿单（v2.3.0）**：Tab 2 征集大厅提供「不知道吃啥 · 转一下」本地大转盘（3 级冷启动候选池：想去/常去门店 → 热门菜系 → 自定义选项），支持一键转入开局或收进「想去」清单（完整保留门店坐标）。
 
 ### FR-05：定案赴约护航、聚会生命周期、Webhook 与 2 动作通知（P0–P1）
@@ -194,7 +194,7 @@ flowchart TD
 | **`ParticipantExpectation`（成员期望）** | `id`, `session_id`, `nickname`, `origin_name`, `origin_lat`, `origin_lng`, `travel_mode (TRANSIT / TAXI / DRIVING / WALKING)`, `budget_max`, `hard_avoid_tags[]`, `prefer_categories[]`, `is_active`, `source (MANUAL / CHAT_AI / CHAT_IMAGE_AI / WEB_FORM)` | 单人硬约束、出行偏好及临时鸽子/空降开关 |
 | **`SessionCheckin`（赴约轻签到与报桌号）** | `session_id`, `client_key`, `nickname`, `status (NOT_STARTED / ON_THE_WAY / ARRIVING_SOON / ARRIVED)`, `seat_note`（可空）, `updated_at` | 与成员期望分离存储，承接定案当日 4 态轻签到与桌号暗号；`COMPLETED` 时转为只读回顾隐藏写入 |
 | **`CachedPoiProfile`（缓存真店语义档案）** | `poi_id (PK)`, `name`, `city`, `typecode`, `category_group`, `gcj02_lat`, `gcj02_lng`, `address`, `tel`, `rating`, `avg_cost`（可空）, `photo_urls[]`, `opentime_raw`, `is_group_friendly`, `dietary_tags[]`, `vibe_tags[]`, `indoor_flag`, `ai_tagged_at`, `raw_updated_at` | 高德真店数据 + AI 批量语义打标合并缓存 |
-| **`RecommendationPlan`（推荐方案）** | `plan_id`, `session_id`, `hub_name`, `dining_poi_id`, `after_poi_id`（可空）, `walk_minutes_between`, `member_commute_map`, `total_cost_estimate`, `match_score`, `explain_reasons[]` | 可解释备选或定案方案快照（已移除全部投票字段） |
+| **`RecommendationPlan`（推荐方案）** | `plan_id`, `session_id`, `hub_name`, `dining_poi_id`, `after_poi_id`（可空）, `walk_minutes_between`, `member_commute_map`, `total_cost_estimate`, `explain_reasons[]`（`match_score` 仅留零值契约兼容） | 可解释备选或定案方案快照（已移除全部投票字段与跨量纲综合评分） |
 | **`SquadProfile`（常聚搭子档案）** | `squad_id`, `squad_name`, `members_json` | 本地复用常用起点、出行方式与忌口，1 秒开局 |
 | **`MerchantPreference`（团长红黑榜）** | `poi_id`, `poi_name`, `verdict (WHITELIST / BLACKLIST)`, `note`, `updated_at` | 本地永久加权或一票屏蔽依据 |
 | **`SessionPhoto`（局内共享云合照）** | `photo_id`, `session_id (FK CASCADE)`, `photo_token (256-bit UNIQUE)`, `file_name`, `mime_type`, `size_bytes`, `caption`, `created_at` | 仅由团长主动触发同步落盘，受单张 ≤ 2 MB / 每局 ≤ 6 张 / 全局 200 MB 硬熔断保护，对外暴露相对 Token 路径供 H5 态 2 共赏 |

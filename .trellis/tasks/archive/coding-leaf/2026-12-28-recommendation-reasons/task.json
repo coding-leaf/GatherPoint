@@ -1,0 +1,16 @@
+{
+  "slug": "recommendation-reasons",
+  "dirName": "2026-12-28-recommendation-reasons",
+  "title": "聚点｜去定量化方案排序与事实推荐对比（Slice 1：Android 客户端）",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-28T03:59:43.811Z",
+  "instanceId": "tsk_2e1827d46f53eed0",
+  "baseCommit": "58f38f548086f697bb6a233cc360949340d8cafa",
+  "approvedGovernancePaths": [
+    "无。"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T07:18:49.680Z",
+  "archivedAt": "2026-12-30T07:33:23.124Z"
+}

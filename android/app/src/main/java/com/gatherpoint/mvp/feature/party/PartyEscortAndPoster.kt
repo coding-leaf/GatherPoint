@@ -179,7 +179,6 @@ private data class EscortDisplayData(
     val afterLng: Double?,
     val sameMallComplex: Boolean,
     val totalCostDisplay: String,
-    val matchScore: Int?,
     val memberLines: List<String>,
     val isCompleted: Boolean,
 )
@@ -380,7 +379,7 @@ internal fun PartyEscortStage(
                 )
 
                 val hasCost = display.diningCostDisplay.isNotBlank() && !display.diningCostDisplay.contains("待定")
-                if (hasCost || display.sameMallComplex || display.matchScore != null) {
+                if (hasCost || display.sameMallComplex) {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -390,9 +389,6 @@ internal fun PartyEscortStage(
                         }
                         if (display.sameMallComplex) {
                             WarmPill("同栋不用淋雨", tone = WarmPillTone.Safe, leadingIcon = Icons.Rounded.Umbrella)
-                        }
-                        display.matchScore?.let {
-                            WarmPill(text = "${it}分方案", tone = WarmPillTone.Brand)
                         }
                     }
                 }
@@ -1300,7 +1296,6 @@ private fun buildEscortDisplayData(
             afterLng = if (afterValid) livePlan.afterPoi?.gcj02Lng else null,
             sameMallComplex = livePlan.sameMallComplex,
             totalCostDisplay = livePlan.totalCostDisplay,
-            matchScore = livePlan.matchScore,
             memberLines = livePlan.memberCommutes.map {
                 "${it.nickname} · ${travelModeLabel(it.travelMode)}约${it.durationMinutes}分钟"
             },
@@ -1355,7 +1350,6 @@ private fun buildEscortDisplayData(
         afterLng = if (afterValid) snapAfter?.gcj02Lng else null,
         sameMallComplex = snapshot?.sameMallComplex ?: false,
         totalCostDisplay = snapshot?.totalCostEstimate?.let { "人均约¥${it.toInt()}" }.orEmpty(),
-        matchScore = snapshot?.matchScore?.toInt(),
         memberLines = snapCommutes.map {
             "${it.nickname} · ${travelModeLabel(it.travelMode)}约${it.durationMinutes}分钟"
         },

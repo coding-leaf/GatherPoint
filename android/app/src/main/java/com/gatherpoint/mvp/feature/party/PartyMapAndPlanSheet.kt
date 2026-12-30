@@ -48,10 +48,12 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalParking
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Refresh
@@ -148,18 +150,11 @@ import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmOutlineVariant
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
-import com.gatherpoint.mvp.core.ui.WeightedScoreStackedBar
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private enum class PlanSortMode(val label: String) {
-    FAIREST("最公平"),
-    CHEAPEST("最省钱"),
-    HIGHEST_RATED("高口碑"),
-}
 
 data class PlanFilterState(
     val indoorOnly: Boolean = false,
@@ -258,15 +253,7 @@ internal fun PartyMapAndPlanStage(
         filterRecommendationPlans(plansBundle.plans, filterState)
     }
     val sortedPlans = remember(filteredPlans, sortMode) {
-        when (sortMode) {
-            PlanSortMode.FAIREST -> filteredPlans.sortedByDescending { it.scoreBreakdown.fairnessScore * 100 + it.matchScore }
-            PlanSortMode.CHEAPEST -> filteredPlans.sortedBy {
-                if (it.totalCostEstimate != null) it.totalCostEstimate else Int.MAX_VALUE
-            }
-            PlanSortMode.HIGHEST_RATED -> filteredPlans.sortedByDescending {
-                (it.diningPoi.rating ?: 0.0) * 100 + it.matchScore
-            }
-        }
+        sortRecommendationPlans(filteredPlans, sortMode)
     }
 
     val activePlan = remember(sortedPlans, selectedPlanId) {
@@ -517,9 +504,10 @@ internal fun PartyMapAndPlanStage(
                     .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .clickable {
-                        val copyText = buildWeChatComparisonText(
+                        val copyText = buildFactualWeChatComparisonText(
                             title = sessionSummary?.title ?: "小聚方案",
                             plans = sortedPlans.take(3),
+                            mode = sortMode,
                         )
                         NativeHelpers.copyToClipboard(context, "聚会备选方案", copyText)
                         Toast.makeText(context, "已复制 1/2/3 对比文案，直接发群里吧", Toast.LENGTH_SHORT).show()
@@ -796,6 +784,7 @@ internal fun PartyMapAndPlanStage(
                             CompactPlanCard(
                                 plan = plan,
                                 rankIndex = sortedPlans.indexOf(plan) + 1,
+                                primaryReason = buildPrimaryRecommendationReason(plan, sortedPlans, sortMode),
                                 selected = plan.planId == activePlan?.planId,
                                 isSwapping = isSwapping,
                                 isConfirming = isConfirming,
@@ -1024,6 +1013,7 @@ private fun PlanFilterBottomSheet(
 private fun CompactPlanCard(
     plan: RecommendationPlan,
     rankIndex: Int,
+    primaryReason: String,
     selected: Boolean,
     isSwapping: Boolean,
     isConfirming: Boolean,
@@ -1032,13 +1022,16 @@ private fun CompactPlanCard(
     onSwap: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    val commuteSummary = remember(plan.memberCommutes) {
+        computeCommuteSummary(plan.memberCommutes)
+    }
     PorcelainCard(
         selected = selected,
         onClick = onOpenDetail,
         contentPadding = PaddingValues(14.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Full-width title + score badge
+            // Full-width title + objective max-commute fact badge (no synthetic score)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1052,11 +1045,13 @@ private fun CompactPlanCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.width(8.dp))
-                WarmPill(
-                    text = "${plan.matchScore}分",
-                    tone = WarmPillTone.Brand,
-                )
+                commuteSummary?.let { commute ->
+                    Spacer(Modifier.width(8.dp))
+                    WarmPill(
+                        text = "最远 ${commute.maxMinutes} 分钟",
+                        tone = if (selected) WarmPillTone.Brand else WarmPillTone.Subtle,
+                    )
+                }
             }
 
             // Middle row: 56dp Coil thumbnail (warm placeholder fallback) + honest tags + reason
@@ -1077,13 +1072,15 @@ private fun CompactPlanCard(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        val realCost = plan.diningPoi.costDisplay.takeIf { it.isNotBlank() && !it.contains("待定") }
-                        if (realCost != null) {
-                            WarmPill(
-                                text = realCost,
-                                tone = WarmPillTone.Subtle,
-                            )
+                        val costPillText = if (hasCompletePlanCost(plan)) {
+                            "¥${plan.totalCostEstimate}/人"
+                        } else {
+                            "人均待定"
                         }
+                        WarmPill(
+                            text = costPillText,
+                            tone = WarmPillTone.Subtle,
+                        )
                         if (plan.sameMallComplex) {
                             WarmPill(
                                 text = "同栋不用淋雨",
@@ -1091,9 +1088,9 @@ private fun CompactPlanCard(
                                 leadingIcon = Icons.Rounded.Umbrella,
                             )
                         }
-                        plan.diningPoi.rating?.let { rating ->
+                        validDiningRating(plan)?.let { rating ->
                             WarmPill(
-                                text = String.format("%.1f", rating),
+                                text = String.format(java.util.Locale.US, "%.1f", rating),
                                 tone = WarmPillTone.Warn,
                                 leadingIcon = Icons.Rounded.Star,
                             )
@@ -1110,10 +1107,8 @@ private fun CompactPlanCard(
                         )
                     }
 
-                    val reasonText = plan.explainReasons.firstOrNull()
-                        ?: "${plan.hubName} · 点击查看详情"
                     Text(
-                        text = reasonText,
+                        text = primaryReason,
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                         maxLines = 2,
@@ -1283,8 +1278,8 @@ private fun PlanDetailBottomSheet(
                     if (realOpenTime != null) {
                         WarmPill(text = realOpenTime, tone = WarmPillTone.Subtle)
                     }
-                    plan.diningPoi.rating?.let {
-                        WarmPill(text = String.format("%.1f分", it), tone = WarmPillTone.Warn, leadingIcon = Icons.Rounded.Star)
+                    validDiningRating(plan)?.let {
+                        WarmPill(text = String.format(java.util.Locale.US, "%.1f★", it), tone = WarmPillTone.Warn, leadingIcon = Icons.Rounded.Star)
                     }
                 }
                 if (!plan.diningPoi.tel.isNullOrBlank()) {
@@ -1411,9 +1406,9 @@ private fun PlanDetailBottomSheet(
                 }
             }
 
-            // Weighted stacked score bar (exact 35/25/20/15/5 scale + explicit -15 unknown-cost penalty)
+            // Factual decision checklist (replaces quantitative weighted score bar)
             PorcelainCard(backgroundColor = BgCanvas) {
-                WeightedScoreStackedBar(plan = plan)
+                PlanDecisionChecklistCard(plan = plan)
             }
 
             // Fused commute fairness chart (preserves origin, distance, taxi estimate + mean dashed line)
@@ -1598,21 +1593,53 @@ private fun PlanDetailBottomSheet(
     }
 }
 
-private fun buildWeChatComparisonText(
-    title: String,
-    plans: List<RecommendationPlan>,
-): String = buildString {
-    appendLine("【$title】公平聚会备选方案：")
-    plans.forEachIndexed { idx, plan ->
-        val num = idx + 1
-        append("$num. ${plan.diningPoi.name}")
-        plan.afterPoi?.let { append(" + ${it.name}") }
-        appendLine("（${plan.matchScore}分）")
-        val maxMin = plan.memberCommutes.maxOfOrNull { it.durationMinutes } ?: 0
-        val rainTag = if (plan.sameMallComplex) " · 同栋不用淋雨" else ""
-        appendLine("   商圈：${plan.hubName}｜${plan.totalCostDisplay}｜最远约${maxMin}分钟$rainTag")
+@Composable
+private fun PlanDecisionChecklistCard(plan: RecommendationPlan) {
+    val items = remember(plan) { buildPlanDecisionChecklist(plan) }
+    val ext = GatherPointThemeTokens.extendedColors
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "条件核对",
+            style = MaterialTheme.typography.titleSmall,
+            color = TextPrimary,
+        )
+        items.forEach { item ->
+            val (icon, tint) = when (item.tone) {
+                ChecklistTone.POSITIVE -> Icons.Rounded.CheckCircle to ext.safeFg
+                ChecklistTone.CAUTION -> Icons.Rounded.WarningAmber to ext.warnFg
+                ChecklistTone.NEUTRAL -> Icons.Rounded.Info to TextSecondary
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(16.dp),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary,
+                    )
+                    Text(
+                        text = item.value,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary,
+                    )
+                }
+            }
+        }
     }
-    append("大家在群里回复 1 / 2 / 3，我来确定方案发海报！")
 }
 
 private fun formatDistanceKm(meters: Int): String {

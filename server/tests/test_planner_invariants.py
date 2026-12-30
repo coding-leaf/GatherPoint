@@ -25,7 +25,7 @@ from app.schemas.party import (
     TagSource,
 )
 from app.services.fairness import (
-    UNKNOWN_COST_PENALTY,
+    DEPRECATED_SCORE_BREAKDOWN,
     build_conflict_relaxations,
     collect_active_constraints,
     compute_score_breakdown_and_reasons,
@@ -35,6 +35,7 @@ from app.services.fairness import (
     is_same_mall_complex,
     rule_tag_poi,
     score_and_rank_candidates,
+    select_diverse_top_plans,
 )
 from app.services.lifecycle import generate_organizer_token, generate_share_code, hash_token
 from app.services.planner import PlanningService
@@ -355,26 +356,87 @@ def test_invariant_2_hard_avoids_and_rain_outdoor_veto() -> None:
     assert after_res[0][1] is True  # same_mall_complex
 
 
-def test_invariant_3_unknown_cost_penalty_and_honesty() -> None:
+def test_invariant_3_unknown_cost_tiering_and_zero_score_compat() -> None:
     constraints = collect_active_constraints([{"budget_max": 100}], "DINING_ONLY", False)
     commutes = [{"participant_id": "p1", "nickname": "小周", "origin_name": "A", "travel_mode": "TRANSIT", "duration_minutes": 18, "distance_meters": 3000}]
-    priced = _sample_poi("P1", "明确价好店", avg_cost=70, rating=4.6)
-    unknown = _sample_poi("P2", "缺价好店", avg_cost=None, rating=4.6)
+    priced = _sample_poi("P1", "明确价好店", avg_cost=70, rating=4.2)
+    unknown = _sample_poi("P2", "缺价高星店", avg_cost=None, rating=5.0)
     over_budget = _sample_poi("P3", "超预算店", avg_cost=120, rating=5.0)
 
+    # Tier 0 (known price within budget) strictly precedes Tier 1 (unknown cost) even with lower rating; over_budget vetoed
     filtered = filter_and_score_dining_pois([unknown, priced, over_budget], blacklist_ids=set(), whitelist_ids=set(), constraints=constraints)
-    assert [p["poi_id"] for p in filtered] == ["P1", "P2"]  # over_budget vetoed; priced ranks ahead!
+    assert [p["poi_id"] for p in filtered] == ["P1", "P2"]
 
-    score_ok, _, _, total_ok, complete_ok, disp_ok, degs_ok = compute_score_breakdown_and_reasons(
+    score_ok, bd_ok, reasons_ok, total_ok, complete_ok, disp_ok, degs_ok = compute_score_breakdown_and_reasons(
         dining=priced, after=None, member_commutes=commutes, constraints=constraints, whitelist_ids=set(), same_mall=False, walk_seconds=None
     )
-    score_unk, _, _, total_unk, complete_unk, disp_unk, degs_unk = compute_score_breakdown_and_reasons(
+    score_unk, bd_unk, reasons_unk, total_unk, complete_unk, disp_unk, degs_unk = compute_score_breakdown_and_reasons(
         dining=unknown, after=None, member_commutes=commutes, constraints=constraints, whitelist_ids=set(), same_mall=False, walk_seconds=None
     )
     assert complete_ok is True and total_ok == 70 and "COST_UNKNOWN_INCLUDED" not in degs_ok
     assert complete_unk is False and total_unk is None and disp_unk == "人均待定"
     assert "COST_UNKNOWN_INCLUDED" in degs_unk
-    assert score_ok - score_unk >= UNKNOWN_COST_PENALTY
+    # Deprecated quantitative score fields stay strictly zero (no hidden 35/25/20/15/5 calculation)
+    assert score_ok == 0 and score_unk == 0
+    assert bd_ok == DEPRECATED_SCORE_BREAKDOWN and bd_unk == DEPRECATED_SCORE_BREAKDOWN
+    assert any("人均约 ¥70" in r for r in reasons_ok)
+    assert any("人均待定" in r for r in reasons_unk)
+
+
+def test_invariant_9_zero_weight_determinism_and_three_angle_selection() -> None:
+    constraints = collect_active_constraints([{"budget_max": 120}], "DINING_ONLY", False)
+
+    # 1. Input-order invariance under tied ratings and missing costs (strict poi_id total order)
+    tied_pois = [
+        _sample_poi("P_C", "缺价C", avg_cost=None, rating=4.6),
+        _sample_poi("P_A", "缺价A", avg_cost=None, rating=4.6),
+        _sample_poi("P_B", "有价B", avg_cost=80, rating=4.6),
+        _sample_poi("P_D", "有价D", avg_cost=80, rating=4.6),
+    ]
+    forward = [p["poi_id"] for p in filter_and_score_dining_pois(tied_pois, blacklist_ids=set(), whitelist_ids=set(), constraints=constraints)]
+    backward = [p["poi_id"] for p in filter_and_score_dining_pois(list(reversed(tied_pois)), blacklist_ids=set(), whitelist_ids=set(), constraints=constraints)]
+    assert forward == backward == ["P_B", "P_D", "P_A", "P_C"]
+
+    # 2. Three-angle selection across 3 fair hubs surfaces fairest, cheapest, and top-rated without duplicate dining POIs
+    hubs = [
+        {"hub_id": "H1", "hub_name": "湖滨", "fairness_cost": 18.5, "max_commute_minutes": 24, "member_commutes": [{"duration_minutes": 20}, {"duration_minutes": 24}]},
+        {"hub_id": "H2", "hub_name": "武林", "fairness_cost": 23.0, "max_commute_minutes": 28, "member_commutes": [{"duration_minutes": 22}, {"duration_minutes": 28}]},
+        {"hub_id": "H3", "hub_name": "城西", "fairness_cost": 27.0, "max_commute_minutes": 32, "member_commutes": [{"duration_minutes": 25}, {"duration_minutes": 32}]},
+    ]
+    hub_dining = {
+        "H1": [
+            _sample_poi("D_FAIR", "湖滨均衡店", avg_cost=95, rating=4.6),
+            _sample_poi("D_FAIR_2", "湖滨备选店", avg_cost=98, rating=4.5),
+        ],
+        "H2": [
+            _sample_poi("D_H2_HI", "武林高星店", avg_cost=110, rating=4.7),
+            _sample_poi("D_CHEAP", "武林实惠店", avg_cost=52, rating=4.2),
+        ],
+        "H3": [
+            _sample_poi("D_TOP", "城西口碑王", avg_cost=115, rating=4.9),
+            _sample_poi("D_UNK", "城西缺价店", avg_cost=None, rating=4.8),
+        ],
+    }
+
+    candidate_plans = []
+    for hub in hubs:
+        ranked, pool = score_and_rank_candidates(
+            dining_pois=hub_dining[hub["hub_id"]],
+            after_pois=[],
+            member_commutes=hub["member_commutes"],
+            constraints=constraints,
+            whitelist_ids=set(),
+            blacklist_ids=set(),
+        )
+        for entry in ranked:
+            assert entry["match_score"] == 0
+            assert entry["score_breakdown"] == DEPRECATED_SCORE_BREAKDOWN
+            candidate_plans.append({"hub": hub, "entry": entry, "pool": pool})
+
+    selected = select_diverse_top_plans(candidate_plans, limit=3)
+    selected_ids = [item["entry"]["dining"]["poi_id"] for item in selected]
+    assert selected_ids == ["D_FAIR", "D_CHEAP", "D_TOP"]
+    assert len(set(selected_ids)) == 3
 
 
 def test_invariant_4_same_mall_complex_strictness() -> None:

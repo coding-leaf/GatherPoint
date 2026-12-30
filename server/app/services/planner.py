@@ -67,6 +67,7 @@ from app.services.fairness import (
     is_same_mall_complex,
     rule_tag_poi,
     score_and_rank_candidates,
+    select_diverse_top_plans,
     to_poi_detail_dict,
 )
 from app.services.lifecycle import (
@@ -1088,8 +1089,7 @@ class PlanningService:
             )
             if not ranked:
                 continue
-            for entry in ranked[:3]:
-                degradations.extend(entry.get("degradations") or [])
+            for entry in ranked:
                 candidate_plans.append(
                     {
                         "hub": hub,
@@ -1098,37 +1098,10 @@ class PlanningService:
                     }
                 )
 
-        # Pick Top 3 plans prioritizing distinct hubs first
-        selected_plans: list[dict[str, Any]] = []
-        used_dining_ids: set[str] = set()
-        used_hub_ids: set[str] = set()
-        candidate_plans.sort(
-            key=lambda item: (
-                item["entry"]["match_score"],
-                1 if item["entry"]["cost_complete_flag"] else 0,
-                1 if item["entry"]["same_mall_complex"] else 0,
-            ),
-            reverse=True,
-        )
-        for item in candidate_plans:
-            hid = item["hub"]["hub_id"]
-            did = str(item["entry"]["dining"]["poi_id"])
-            if hid in used_hub_ids or did in used_dining_ids:
-                continue
-            selected_plans.append(item)
-            used_hub_ids.add(hid)
-            used_dining_ids.add(did)
-            if len(selected_plans) >= 3:
-                break
-        if len(selected_plans) < 3:
-            for item in candidate_plans:
-                did = str(item["entry"]["dining"]["poi_id"])
-                if did in used_dining_ids:
-                    continue
-                selected_plans.append(item)
-                used_dining_ids.add(did)
-                if len(selected_plans) >= 3:
-                    break
+        # Pick Top 3 complementary plans inside the Top-3 fair hub safe domain (zero-weight)
+        selected_plans = select_diverse_top_plans(candidate_plans, limit=3)
+        for item in selected_plans:
+            degradations.extend(item["entry"].get("degradations") or [])
 
         unique_degs = [d.value for d in _coerce_degradations(degradations)]
         constraints_blob = {

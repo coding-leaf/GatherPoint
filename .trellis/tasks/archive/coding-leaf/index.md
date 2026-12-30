@@ -23,3 +23,6 @@
 | 2026-12-26 | v230-holiday-packing-wheel | v230-holiday-packing-wheel | [plan.md](2026-12-26-v230-holiday-packing-wheel/plan.md) |
 | 2026-12-26 | v230-charts-recap-sandbox-photos | v230-charts-recap-sandbox-photos | [plan.md](2026-12-26-v230-charts-recap-sandbox-photos/plan.md) |
 | 2026-12-26 | v230-session-shared-cloud-album | v230-session-shared-cloud-album | [plan.md](2026-12-26-v230-session-shared-cloud-album/plan.md) |
+| 2026-12-27 | life-assistant-feasibility | 聚点个人生活助手可行性评审与反重力派工 | [plan.md](2026-12-27-life-assistant-feasibility/plan.md) |
+| 2026-12-30 | recommendation-reasons | 聚点｜去定量化方案排序与事实推荐对比（Slice 1：Android 客户端） | [plan.md](2026-12-28-recommendation-reasons/plan.md) |
+| 2026-12-30 | backend-qualitative-ranking | 聚点｜服务端无破坏去定量选案换芯（Slice 2） | [plan.md](2026-12-30-backend-qualitative-ranking/plan.md) |
