@@ -1,15 +1,21 @@
 package com.gatherpoint.mvp
 
+import com.gatherpoint.mvp.core.database.GatherPointDatabase
 import com.gatherpoint.mvp.core.network.CheckinItem
 import com.gatherpoint.mvp.core.network.CheckinStatus
+import com.gatherpoint.mvp.core.network.CreateSessionRequest
+import com.gatherpoint.mvp.core.network.GatherPointJson
 import com.gatherpoint.mvp.core.network.SessionMode
 import com.gatherpoint.mvp.core.network.TimeSlot
 import com.gatherpoint.mvp.feature.party.MIN_PARTICIPANTS_FOR_PLANNING
 import com.gatherpoint.mvp.feature.party.PARTY_QUICK_TEMPLATES
+import com.gatherpoint.mvp.feature.party.buildEditSessionUpdateRequest
 import com.gatherpoint.mvp.feature.party.buildWeChatInviteCopy
 import com.gatherpoint.mvp.feature.party.canStartPlanGeneration
+import com.gatherpoint.mvp.feature.party.computePartyProgress
 import com.gatherpoint.mvp.feature.party.resolveSyncedCheckinStatus
 import com.gatherpoint.mvp.feature.party.startPlanButtonLabel
+import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -184,5 +190,75 @@ class PartyTemplatesAndPolishTest {
                 fallback = CheckinStatus.ARRIVING_SOON,
             ),
         )
+    }
+
+    @Test
+    fun computePartyProgressRespectsExpectedParticipantsAndUnlimitedFallback() {
+        val expected3of4 = computePartyProgress(activeCount = 3, totalCount = 3, expectedParticipants = 4)
+        assertEquals("参与名单（已入列 3 / 预计 4人）", expected3of4.label)
+        assertEquals(0.75f, expected3of4.progress, 1e-4f)
+
+        val expected5of4 = computePartyProgress(activeCount = 5, totalCount = 5, expectedParticipants = 4)
+        assertEquals("参与名单（已入列 5 / 预计 4人）", expected5of4.label)
+        assertEquals(1.0f, expected5of4.progress, 1e-4f)
+
+        val unlimited3of3 = computePartyProgress(activeCount = 3, totalCount = 3, expectedParticipants = null)
+        assertEquals("参与名单（3/3人）", unlimited3of3.label)
+        assertEquals(1.0f, unlimited3of3.progress, 1e-4f)
+
+        val unlimited0 = computePartyProgress(activeCount = 0, totalCount = 0, expectedParticipants = null)
+        assertEquals("参与名单（0/0人）", unlimited0.label)
+        assertEquals(0f, unlimited0.progress, 1e-4f)
+    }
+
+    @Test
+    fun roomMigration2To3AddsExpectedParticipantsColumn() {
+        val migration = GatherPointDatabase.MIGRATION_2_3
+        assertEquals(2, migration.startVersion)
+        assertEquals(3, migration.endVersion)
+        assertEquals(
+            listOf("ALTER TABLE local_sessions ADD COLUMN expectedParticipants INTEGER"),
+            GatherPointDatabase.MIGRATION_2_3_STATEMENTS,
+        )
+    }
+
+    @Test
+    fun createAndUpdateSessionRequestsSerializeExpectedParticipantsAndClearFlag() {
+        val createReq = CreateSessionRequest(
+            title = "周末小聚",
+            city = "福州市",
+            targetTime = "2026-12-31T18:30:00+08:00",
+            timeSlot = TimeSlot.DINNER,
+            mode = SessionMode.COMBO,
+            expectedParticipants = 5,
+        )
+        val createJson = GatherPointJson.encodeToString(createReq)
+        assertTrue(createJson.contains("\"expected_participants\":5"))
+
+        val clearReq = buildEditSessionUpdateRequest(
+            title = "周末小聚",
+            city = "福州",
+            targetTime = "2026-12-31T18:30:00+08:00",
+            timeSlot = TimeSlot.DINNER,
+            mode = SessionMode.COMBO,
+            expectedParticipants = null,
+            originalExpectedParticipants = 5,
+        )
+        val clearJson = GatherPointJson.encodeToString(clearReq)
+        assertTrue(clearJson.contains("\"clear_expected_participants\":true"))
+        assertTrue(clearJson.contains("\"city\":\"福州市\""))
+
+        val updateReq = buildEditSessionUpdateRequest(
+            title = "周末小聚",
+            city = "福州市",
+            targetTime = "2026-12-31T18:30:00+08:00",
+            timeSlot = TimeSlot.DINNER,
+            mode = SessionMode.COMBO,
+            expectedParticipants = 6,
+            originalExpectedParticipants = 4,
+        )
+        val updateJson = GatherPointJson.encodeToString(updateReq)
+        assertTrue(updateJson.contains("\"expected_participants\":6"))
+        assertFalse(updateJson.contains("clear_expected_participants"))
     }
 }

@@ -674,3 +674,89 @@ async def test_checkpoint_store_handles_missing_legacy_langgraph_tables(tmp_path
         assert await store.purge_expired_threads(ttl_days=7, now=t_now) == 1
     finally:
         await store.close()
+
+
+@pytest.mark.asyncio
+async def test_legacy_party_sessions_expected_participants_migration(tmp_path: Path) -> None:
+    import sqlite3
+    import aiosqlite
+
+    legacy_db_path = tmp_path / "legacy_gatherpoint.db"
+    async with aiosqlite.connect(str(legacy_db_path)) as raw:
+        await raw.execute(
+            """
+            CREATE TABLE party_sessions (
+                session_id              TEXT PRIMARY KEY,
+                share_code              TEXT NOT NULL UNIQUE,
+                organizer_token_hash    TEXT NOT NULL UNIQUE,
+                title                   TEXT NOT NULL,
+                city                    TEXT NOT NULL,
+                target_time             TEXT NOT NULL,
+                time_slot               TEXT NOT NULL,
+                mode                    TEXT NOT NULL,
+                status                  TEXT NOT NULL DEFAULT 'COLLECTING',
+                planning_version        INTEGER NOT NULL DEFAULT 0,
+                weather_snapshot_json   TEXT,
+                selected_plan_id        TEXT,
+                confirmed_snapshot_json TEXT,
+                completed_at            TEXT,
+                created_at              TEXT NOT NULL,
+                updated_at              TEXT NOT NULL,
+                expires_at              TEXT NOT NULL
+            );
+            """
+        )
+        await raw.execute(
+            """
+            INSERT INTO party_sessions (
+                session_id, share_code, organizer_token_hash,
+                title, city, target_time, time_slot, mode,
+                status, planning_version, created_at, updated_at, expires_at
+            ) VALUES (
+                'sess_legacy_01', 'LEG2345678', 'hash_legacy_01',
+                '老局', '杭州市', '2026-12-31T18:30:00+08:00', 'DINNER', 'COMBO',
+                'COLLECTING', 0, '2026-12-30T10:00:00+08:00', '2026-12-30T10:00:00+08:00', '2027-01-06T10:00:00+08:00'
+            );
+            """
+        )
+        await raw.commit()
+
+    # First init_db() adds expected_participants; second init_db() is idempotent.
+    db1 = Database(legacy_db_path)
+    await db1.init_db()
+    try:
+        async with db1.immediate_transaction() as conn:
+            async with conn.execute("PRAGMA table_info(party_sessions);") as cur:
+                cols = {str(r[1]) for r in await cur.fetchall()}
+            assert "expected_participants" in cols
+            async with conn.execute(
+                "SELECT expected_participants FROM party_sessions WHERE session_id = 'sess_legacy_01';"
+            ) as cur:
+                assert (await cur.fetchone())[0] is None
+
+            await conn.execute(
+                "UPDATE party_sessions SET expected_participants = 4 WHERE session_id = 'sess_legacy_01';"
+            )
+            async with conn.execute(
+                "SELECT expected_participants FROM party_sessions WHERE session_id = 'sess_legacy_01';"
+            ) as cur:
+                assert (await cur.fetchone())[0] == 4
+
+            with pytest.raises(sqlite3.IntegrityError):
+                await conn.execute(
+                    "UPDATE party_sessions SET expected_participants = 1 WHERE session_id = 'sess_legacy_01';"
+                )
+            with pytest.raises(sqlite3.IntegrityError):
+                await conn.execute(
+                    "UPDATE party_sessions SET expected_participants = 9 WHERE session_id = 'sess_legacy_01';"
+                )
+            await conn.execute(
+                "UPDATE party_sessions SET expected_participants = NULL WHERE session_id = 'sess_legacy_01';"
+            )
+    finally:
+        await db1.close()
+
+    # Re-open to verify migration idempotency on already-migrated DB.
+    db2 = Database(legacy_db_path)
+    await db2.init_db()
+    await db2.close()

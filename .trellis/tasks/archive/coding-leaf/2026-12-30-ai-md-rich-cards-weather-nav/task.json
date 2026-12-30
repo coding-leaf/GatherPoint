@@ -1,0 +1,17 @@
+{
+  "slug": "ai-md-rich-cards-weather-nav",
+  "dirName": "2026-12-30-ai-md-rich-cards-weather-nav",
+  "title": "ai-md-rich-cards-weather-nav",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-30T14:39:07.127Z",
+  "instanceId": "tsk_d5dafdcaa534e645",
+  "baseCommit": "dd36b739d6dc3967624e6aaae9e45a12dda26e7d",
+  "approvedGovernancePaths": [
+    ".trellis/spec/server-contracts.md`（若需补充 7 日预报/导航卡/隔离关键词缓存约定，待实现落地后按需同步）。",
+    "docs/api-contract.yaml"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T14:45:22.805Z",
+  "archivedAt": "2026-12-30T14:57:07.251Z"
+}

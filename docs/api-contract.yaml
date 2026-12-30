@@ -1437,6 +1437,8 @@ components:
         - degradation
         - done
         - error
+        - weather_card
+        - commute_card
 
     # =========================================================================
     # 三、统一错误与系统健康模型
@@ -2074,6 +2076,13 @@ components:
           $ref: '#/components/schemas/TimeSlot'
         mode:
           $ref: '#/components/schemas/SessionMode'
+        expected_participants:
+          anyOf:
+            - type: integer
+              minimum: 2
+              maximum: 8
+            - type: 'null'
+          default: null
 
     SessionSummary:
       type: object
@@ -2112,6 +2121,13 @@ components:
           $ref: '#/components/schemas/TimeSlot'
         mode:
           $ref: '#/components/schemas/SessionMode'
+        expected_participants:
+          anyOf:
+            - type: integer
+              minimum: 2
+              maximum: 8
+            - type: 'null'
+          default: null
         status:
           $ref: '#/components/schemas/SessionStatus'
         planning_version:
@@ -2253,6 +2269,16 @@ components:
           anyOf:
             - $ref: '#/components/schemas/SessionMode'
             - type: 'null'
+        expected_participants:
+          anyOf:
+            - type: integer
+              minimum: 2
+              maximum: 8
+            - type: 'null'
+          default: null
+        clear_expected_participants:
+          type: boolean
+          default: false
         status:
           anyOf:
             - type: string
@@ -2506,6 +2532,13 @@ components:
           type: integer
           minimum: 0
           maximum: 8
+        expected_participants:
+          anyOf:
+            - type: integer
+              minimum: 2
+              maximum: 8
+            - type: 'null'
+          default: null
         max_participants:
           type: integer
           const: 8
@@ -3547,6 +3580,139 @@ components:
           items:
             $ref: '#/components/schemas/PoiDetail'
 
+    AiWeatherForecastDay:
+      type: object
+      required: [date, weekday_label, text_day, temp_min, temp_max]
+      properties:
+        date:
+          type: string
+        weekday_label:
+          type: string
+        day_tag:
+          type: [string, 'null']
+          default: null
+        text_day:
+          type: string
+        icon_day:
+          type: [string, 'null']
+          default: null
+        temp_min:
+          type: integer
+        temp_max:
+          type: integer
+        precip_mm:
+          type: number
+          default: 0.0
+        is_rainy:
+          type: boolean
+          default: false
+
+    AiWeatherCardEventData:
+      type: object
+      required: [city, temp_c, text, advice]
+      properties:
+        city:
+          type: string
+        temp_c:
+          type: integer
+        text:
+          type: string
+        icon_code:
+          type: [string, 'null']
+          default: null
+        wind_scale:
+          type: [string, 'null']
+          default: null
+        precip_mm:
+          type: number
+          default: 0.0
+        is_rainy_or_extreme:
+          type: boolean
+          default: false
+        advice:
+          type: string
+        alerts:
+          type: array
+          items:
+            type: string
+        is_stale:
+          type: boolean
+          default: false
+        daily_forecast:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiWeatherForecastDay'
+
+    AiCommuteOptionItem:
+      type: object
+      required: [mode, mode_label, duration_minutes, distance_meters]
+      properties:
+        mode:
+          type: string
+        mode_label:
+          type: string
+        duration_minutes:
+          type: integer
+        distance_meters:
+          type: integer
+        summary:
+          type: [string, 'null']
+          default: null
+        cost_yuan:
+          type: [number, 'null']
+          default: null
+
+    AiCommuteCardEventData:
+      type: object
+      required: [city, dest_name]
+      properties:
+        city:
+          type: string
+        origin_name:
+          type: [string, 'null']
+          default: null
+        dest_name:
+          type: string
+        origin_gcj02_lat:
+          type: [number, 'null']
+          default: null
+        origin_gcj02_lng:
+          type: [number, 'null']
+          default: null
+        dest_gcj02_lat:
+          type: [number, 'null']
+          default: null
+        dest_gcj02_lng:
+          type: [number, 'null']
+          default: null
+        navigation_only:
+          type: boolean
+          default: false
+        amap_nav_uri:
+          type: [string, 'null']
+          default: null
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiCommuteOptionItem'
+
+    AiStepItem:
+      type: object
+      required: [tool_name, label, status]
+      properties:
+        tool_name:
+          type: string
+        label:
+          type: string
+        status:
+          type: string
+        duration_ms:
+          type: integer
+          default: 0
+        summary:
+          type: string
+          default: ''
+
     AiDegradationEventData:
       type: object
       required: [code, message]
@@ -3663,6 +3829,26 @@ components:
         data:
           $ref: '#/components/schemas/ErrorDetail'
 
+    AiWeatherCardStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: weather_card
+        data:
+          $ref: '#/components/schemas/AiWeatherCardEventData'
+
+    AiCommuteCardStreamEvent:
+      type: object
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: commute_card
+        data:
+          $ref: '#/components/schemas/AiCommuteCardEventData'
+
     AiStreamEvent:
       description: SSE 响应单帧事件联合模型（`text/event-stream` 的每条事件与 `event` 字段一一对应）
       discriminator:
@@ -3677,6 +3863,8 @@ components:
           degradation: '#/components/schemas/AiDegradationStreamEvent'
           done: '#/components/schemas/AiDoneStreamEvent'
           error: '#/components/schemas/AiErrorStreamEvent'
+          weather_card: '#/components/schemas/AiWeatherCardStreamEvent'
+          commute_card: '#/components/schemas/AiCommuteCardStreamEvent'
       oneOf:
         - $ref: '#/components/schemas/AiMetaStreamEvent'
         - $ref: '#/components/schemas/AiStepStartStreamEvent'
@@ -3687,6 +3875,8 @@ components:
         - $ref: '#/components/schemas/AiDegradationStreamEvent'
         - $ref: '#/components/schemas/AiDoneStreamEvent'
         - $ref: '#/components/schemas/AiErrorStreamEvent'
+        - $ref: '#/components/schemas/AiWeatherCardStreamEvent'
+        - $ref: '#/components/schemas/AiCommuteCardStreamEvent'
 
     AssistantMessageItem:
       type: object
@@ -3714,6 +3904,18 @@ components:
           anyOf:
             - $ref: '#/components/schemas/AiSessionDraftCard'
             - type: 'null'
+        weather_card:
+          anyOf:
+            - $ref: '#/components/schemas/AiWeatherCardEventData'
+            - type: 'null'
+        commute_card:
+          anyOf:
+            - $ref: '#/components/schemas/AiCommuteCardEventData'
+            - type: 'null'
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/AiStepItem'
         created_at:
           type: string
           format: date-time

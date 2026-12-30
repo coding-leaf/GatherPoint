@@ -1018,6 +1018,25 @@ async def test_ai_poi_search_filters_non_dining_and_no_jargon(tmp_path: Path) ->
                 )
             if "/weatheralert/v1/current/" in request.url.path:
                 return httpx.Response(200, json={"alerts": []})
+            if request.url.path == "/v7/weather/7d":
+                today = datetime.now(timezone.utc).date()
+                return httpx.Response(
+                    200,
+                    json={
+                        "code": "200",
+                        "daily": [
+                            {
+                                "fxDate": (today + timedelta(days=d)).isoformat(),
+                                "tempMax": "22",
+                                "tempMin": "14",
+                                "textDay": "晴",
+                                "iconDay": "100",
+                                "precip": "0.0",
+                            }
+                            for d in range(7)
+                        ],
+                    },
+                )
         return httpx.Response(404, json={"status": "0"})
 
     settings = _make_settings(tmp_path)
@@ -1040,6 +1059,8 @@ async def test_ai_poi_search_filters_non_dining_and_no_jargon(tmp_path: Path) ->
         weather_res, weather_degs = await tool_fetch_weather(qw, "柳州市")
         assert weather_degs == []
         assert weather_res["available"] is True
+        assert len(weather_res["daily_forecast"]) == 7
+        assert weather_res["weather_card"]["city"] == "柳州市"
         assert "三联业态" not in weather_res["summary"]
 
         draft = build_session_draft_card(city="上海市", title="周五晚饭", participants=[])
@@ -2535,3 +2556,541 @@ def test_travel_commute_prefer_mode_cache_concurrency_and_ip_rate_limit(
             json={**base_payload, "prefer_mode": "TRANSIT"},
         )
         assert r_other_ip.status_code == 200, r_other_ip.text
+
+
+@pytest.mark.asyncio
+async def test_weather_7d_forecast_holiday_tags_and_fuse_degradation(tmp_path: Path) -> None:
+    from app.agent.tools import OPENAI_ASSISTANT_TOOLS, tool_fetch_weather
+    from app.db.database import Database
+    from app.gateways.qweather import QWeatherGateway
+    from app.schemas.foundation import DegradationCode
+
+    # Verify tool schema exposes forecast_days (1..7)
+    weather_tool = next(t for t in OPENAI_ASSISTANT_TOOLS if t["function"]["name"] == "get_weather")
+    fd_schema = weather_tool["function"]["parameters"]["properties"]["forecast_days"]
+    assert fd_schema["minimum"] == 1 and fd_schema["maximum"] == 7
+
+    mode = "ok"
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v7/weather/now":
+            return httpx.Response(
+                200,
+                json={
+                    "code": "200",
+                    "updateTime": "2026-01-01T10:00:00+08:00",
+                    "now": {"temp": "12", "text": "多云", "icon": "101", "precip": "0.0", "windScale": "3"},
+                },
+            )
+        if "/weatheralert/v1/current/" in request.url.path:
+            return httpx.Response(200, json={"alerts": []})
+        if request.url.path == "/v7/weather/7d":
+            if mode == "empty":
+                return httpx.Response(200, json={"code": "200", "daily": []})
+            if mode == "error":
+                return httpx.Response(500, json={"code": "500"})
+            # 2026-01-01..2026-01-07 includes New Year holiday, weekend, and workday
+            base = date(2026, 1, 1)
+            return httpx.Response(
+                200,
+                json={
+                    "code": "200",
+                    "daily": [
+                        {
+                            "fxDate": (base + timedelta(days=d)).isoformat(),
+                            "tempMax": str(14 + d),
+                            "tempMin": str(6 + d),
+                            "textDay": "小雨" if d == 2 else "晴",
+                            "iconDay": "305" if d == 2 else "100",
+                            "precip": "2.4" if d == 2 else "0.0",
+                        }
+                        for d in range(7)
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    # 1. Normal 7-day forecast + holiday/weekend tags + forecast_days=3 clamp
+    settings = _make_settings(tmp_path / "ok")
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    try:
+        qw = QWeatherGateway(settings, db, client=client)
+        res7, degs7 = await tool_fetch_weather(qw, "杭州市", 30.208, 120.212, forecast_days=7)
+        assert res7["available"] is True
+        assert degs7 == []
+        days = res7["daily_forecast"]
+        assert len(days) == 7
+        assert days[0]["date"] == "2026-01-01"
+        assert days[0]["weekday_label"] == "周四"
+        assert "元旦" in (days[0]["day_tag"] or "")
+        assert days[2]["is_rainy"] is True
+        assert days[2]["precip_mm"] == 2.4
+        assert days[0]["is_rainy"] is False
+        assert days[0]["temp_max"] == 14 and days[0]["temp_min"] == 6
+        assert any(d["day_tag"] == "工作日" for d in days)
+        assert res7["weather_card"]["temp_c"] == 12
+        assert len(res7["weather_card"]["daily_forecast"]) == 7
+
+        res3, _ = await tool_fetch_weather(qw, "杭州市", 30.208, 120.212, forecast_days=3)
+        assert len(res3["daily_forecast"]) == 3
+    finally:
+        await client.aclose()
+        await db.close()
+
+    # 2. Daily 7d empty / HTTP error keeps real-time available=True
+    for test_mode, expect_deg in (("empty", False), ("error", True)):
+        mode = test_mode
+        s2 = _make_settings(tmp_path / test_mode)
+        db2 = Database(s2.resolved_db_path)
+        await db2.init_db()
+        c2 = httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+        try:
+            qw2 = QWeatherGateway(s2, db2, client=c2)
+            res, degs = await tool_fetch_weather(qw2, "杭州市", 30.208, 120.212)
+            assert res["available"] is True
+            assert res["daily_forecast"] == []
+            assert res["weather_card"]["daily_forecast"] == []
+            if expect_deg:
+                assert DegradationCode.WEATHER_UNAVAILABLE_SKIPPED in degs
+        finally:
+            await c2.aclose()
+            await db2.close()
+
+    # 3. Quota fuse on get_daily_7d keeps real-time snapshot available=True & propagates fuse code
+    mode = "ok"
+    s3 = _make_settings(tmp_path / "fuse", qweather_daily_limit=10, qweather_monthly_limit=10)
+    db3 = Database(s3.resolved_db_path)
+    await db3.init_db()
+    c3 = httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    try:
+        qw3 = QWeatherGateway(s3, db3, client=c3)
+        orig_daily = qw3.get_daily_7d
+
+        async def _fused_daily(*args: Any, **kwargs: Any):
+            return None, {"is_stale": False}, ["WEATHER_QUOTA_CIRCUIT_OPEN"]
+
+        qw3.get_daily_7d = _fused_daily  # type: ignore[method-assign]
+        res, degs = await tool_fetch_weather(qw3, "杭州市", 30.208, 120.212)
+        assert res["available"] is True
+        assert res["daily_forecast"] == []
+        assert res["weather_card"]["temp_c"] == 12
+        assert DegradationCode.WEATHER_QUOTA_CIRCUIT_OPEN in degs
+        qw3.get_daily_7d = orig_daily  # type: ignore[method-assign]
+    finally:
+        await c3.aclose()
+        await db3.close()
+
+
+@pytest.mark.asyncio
+async def test_commute_card_full_and_navigation_only_and_chinese_labels(tmp_path: Path) -> None:
+    from app.agent.tools import tool_compare_commute
+    from app.db.database import Database
+    from app.gateways.amap import AmapGateway
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v5/place/text":
+            kw = request.url.params.get("keywords", "")
+            if "仓山校区" in kw:
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": "1",
+                        "pois": [
+                            {
+                                "id": "B0FJNU01",
+                                "name": "福建师范大学(仓山校区)",
+                                "location": "119.305200,26.031500",
+                                "typecode": "141201",
+                                "address": "上三路8号",
+                            }
+                        ],
+                    },
+                )
+            return httpx.Response(200, json={"status": "1", "pois": []})
+        if request.url.path == "/v3/distance":
+            return httpx.Response(
+                200,
+                json={"status": "1", "results": [{"distance": "5200", "duration": "900"}]},
+            )
+        if request.url.path == "/v3/direction/transit/integrated":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "route": {
+                        "transits": [
+                            {
+                                "duration": "1500",
+                                "distance": "5800",
+                                "cost": "4",
+                                "segments": [{"bus": {"buslines": [{"name": "地铁1号线"}]}}],
+                            }
+                        ]
+                    },
+                },
+            )
+        if request.url.path == "/v4/direction/bicycling":
+            return httpx.Response(
+                200,
+                json={"errcode": 0, "data": {"paths": [{"duration": 1080, "distance": 4300}]}},
+            )
+        return httpx.Response(404)
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_handler))
+    try:
+        amap = AmapGateway(settings, db, client=client)
+
+        # 1. Full origin + destination comparison
+        res_full, degs_full = await tool_compare_commute(
+            amap,
+            "福州市",
+            origin=(26.080, 119.297),
+            dest_place="福建师范大学仓山校区",
+            origin_place="三坊七巷",
+        )
+        assert degs_full == []
+        assert res_full["available"] is True
+        assert res_full["navigation_only"] is False
+        assert res_full["origin_gcj02_lat"] == 26.080
+        assert res_full["dest_gcj02_lat"] == 26.0315
+        assert "dev=0" in (res_full["amap_nav_uri"] or "")
+        assert [o["mode_label"] for o in res_full["options"]] == ["驾车", "地铁公交", "骑行"]
+        for raw_word in ("DRIVING", "TRANSIT", "BICYCLING"):
+            assert raw_word not in res_full["summary"]
+        assert "驾车" in res_full["summary"] and "地铁公交" in res_full["summary"]
+
+        # 2. Legacy cache row with raw English summary gets hydrated to Chinese + nav URI
+        legacy_key = "commute:杭州市:30.208,120.212->30.250,120.165"
+        await db.set_geo_cache(
+            legacy_key,
+            [
+                {
+                    "city": "杭州市",
+                    "available": True,
+                    "options": [{"mode": "DRIVING", "duration_minutes": 18, "distance_meters": 6200}],
+                    "summary": "DRIVING 约 18 分钟",
+                }
+            ],
+            ttl_seconds=3600,
+        )
+        res_cached, _ = await tool_compare_commute(
+            amap,
+            "杭州市",
+            origin=(30.208, 120.212),
+            destination=(30.250, 120.165),
+            dest_place="西湖",
+        )
+        assert res_cached["cache_hit"] is True
+        assert "DRIVING" not in res_cached["summary"]
+        assert "驾车 约 18 分钟" in res_cached["summary"]
+        assert res_cached["options"][0]["mode_label"] == "驾车"
+        assert "dev=0" in (res_cached["amap_nav_uri"] or "")
+
+        # 3. Destination-only (missing origin) still returns navigation_only quick nav card
+        res_nav, _ = await tool_compare_commute(
+            amap,
+            "福州市",
+            origin=None,
+            dest_place="仓山校区",
+        )
+        assert res_nav["available"] is True
+        assert res_nav["navigation_only"] is True
+        assert res_nav["options"] == []
+        assert res_nav["dest_name"] == "福建师范大学(仓山校区)"
+        assert res_nav["dest_gcj02_lat"] == 26.0315
+        assert res_nav["dest_gcj02_lng"] == 119.3052
+        assert "dev=0" in (res_nav["amap_nav_uri"] or "")
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_search_places_keyword_forwarding_generic_vs_specific(tmp_path: Path) -> None:
+    from app.agent.tools import tool_search_real_pois
+    from app.db.database import Database
+    from app.gateways.amap import AmapGateway
+
+    seen_keywords: list[str | None] = []
+
+    class _FakeAmap(AmapGateway):
+        async def search_around(
+            self,
+            city: str,
+            gcj02_lat: float,
+            gcj02_lng: float,
+            types: str,
+            radius: int = 2000,
+            page_size: int = 25,
+            *,
+            keywords: str | None = None,
+        ) -> list[dict[str, Any]]:
+            seen_keywords.append(keywords)
+            return [
+                {
+                    "poi_id": f"B0TEST{len(seen_keywords)}",
+                    "name": f"真实门店{len(seen_keywords)}",
+                    "gcj02_lat": gcj02_lat,
+                    "gcj02_lng": gcj02_lng,
+                    "typecode": "050100" if types.startswith("05") else types.split("|")[0],
+                    "address": "测试路1号",
+                }
+            ]
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient()
+    try:
+        fake_amap = _FakeAmap(settings, db, client=client)
+
+        for generic_q in ("美食", "餐厅", "吃饭", "聚餐", "今天去哪吃", "咖啡", "酒吧", "KTV", "桌游", "影院", "停车场", "药店", "充电桩", "公厕"):
+            seen_keywords.clear()
+            pois, _ = await tool_search_real_pois(fake_amap, "杭州市", generic_q, lat=30.208, lng=120.212, limit=3)
+            assert len(pois) == 1
+            assert seen_keywords == [None], f"generic query {generic_q!r} should pass keywords=None, got {seen_keywords}"
+
+        for specific_q, expected_kw in (
+            ("潮汕牛肉锅", "潮汕牛肉锅"),
+            ("海底捞", "海底捞"),
+            ("帮我找附近的星巴克咖啡", "星巴克咖啡"),
+            ("川菜", "川菜"),
+        ):
+            seen_keywords.clear()
+            pois, _ = await tool_search_real_pois(fake_amap, "杭州市", specific_q, lat=30.208, lng=120.212, limit=3)
+            assert len(pois) == 1
+            assert seen_keywords == [expected_kw], f"specific query {specific_q!r} expected {expected_kw!r}, got {seen_keywords}"
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_sse_rich_cards_ordering_dedupe_and_legacy_metadata_compat(tmp_path: Path) -> None:
+    from app.agent.graph import AssistantService
+    from app.db.checkpoint import CheckpointStore
+    from app.db.database import Database
+    from app.gateways.amap import AmapGateway
+    from app.gateways.deepseek import DeepSeekStreamEvent
+    from app.gateways.qweather import QWeatherGateway
+
+    recorded: list[tuple[str, str, dict[str, str]]] = []
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    cp = CheckpointStore(settings.resolved_checkpoint_db_path)
+    await cp.init_db()
+    client = httpx.AsyncClient(transport=_mock_transport(recorded))
+    service = AssistantService(
+        settings,
+        db,
+        cp,
+        AmapGateway(settings, db, client=client),
+        QWeatherGateway(settings, db, client=client),
+        type("_Stub", (), {"is_configured": True})(),  # type: ignore[arg-type]
+    )
+
+    llm_round = 0
+
+    async def _llm_stream(*args: Any, **kwargs: Any):
+        nonlocal llm_round
+        llm_round += 1
+        if llm_round == 1:
+            yield DeepSeekStreamEvent(
+                type="tool_calls_complete",
+                tool_calls=[
+                    {"id": "w1", "type": "function", "function": {"name": "get_weather", "arguments": '{"city":"杭州市","forecast_days":7}'}},
+                    {"id": "c1", "type": "function", "function": {"name": "compare_commute", "arguments": '{"city":"杭州市","origin_place":"文泽路","dest_place":"龙湖滨江天街"}'}},
+                    {"id": "p1", "type": "function", "function": {"name": "search_places", "arguments": '{"city":"杭州市","keyword":"停车场","category":"PARKING"}'}},
+                ],
+                finish_reason="tool_calls",
+            )
+            yield DeepSeekStreamEvent(type="done", finish_reason="tool_calls")
+        elif llm_round == 2:
+            # Repeat weather & commute on round 2 to verify SSE dedupe flags!
+            yield DeepSeekStreamEvent(
+                type="tool_calls_complete",
+                tool_calls=[
+                    {"id": "w2", "type": "function", "function": {"name": "get_weather", "arguments": '{"city":"杭州市"}'}},
+                    {"id": "c2", "type": "function", "function": {"name": "compare_commute", "arguments": '{"city":"杭州市","origin_place":"文泽路","dest_place":"龙湖滨江天街"}'}},
+                ],
+                finish_reason="tool_calls",
+            )
+            yield DeepSeekStreamEvent(type="done", finish_reason="tool_calls")
+        else:
+            yield DeepSeekStreamEvent(type="text_delta", text="天气与路线已为你准备好。")
+            yield DeepSeekStreamEvent(type="done", finish_reason="stop")
+
+    service.deepseek.stream_chat_with_tools = _llm_stream  # type: ignore[attr-defined]
+    await service.init()
+
+    try:
+        frames: list[str] = []
+        async for frame in service.stream_chat(
+            device_id=_DEVICE_A,
+            message="查下未来7天天气和去龙湖天街怎么走",
+            city="杭州市",
+            lat=30.208,
+            lng=120.212,
+        ):
+            frames.append(frame)
+
+        events = _parse_sse_events("".join(frames))
+        ev_names = [n for n, _ in events]
+
+        # Exact frame ordering & single emission dedupe
+        assert ev_names.count("weather_card") == 1
+        assert ev_names.count("commute_card") == 1
+        assert ev_names.count("poi_cards") == 1
+        last_round1_step_done = [i for i, n in enumerate(ev_names) if n == "step_done"][2]
+        assert last_round1_step_done < ev_names.index("weather_card")
+        assert ev_names.index("weather_card") < ev_names.index("commute_card")
+        assert ev_names.index("commute_card") < ev_names.index("poi_cards")
+        assert ev_names.index("poi_cards") < ev_names.index("text_delta")
+
+        # Past-tense Chinese labels & zero raw English commute modes
+        step_dones = [d for n, d in events if n == "step_done"]
+        for sd in step_dones:
+            assert sd["label"].startswith("已"), sd["label"]
+            for raw_word in ("DRIVING", "TRANSIT", "BICYCLING"):
+                assert raw_word not in (sd.get("summary") or "")
+
+        weather_ev = next(d for n, d in events if n == "weather_card")
+        assert len(weather_ev["daily_forecast"]) == 7
+        commute_ev = next(d for n, d in events if n == "commute_card")
+        assert "dev=0" in commute_ev["amap_nav_uri"]
+        assert all(opt["mode_label"] in ("驾车", "地铁公交", "骑行") for opt in commute_ev["options"])
+
+        # History persistence round-trip
+        thread_id = next(d["thread_id"] for n, d in events if n == "meta")
+        thread = await service.get_thread(thread_id, _DEVICE_A)
+        asst_msg = next(m for m in thread.messages if m.role == "assistant")
+        assert asst_msg.weather_card is not None and len(asst_msg.weather_card.daily_forecast) == 7
+        assert asst_msg.commute_card is not None and asst_msg.commute_card.dest_name
+        assert len(asst_msg.steps) == 5
+        assert all(s.label.startswith("已") for s in asst_msg.steps)
+
+        # Legacy metadata_json row without new fields + malformed weather_card
+        legacy_thread_id = "thr_legacy_compat"
+        await cp.append_turn_messages(
+            thread_id=legacy_thread_id,
+            device_id=_DEVICE_A,
+            session_id=None,
+            title="旧记录",
+            user_content="你好",
+            user_metadata={"has_image": False, "step_count": 0},
+            assistant_content="旧回答",
+            assistant_metadata={"has_image": False, "step_count": 0, "poi_cards": [], "session_draft": None},
+            ttl_days=7,
+            now=datetime.now(timezone.utc),
+        )
+        await cp.append_turn_messages(
+            thread_id=legacy_thread_id,
+            device_id=_DEVICE_A,
+            session_id=None,
+            title="旧记录",
+            user_content="再问",
+            user_metadata={"has_image": False, "step_count": 0},
+            assistant_content="坏卡片回答",
+            assistant_metadata={"weather_card": {"bad": 1}, "commute_card": {"bad": 2}, "steps": [{"bad": 3}]},
+            ttl_days=7,
+            now=datetime.now(timezone.utc),
+        )
+        legacy_thread = await service.get_thread(legacy_thread_id, _DEVICE_A)
+        legacy_assts = [m for m in legacy_thread.messages if m.role == "assistant"]
+        assert len(legacy_assts) == 2
+        for m in legacy_assts:
+            assert m.weather_card is None
+            assert m.commute_card is None
+            assert m.steps == []
+    finally:
+        await service.close()
+        await client.aclose()
+        await cp.close()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_layer2_sanitized_member_briefs_no_sensitive_fields(tmp_path: Path) -> None:
+    from app.agent.graph import STATIC_SYSTEM_PROMPT, _build_layer2_system_block
+    from app.agent.tools import read_session_readonly
+    from app.db.database import Database
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    try:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        exp_iso = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+        async with db.immediate_transaction() as conn:
+            await conn.execute(
+                """
+                INSERT INTO party_sessions (
+                    session_id, share_code, organizer_token_hash,
+                    title, city, target_time, time_slot, mode,
+                    expected_participants, status, planning_version,
+                    created_at, updated_at, expires_at
+                ) VALUES (
+                    'sess_brief_01', 'BRF2345678', 'hash_brf_01',
+                    '周五晚饭', '福州市', ?, 'DINNER', 'COMBO',
+                    4, 'COLLECTING', 1, ?, ?, ?
+                );
+                """,
+                (exp_iso, now_iso, now_iso, exp_iso),
+            )
+            members = [
+                ("p_web_secret_1", "小林超长昵称超过十二个字符啦", "仓山校区", 26.0315, 119.3052, "WEB_FORM", 1, "idemp_secret_key_001"),
+                ("p_man_secret_2", "团长", "三坊七巷", 26.0801, 119.2974, "MANUAL", 1, None),
+                ("p_ai_secret_3", "阿伟", "东街口", 26.0822, 119.2988, "CHAT_AI", 0, None),
+            ]
+            for pid, nick, oname, lat, lng, src, active, idemp in members:
+                await conn.execute(
+                    """
+                    INSERT INTO participant_expectations (
+                        id, session_id, nickname, origin_name,
+                        origin_gcj02_lat, origin_gcj02_lng,
+                        travel_mode, budget_max, hard_avoid_tags_json, prefer_categories_json,
+                        is_active, source, idempotency_key, created_at, updated_at
+                    ) VALUES (?, 'sess_brief_01', ?, ?, ?, ?, 'TRANSIT', 100, '[]', '[]', ?, ?, ?, ?, ?);
+                    """,
+                    (pid, nick, oname, lat, lng, active, src, idemp, now_iso, now_iso),
+                )
+
+        info = await read_session_readonly(db, "sess_brief_01")
+        assert info is not None
+        briefs = info["member_briefs"]
+        assert len(briefs) == 3
+
+        # Verify ONLY sanitized keys are exposed
+        for mb in briefs:
+            assert set(mb.keys()) == {"nickname", "source_label", "is_active", "origin_name"}
+            assert len(mb["nickname"]) <= 12
+
+        by_src = {mb["source_label"]: mb for mb in briefs}
+        assert set(by_src.keys()) == {"自助填表", "手动", "群聊"}
+        assert by_src["群聊"]["is_active"] is False
+
+        layer2_text = _build_layer2_system_block(
+            city="福州市",
+            lat=None,
+            lng=None,
+            session_info=info,
+        )
+        assert "现有成员：" in layer2_text
+        assert "自助填表" in layer2_text
+        assert "团长[手动]" in layer2_text
+        assert "阿伟[群聊·暂不参加]" in layer2_text
+        # Sensitive fields MUST NOT leak into Layer 2 prompt
+        for forbidden in ("26.0315", "119.3052", "idemp_secret_key_001", "p_web_secret_1", "p_man_secret_2", "p_ai_secret_3"):
+            assert forbidden not in layer2_text
+
+        # STATIC_SYSTEM_PROMPT mentions checking existing members & protecting self-filled companions
+        assert "现有成员" in STATIC_SYSTEM_PROMPT
+        assert "自助填表" in STATIC_SYSTEM_PROMPT
+    finally:
+        await db.close()

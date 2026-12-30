@@ -84,6 +84,7 @@ data class LocalSessionEntity(
     val createdAt: String,
     val updatedAt: String,
     val myNickname: String? = null,
+    val expectedParticipants: Int? = null,
 )
 
 @Entity(tableName = "confirmed_plan_snapshots")
@@ -297,7 +298,7 @@ interface GatherPointDao {
         ConfirmedPlanSnapshotEntity::class,
         TravelBriefingCacheEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class GatherPointDatabase : RoomDatabase() {
@@ -322,6 +323,18 @@ abstract class GatherPointDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3_STATEMENTS: List<String> = listOf(
+            "ALTER TABLE local_sessions ADD COLUMN expectedParticipants INTEGER",
+        )
+
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_2_3_STATEMENTS.forEach { sql ->
+                    db.execSQL(sql)
+                }
+            }
+        }
+
         @Volatile
         private var instance: GatherPointDatabase? = null
 
@@ -332,7 +345,7 @@ abstract class GatherPointDatabase : RoomDatabase() {
                     GatherPointDatabase::class.java,
                     DATABASE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -106,8 +107,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import com.gatherpoint.mvp.core.database.LocalSessionEntity
 import com.gatherpoint.mvp.core.database.MerchantPreferenceEntity
+import com.gatherpoint.mvp.core.network.AiCommuteCardEventData
 import com.gatherpoint.mvp.core.network.AiSessionDraftCard
 import com.gatherpoint.mvp.core.network.AiStreamEvent
+import com.gatherpoint.mvp.core.network.AiWeatherCardEventData
 import com.gatherpoint.mvp.core.network.BatchParticipantsRequest
 import com.gatherpoint.mvp.core.network.CreateSessionRequest
 import com.gatherpoint.mvp.core.network.EphemeralImageEncoder
@@ -133,6 +136,7 @@ import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
 import com.gatherpoint.mvp.core.ui.GpInputField
 import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
+import com.gatherpoint.mvp.core.ui.MapNavigationHelper
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.OrganizerAutoJoinResult
@@ -191,9 +195,10 @@ private data class ChatBubbleState(
     val steps: List<LiveCheckStep> = emptyList(),
     val stepCount: Int = 0,
     val stepsExpanded: Boolean = false,
-    val textExpanded: Boolean = false,
     val isStreaming: Boolean = false,
     val poiCards: List<PoiDetail> = emptyList(),
+    val weatherCard: AiWeatherCardEventData? = null,
+    val commuteCard: AiCommuteCardEventData? = null,
     val sessionDraft: AiSessionDraftCard? = null,
     val confirmedSessionId: String? = null,
     val degradationNote: String? = null,
@@ -310,6 +315,7 @@ private fun LifeChatSubTab(
     var showLinkSessionSheet by remember { mutableStateOf(false) }
     var pendingOriginConfirm by remember { mutableStateOf<Pair<String, AiSessionDraftCard>?>(null) }
     var pendingOriginFromImage by remember { mutableStateOf(false) }
+    var pendingOriginMergeMode by remember { mutableStateOf(DraftUpdateMergeMode.SMART_MERGE) }
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingScreenshotAutoSend by rememberSaveable { mutableStateOf(false) }
@@ -402,16 +408,27 @@ private fun LifeChatSubTab(
             }.onSuccess { resp ->
                 messages.clear()
                 resp.messages.forEach { item ->
+                    val mappedSteps = item.steps.mapIndexed { idx, step ->
+                        LiveCheckStep(
+                            stepId = "hist_${idx}_${step.toolName}",
+                            label = step.label,
+                            status = step.status,
+                            durationMs = step.durationMs,
+                            summary = step.summary.takeIf { it.isNotBlank() },
+                        )
+                    }
                     messages.add(
                         ChatBubbleState(
                             localId = item.messageId.ifBlank { UUID.randomUUID().toString() },
                             role = item.role,
                             content = item.content,
                             hasImage = item.hasImage,
-                            stepCount = item.stepCount,
+                            steps = mappedSteps,
+                            stepCount = max(item.stepCount, mappedSteps.size),
                             stepsExpanded = false,
-                            textExpanded = false,
                             poiCards = item.poiCards,
+                            weatherCard = item.weatherCard,
+                            commuteCard = item.commuteCard,
                             sessionDraft = item.sessionDraft,
                             createdAt = item.createdAt,
                         ),
@@ -533,7 +550,8 @@ private fun LifeChatSubTab(
                     container.dao.getLocalSession(sid)?.organizerToken
                 }
             }
-            val sameCityGps = resolveChatGpsForCity(lastCity, lastKnownLocation)
+            val effectiveChatCity = linkedSession?.city?.trim()?.takeIf { it.isNotEmpty() } ?: lastCity
+            val sameCityGps = resolveChatGpsForCity(effectiveChatCity, lastKnownLocation)
             val threadTitleHint = messages.firstOrNull { it.role == "user" }?.content
                 ?.takeIf { it.isNotBlank() }
                 ?: finalPrompt
@@ -544,7 +562,7 @@ private fun LifeChatSubTab(
                 message = finalPrompt,
                 organizerToken = organizerToken,
                 threadId = threadId,
-                city = lastCity,
+                city = effectiveChatCity,
                 currentGcj02Lat = sameCityGps?.first,
                 currentGcj02Lng = sameCityGps?.second,
                 sessionId = if (organizerToken != null) requestLinkedSessionId else null,
@@ -625,6 +643,18 @@ private fun LifeChatSubTab(
                         }
                     }
 
+                    is AiStreamEvent.WeatherCard -> {
+                        updateMessage(assistantId) { current ->
+                            current.copy(weatherCard = typed.data)
+                        }
+                    }
+
+                    is AiStreamEvent.CommuteCard -> {
+                        updateMessage(assistantId) { current ->
+                            current.copy(commuteCard = typed.data)
+                        }
+                    }
+
                     is AiStreamEvent.SessionDraft -> {
                         // Strict Human-in-the-Loop: ONLY display draft card; NEVER auto-create!
                         updateMessage(assistantId) { current ->
@@ -697,6 +727,7 @@ private fun LifeChatSubTab(
         fromImage: Boolean,
         resolvedParticipants: List<ParticipantDraft>,
         skippedCount: Int,
+        mergeMode: DraftUpdateMergeMode = DraftUpdateMergeMode.SMART_MERGE,
     ) {
         if (busyDraftId != null) return
         busyDraftId = draft.draftId
@@ -721,8 +752,51 @@ private fun LifeChatSubTab(
                 val isActualUpdate = existingLocal != null
                 val sessionId: String
                 val organizerToken: String
+                val validParticipants = resolvedParticipants.filter(::hasValidOriginCoords)
+                val finalSkippedCount = (draft.participants.size - validParticipants.size).coerceAtLeast(skippedCount)
+                val source = if (fromImage) ParticipantSource.CHAT_IMAGE_AI else ParticipantSource.CHAT_AI
+                val incomingRequests = validParticipants.map { p ->
+                    ParticipantUpsertRequest(
+                        nickname = p.nickname.trim().ifBlank { "朋友" },
+                        originName = (p.originName ?: p.originText).orEmpty().ifBlank { "待确认出发地" },
+                        originGcj02Lat = p.originGcj02Lat!!,
+                        originGcj02Lng = p.originGcj02Lng!!,
+                        travelMode = p.travelMode,
+                        budgetMax = p.budgetMax ?: 150,
+                        hardAvoidTags = p.hardAvoidTags,
+                        preferCategories = p.preferCategories,
+                        isActive = true,
+                        source = source,
+                    )
+                }
+
+                val toastMessage: String
 
                 if (existingLocal != null) {
+                    sessionId = existingLocal.sessionId
+                    organizerToken = existingLocal.organizerToken
+
+                    // Refresh latest server member list first to avoid stale overwrites or exceeding 8.
+                    val latestDetail = container.api.getSessionDetail(
+                        sessionId = existingLocal.sessionId,
+                        organizerToken = existingLocal.organizerToken,
+                    )
+                    val mergePlan = if (incomingRequests.isNotEmpty()) {
+                        planDraftParticipantUpdate(
+                            existing = latestDetail.participants,
+                            incoming = incomingRequests,
+                            myNickname = existingLocal.myNickname,
+                            mode = mergeMode,
+                        )
+                    } else {
+                        null
+                    }
+                    if (mergePlan != null && mergePlan.hasOverflow) {
+                        throw IllegalStateException(
+                            "合并后将达到 ${mergePlan.projectedTotalCount} 人，超过 8 人上限，请先精简名单",
+                        )
+                    }
+
                     val updated = container.api.updateSession(
                         sessionId = existingLocal.sessionId,
                         organizerToken = existingLocal.organizerToken,
@@ -734,8 +808,6 @@ private fun LifeChatSubTab(
                             mode = resolvedMode,
                         ),
                     )
-                    sessionId = updated.session.sessionId
-                    organizerToken = existingLocal.organizerToken
                     val nowIso = OffsetDateTime.now(ZoneId.of("Asia/Shanghai")).toString()
                     withContext(Dispatchers.IO) {
                         container.dao.upsertLocalSession(
@@ -748,7 +820,48 @@ private fun LifeChatSubTab(
                                 status = updated.session.status.name,
                                 lastOpenedAt = nowIso,
                                 updatedAt = nowIso,
+                                myNickname = mergePlan?.preservedOrganizerNickname ?: existingLocal.myNickname,
+                                expectedParticipants = updated.session.expectedParticipants,
                             ),
+                        )
+                    }
+
+                    if (mergePlan != null) {
+                        // Never call replaceExisting=true; protect WEB_FORM idempotency keys & 8/8 self-edit.
+                        for (toDelete in mergePlan.toDelete) {
+                            container.api.deleteParticipant(
+                                sessionId = sessionId,
+                                participantId = toDelete.id,
+                                organizerToken = organizerToken,
+                            )
+                        }
+                        for (patchOp in mergePlan.toPatch) {
+                            container.api.updateParticipant(
+                                sessionId = sessionId,
+                                participantId = patchOp.participantId,
+                                organizerToken = organizerToken,
+                                request = patchOp.request,
+                            )
+                        }
+                        if (mergePlan.toAdd.isNotEmpty()) {
+                            container.api.batchAddParticipants(
+                                sessionId = sessionId,
+                                organizerToken = organizerToken,
+                                request = BatchParticipantsRequest(
+                                    replaceExisting = false,
+                                    participants = mergePlan.toAdd,
+                                ),
+                            )
+                        }
+                        toastMessage = formatDraftMergeResultToast(
+                            plan = mergePlan,
+                            skippedCount = finalSkippedCount,
+                        )
+                    } else {
+                        toastMessage = formatDraftConfirmedToast(
+                            isUpdate = true,
+                            addedCount = 0,
+                            skippedCount = finalSkippedCount,
                         )
                     }
                 } else {
@@ -780,42 +893,22 @@ private fun LifeChatSubTab(
                                 lastOpenedAt = nowIso,
                                 createdAt = created.session.createdAt,
                                 updatedAt = created.session.updatedAt,
+                                expectedParticipants = created.session.expectedParticipants,
                             ),
                         )
                     }
-                }
 
-                // Only add participants with real coordinates
-                val validParticipants = resolvedParticipants.filter(::hasValidOriginCoords)
-                val finalSkippedCount = (draft.participants.size - validParticipants.size).coerceAtLeast(skippedCount)
-                var addedCount = 0
-                if (validParticipants.isNotEmpty()) {
-                    val source = if (fromImage) ParticipantSource.CHAT_IMAGE_AI else ParticipantSource.CHAT_AI
-                    val batchResp = container.api.batchAddParticipants(
-                        sessionId = sessionId,
-                        organizerToken = organizerToken,
-                        request = BatchParticipantsRequest(
-                            replaceExisting = false,
-                            participants = validParticipants.map { p ->
-                                ParticipantUpsertRequest(
-                                    nickname = p.nickname.trim().ifBlank { "朋友" },
-                                    originName = (p.originName ?: p.originText).orEmpty().ifBlank { "待确认出发地" },
-                                    originGcj02Lat = p.originGcj02Lat!!,
-                                    originGcj02Lng = p.originGcj02Lng!!,
-                                    travelMode = p.travelMode,
-                                    budgetMax = p.budgetMax ?: 150,
-                                    hardAvoidTags = p.hardAvoidTags,
-                                    preferCategories = p.preferCategories,
-                                    isActive = true,
-                                    source = source,
-                                )
-                            },
-                        ),
-                    )
-                    addedCount = validParticipants.size
-
-                    // When creating a new session, auto-join organizer if not already in participants
-                    if (!isActualUpdate) {
+                    var addedCount = 0
+                    if (incomingRequests.isNotEmpty()) {
+                        val batchResp = container.api.batchAddParticipants(
+                            sessionId = sessionId,
+                            organizerToken = organizerToken,
+                            request = BatchParticipantsRequest(
+                                replaceExisting = false,
+                                participants = incomingRequests,
+                            ),
+                        )
+                        addedCount = incomingRequests.size
                         val profile = OrganizerProfileStore(context).loadProfile()
                         if (!isOrganizerInParticipants(batchResp.participants, profile.nickname)) {
                             val pinnedPlaces = QuickPlacesStore(context).loadPinnedPlaces()
@@ -834,39 +927,36 @@ private fun LifeChatSubTab(
                                 existingParticipants = batchResp.participants,
                             )
                         }
+                    } else {
+                        val profile = OrganizerProfileStore(context).loadProfile()
+                        val pinnedPlaces = QuickPlacesStore(context).loadPinnedPlaces()
+                        val origin = resolveOrganizerOriginForCity(
+                            targetCity = resolvedCity,
+                            lastKnownLocation = container.lastKnownLocation.value,
+                            profile = profile,
+                            pinnedQuickPlaces = pinnedPlaces,
+                        )
+                        tryAutoJoinOrganizer(
+                            container = container,
+                            sessionId = sessionId,
+                            organizerToken = organizerToken,
+                            profile = profile,
+                            origin = origin,
+                        )
                     }
-                } else if (!isActualUpdate) {
-                    val profile = OrganizerProfileStore(context).loadProfile()
-                    val pinnedPlaces = QuickPlacesStore(context).loadPinnedPlaces()
-                    val origin = resolveOrganizerOriginForCity(
-                        targetCity = resolvedCity,
-                        lastKnownLocation = container.lastKnownLocation.value,
-                        profile = profile,
-                        pinnedQuickPlaces = pinnedPlaces,
-                    )
-                    tryAutoJoinOrganizer(
-                        container = container,
-                        sessionId = sessionId,
-                        organizerToken = organizerToken,
-                        profile = profile,
-                        origin = origin,
+                    toastMessage = formatDraftConfirmedToast(
+                        isUpdate = false,
+                        addedCount = addedCount,
+                        skippedCount = finalSkippedCount,
                     )
                 }
 
                 container.setActiveSession(sessionId)
-                Triple(sessionId, isActualUpdate, addedCount to finalSkippedCount)
-            }.onSuccess { (sessionId, isActualUpdate, counts) ->
+                sessionId to toastMessage
+            }.onSuccess { (sessionId, toastMessage) ->
                 pendingOriginConfirm = null
                 updateMessage(localMsgId) { it.copy(confirmedSessionId = sessionId) }
-                Toast.makeText(
-                    context,
-                    formatDraftConfirmedToast(
-                        isUpdate = isActualUpdate,
-                        addedCount = counts.first,
-                        skippedCount = counts.second,
-                    ),
-                    Toast.LENGTH_SHORT,
-                ).show()
+                Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
                 onJumpToPartySession(sessionId)
             }.onFailure { err ->
                 Toast.makeText(context, friendlyErrorMessage(err), Toast.LENGTH_LONG).show()
@@ -875,11 +965,17 @@ private fun LifeChatSubTab(
         }
     }
 
-    fun confirmSessionDraft(localMsgId: String, draft: AiSessionDraftCard, fromImage: Boolean) {
+    fun confirmSessionDraft(
+        localMsgId: String,
+        draft: AiSessionDraftCard,
+        fromImage: Boolean,
+        mergeMode: DraftUpdateMergeMode = DraftUpdateMergeMode.SMART_MERGE,
+    ) {
         if (busyDraftId != null) return
         val hasMissingCoords = draft.participants.any { !hasValidOriginCoords(it) }
         if (hasMissingCoords) {
             pendingOriginFromImage = fromImage
+            pendingOriginMergeMode = mergeMode
             pendingOriginConfirm = localMsgId to draft
             return
         }
@@ -889,6 +985,7 @@ private fun LifeChatSubTab(
             fromImage = fromImage,
             resolvedParticipants = draft.participants,
             skippedCount = 0,
+            mergeMode = mergeMode,
         )
     }
 
@@ -1349,8 +1446,14 @@ private fun LifeChatSubTab(
                         onToggleSteps = {
                             updateMessage(msg.localId) { it.copy(stepsExpanded = !it.stepsExpanded) }
                         },
-                        onToggleTextExpand = {
-                            updateMessage(msg.localId) { it.copy(textExpanded = !it.textExpanded) }
+                        onNavigateCommute = { card ->
+                            MapNavigationHelper.openMapNavigation(
+                                context = context,
+                                navUri = card.amapNavUri,
+                                name = card.destName,
+                                lat = card.destGcj02Lat ?: 0.0,
+                                lng = card.destGcj02Lng ?: 0.0,
+                            )
                         },
                         onNavigatePoi = { poi ->
                             NativeHelpers.openAmapNavigation(
@@ -1362,8 +1465,8 @@ private fun LifeChatSubTab(
                             )
                         },
                         onStartPartyFromPoi = { poi -> startPartyFromPoi(poi) },
-                        onConfirmDraft = { draft ->
-                            confirmSessionDraft(msg.localId, draft, msg.hasImage)
+                        onConfirmDraft = { draft, mergeMode ->
+                            confirmSessionDraft(msg.localId, draft, msg.hasImage, mergeMode)
                         },
                         onOpenConfirmedSession = { sid -> onJumpToPartySession(sid) },
                         onRetry = {
@@ -1803,6 +1906,7 @@ private fun LifeChatSubTab(
                     fromImage = pendingOriginFromImage,
                     resolvedParticipants = resolvedParticipants,
                     skippedCount = skippedCount,
+                    mergeMode = pendingOriginMergeMode,
                 )
             },
             onDismiss = { pendingOriginConfirm = null },
@@ -2050,10 +2154,10 @@ private fun AssistantChatCard(
     wishlistPoiIds: Set<String>,
     onToggleWishlistPoi: (PoiDetail) -> Unit,
     onToggleSteps: () -> Unit,
-    onToggleTextExpand: () -> Unit,
+    onNavigateCommute: (AiCommuteCardEventData) -> Unit,
     onNavigatePoi: (PoiDetail) -> Unit,
     onStartPartyFromPoi: (PoiDetail) -> Unit,
-    onConfirmDraft: (AiSessionDraftCard) -> Unit,
+    onConfirmDraft: (AiSessionDraftCard, DraftUpdateMergeMode) -> Unit,
     onOpenConfirmedSession: (String) -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -2099,12 +2203,13 @@ private fun AssistantChatCard(
         } else if (displayStepCount > 0) {
             Row(
                 modifier = Modifier
+                    .heightIn(min = 40.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(BgSubtle)
                     .clickable(enabled = msg.steps.isNotEmpty(), role = Role.Button) {
                         onToggleSteps()
                     }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -2195,48 +2300,24 @@ private fun AssistantChatCard(
             Spacer(modifier = Modifier.height(8.dp))
         }
 
-        // AI reply body: default 3-line summary + 展开详情
-        if (msg.content.isNotBlank()) {
-            var hasOverflow by remember(msg.content) { mutableStateOf(false) }
-            val canToggle = msg.textExpanded || hasOverflow || msg.content.length > 80
+        // Rich cards placed right below check-steps capsule and ABOVE Markdown body
+        // (matches SSE order: step_done -> weather_card / commute_card -> text_delta)
+        if (msg.weatherCard != null) {
+            AssistantWeatherCard(card = msg.weatherCard)
+            Spacer(modifier = Modifier.height(10.dp))
+        }
 
-            Text(
-                text = msg.content.trim(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextPrimary,
-                maxLines = if (msg.textExpanded || msg.isStreaming) Int.MAX_VALUE else 3,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = { layout ->
-                    if (!msg.textExpanded && layout.hasVisualOverflow) {
-                        hasOverflow = true
-                    }
-                },
+        if (msg.commuteCard != null) {
+            AssistantCommuteCard(
+                card = msg.commuteCard,
+                onNavigate = { onNavigateCommute(msg.commuteCard) },
             )
+            Spacer(modifier = Modifier.height(10.dp))
+        }
 
-            if (!msg.isStreaming && canToggle) {
-                Row(
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(role = Role.Button, onClick = onToggleTextExpand)
-                        .defaultMinSize(minHeight = 36.dp)
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = if (msg.textExpanded) "收起详情" else "展开详情",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = BrandPrimary,
-                    )
-                    Icon(
-                        imageVector = if (msg.textExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = BrandPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
+        // AI reply body rendered with CommonMark AST + GFM tables in full (no snap-back to 3 lines)
+        if (msg.content.isNotBlank()) {
+            AssistantMarkdownText(markdown = msg.content.trim())
         } else if (msg.isStreaming) {
             Text(
                 text = "正在整理建议…",
@@ -2336,7 +2417,7 @@ private fun AssistantChatCard(
                 draft = msg.sessionDraft,
                 confirmedSessionId = msg.confirmedSessionId,
                 isSubmitting = busyDraftId == msg.sessionDraft.draftId,
-                onConfirm = { onConfirmDraft(msg.sessionDraft) },
+                onConfirm = { mergeMode -> onConfirmDraft(msg.sessionDraft, mergeMode) },
                 onOpenSession = onOpenConfirmedSession,
             )
         }
@@ -2537,9 +2618,12 @@ private fun SessionDraftConfirmCard(
     draft: AiSessionDraftCard,
     confirmedSessionId: String?,
     isSubmitting: Boolean,
-    onConfirm: () -> Unit,
+    onConfirm: (DraftUpdateMergeMode) -> Unit,
     onOpenSession: (String) -> Unit,
 ) {
+    val isUpdate = isUpdateDraft(draft)
+    var mergeMode by remember(draft.draftId) { mutableStateOf(DraftUpdateMergeMode.SMART_MERGE) }
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = BrandTint,
@@ -2557,9 +2641,9 @@ private fun SessionDraftConfirmCard(
             ) {
                 WarmPill(
                     text = when {
-                        confirmedSessionId != null && isUpdateDraft(draft) -> "已更新聚会"
+                        confirmedSessionId != null && isUpdate -> "已更新聚会"
                         confirmedSessionId != null -> "已发起聚会"
-                        isUpdateDraft(draft) -> "更新提议"
+                        isUpdate -> "更新提议"
                         else -> "聚会提议"
                     },
                     tone = if (confirmedSessionId != null) WarmPillTone.Safe else WarmPillTone.Warn,
@@ -2602,6 +2686,32 @@ private fun SessionDraftConfirmCard(
                 )
             }
 
+            if (isUpdate && draft.participants.isNotEmpty() && confirmedSessionId == null) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    GpSegmentedSwitch(
+                        options = listOf("智能合并", "覆盖原名单"),
+                        selectedIndex = if (mergeMode == DraftUpdateMergeMode.REPLACE_NON_WEB) 1 else 0,
+                        onSelect = { idx ->
+                            mergeMode = if (idx == 1) {
+                                DraftUpdateMergeMode.REPLACE_NON_WEB
+                            } else {
+                                DraftUpdateMergeMode.SMART_MERGE
+                            }
+                        },
+                        compact = true,
+                    )
+                    Text(
+                        text = if (mergeMode == DraftUpdateMergeMode.SMART_MERGE) {
+                            "按昵称匹配更新，默认保护已自助填表的同伴与团长标记"
+                        } else {
+                            "移除旧手动/群聊成员并按新名单重排，仍保护已自助填表的同伴"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
+
             if (draft.participants.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -2625,7 +2735,7 @@ private fun SessionDraftConfirmCard(
                 PrimaryActionButton(
                     text = draftActionButtonLabel(draft, isSubmitting),
                     enabled = !isSubmitting,
-                    onClick = onConfirm,
+                    onClick = { onConfirm(mergeMode) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

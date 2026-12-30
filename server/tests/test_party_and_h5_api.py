@@ -972,3 +972,111 @@ def test_input_validation_hygiene_whitespace_and_exclude_caps(tmp_path: Path) ->
             ).status_code
             == 422
         )
+
+
+def test_expected_participants_crud_no_version_bump_and_locked_409(tmp_path: Path) -> None:
+    app = create_app(_make_settings(tmp_path))
+    with TestClient(app) as client:
+        # Out-of-range create -> 422
+        base_body = {
+            "title": "预计人数测试",
+            "city": "杭州市",
+            "target_time": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+            "time_slot": "DINNER",
+            "mode": "COMBO",
+        }
+        assert client.post("/api/v1/sessions", json={**base_body, "expected_participants": 1}).status_code == 422
+        assert client.post("/api/v1/sessions", json={**base_body, "expected_participants": 9}).status_code == 422
+
+        created = client.post("/api/v1/sessions", json={**base_body, "expected_participants": 4})
+        assert created.status_code == 201, created.text
+        session_id = created.json()["session"]["session_id"]
+        share_code = created.json()["session"]["share_code"]
+        token = created.json()["organizer_token"]
+        headers = {"X-Organizer-Token": token}
+        assert created.json()["session"]["expected_participants"] == 4
+        assert created.json()["session"]["planning_version"] == 0
+
+        # Add 3 participants -> planning_version = 1
+        batch = client.post(
+            f"/api/v1/sessions/{session_id}/participants/batch",
+            headers=headers,
+            json={
+                "participants": [
+                    {
+                        "nickname": f"同伴{i}",
+                        "origin_name": "西湖",
+                        "origin_gcj02_lat": 30.25,
+                        "origin_gcj02_lng": 120.16,
+                        "travel_mode": "TRANSIT",
+                        "budget_max": 100,
+                    }
+                    for i in range(3)
+                ]
+            },
+        )
+        assert batch.status_code == 201, batch.text
+        pv_before = batch.json()["planning_version"]
+
+        # Lowering expected_participants below participant_count (3 -> 2) is allowed & does NOT bump planning_version!
+        patched = client.patch(
+            f"/api/v1/sessions/{session_id}",
+            headers=headers,
+            json={"expected_participants": 2},
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["session"]["expected_participants"] == 2
+        assert patched.json()["session"]["planning_version"] == pv_before
+
+        # Public H5 endpoint exposes expected_participants and preserves max_participants == 8
+        pub = client.get(f"/api/v1/public/sessions/{share_code}")
+        assert pub.status_code == 200
+        assert pub.json()["expected_participants"] == 2
+        assert pub.json()["max_participants"] == 8
+
+        # Invalid PATCH bounds -> 422
+        assert client.patch(f"/api/v1/sessions/{session_id}", headers=headers, json={"expected_participants": 1}).status_code == 422
+        assert client.patch(f"/api/v1/sessions/{session_id}", headers=headers, json={"expected_participants": 9}).status_code == 422
+
+        # Clear via clear_expected_participants flag -> NULL (no version bump)
+        cleared_flag = client.patch(
+            f"/api/v1/sessions/{session_id}",
+            headers=headers,
+            json={"clear_expected_participants": True},
+        )
+        assert cleared_flag.status_code == 200, cleared_flag.text
+        assert cleared_flag.json()["session"]["expected_participants"] is None
+        assert cleared_flag.json()["session"]["planning_version"] == pv_before
+
+        # Re-set then clear via explicit JSON null -> NULL (no version bump)
+        assert client.patch(f"/api/v1/sessions/{session_id}", headers=headers, json={"expected_participants": 6}).json()["session"]["expected_participants"] == 6
+        cleared_null = client.patch(
+            f"/api/v1/sessions/{session_id}",
+            headers=headers,
+            json={"expected_participants": None},
+        )
+        assert cleared_null.status_code == 200, cleared_null.text
+        assert cleared_null.json()["session"]["expected_participants"] is None
+        assert cleared_null.json()["session"]["planning_version"] == pv_before
+
+        # Public H5 reflects NULL cleanly
+        pub_null = client.get(f"/api/v1/public/sessions/{share_code}")
+        assert pub_null.status_code == 200
+        assert pub_null.json()["expected_participants"] is None
+        assert pub_null.json()["max_participants"] == 8
+
+        # Force session to CONFIRMED -> modifying expected_participants or clearing returns 409 SESSION_LOCKED
+        async def _lock_session() -> None:
+            async with app.state.db.immediate_transaction() as conn:
+                await conn.execute(
+                    "UPDATE party_sessions SET status = 'CONFIRMED' WHERE session_id = ?;",
+                    (session_id,),
+                )
+
+        client.portal.call(_lock_session)
+        r_locked = client.patch(f"/api/v1/sessions/{session_id}", headers=headers, json={"expected_participants": 5})
+        assert r_locked.status_code == 409
+        assert r_locked.json()["error"]["code"] == "SESSION_LOCKED"
+        r_locked_clear = client.patch(f"/api/v1/sessions/{session_id}", headers=headers, json={"clear_expected_participants": True})
+        assert r_locked_clear.status_code == 409
+        assert r_locked_clear.json()["error"]["code"] == "SESSION_LOCKED"

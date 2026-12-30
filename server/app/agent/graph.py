@@ -45,7 +45,7 @@ from app.db.database import Database
 from app.gateways import GatewayError
 from app.gateways.amap import AmapGateway
 from app.gateways.deepseek import DeepSeekGateway
-from app.gateways.holiday import get_holiday_status
+from app.gateways.holiday import get_holiday_status, get_upcoming_14d_windows
 from app.gateways.qweather import QWeatherGateway
 from app.schemas.foundation import DegradationCode, ErrorCode, ErrorDetail
 from app.schemas.party import (
@@ -56,6 +56,9 @@ from app.schemas.party import (
     TimeSlot,
 )
 from app.schemas.travel_ai import (
+    AiCommuteCardEventData,
+    AiCommuteCardStreamEvent,
+    AiCommuteOptionItem,
     AiDegradationEventData,
     AiDegradationStreamEvent,
     AiDoneEventData,
@@ -69,10 +72,13 @@ from app.schemas.travel_ai import (
     AiSessionDraftStreamEvent,
     AiStepDoneEventData,
     AiStepDoneStreamEvent,
+    AiStepItem,
     AiStepStartEventData,
     AiStepStartStreamEvent,
     AiTextDeltaEventData,
     AiTextDeltaStreamEvent,
+    AiWeatherCardEventData,
+    AiWeatherCardStreamEvent,
     AssistantMessageItem,
     AssistantThreadDeleteResponse,
     AssistantThreadResponse,
@@ -98,14 +104,19 @@ _TERMINAL_DRAFT_TOOL = "propose_gathering_draft"
 
 # Layer 0: Single unified static system prompt (NEVER switches between text/vision; zero dynamic vars).
 STATIC_SYSTEM_PROMPT = """你是聚点（GatherPoint）的本地生活多模态 AI 参谋，服务于 3–8 人熟人小团体的日常出行、找店与聚会提议。
-你可以按需调用提供的只读工具核查实时天气（get_weather）、高德真实门店或周边设施（search_places）、路线耗时对比（compare_commute），或在用户要发起/调整聚会及整理群聊成局时调用终结工具 propose_gathering_draft 生成待确认卡片。
+你可以按需调用提供的只读工具：
+- get_weather：核查实时天气、未来最多 7 天逐日预报（含周末/节假日标）与气象预警；若用户询问超过 7 天的天气，须诚实说明目前仅支持未来 7 天预报，切勿编造。
+- search_places：检索高德真实门店或周边设施。
+- compare_commute：对比两地驾车/地铁公交/骑行耗时，或仅给目的地时准备一键原生导航卡片。
+- propose_gathering_draft（终结工具）：在用户要发起/调整聚会或整理群聊成局时生成待确认卡片。
 
 回复风格与安全底线：
 1. 严禁虚构不存在的商家、地址、电话、评分或价格；只能引用工具返回的真实门店，缺价须说明「待核实」。
 2. 所有创建或修改聚会的写操作必须经用户点击确认卡执行；绝不声称已自动建好或改好聚会。
 3. 工具返回不可用、缺少位置或服务降级时，须如实告知用户，不编造路线或天气。
 4. 语气亲切、简洁、务实，面向普通用户，不出现工程或内部系统词汇。
-5. 调用 propose_gathering_draft 时，请一并填写 reply_text 给用户简洁自然的伴随说明；若用户附带图片（如菜单、群聊截图、菜品、商家图），请直接结合画面内容回答或提取信息。"""
+5. 调用 propose_gathering_draft 时，请一并填写 reply_text 给用户简洁自然的伴随说明；若用户附带图片（如菜单、群聊截图、菜品、商家图），请直接结合画面内容回答或提取信息。
+6. 更新当前已关联且未锁定的聚会时，须先核对动态环境里的「现有成员」清单；严禁无故覆盖或删除已标为 [自助填表] 的同伴（除非用户明确要求），并避免把团长重复生成为新成员（如已有「团长」勿再新增同名「我」），按需仅输出新增或调整的成员并设 update_linked_session=true。"""
 
 
 # =========================================================================
@@ -202,6 +213,13 @@ def _build_layer2_system_block(
     ]
     if holiday_info:
         lines.append(f"节假日状态：{holiday_info.get('badge_text') or ''}")
+    upcoming_7d = get_upcoming_14d_windows(bj_now.date(), days=7)
+    if upcoming_7d:
+        upcoming_parts = [
+            f"{str(w['date'])[5:]}({w['weekday_label']}){w['label']}"
+            for w in upcoming_7d[:7]
+        ]
+        lines.append("未来7天节假日/周末：" + "、".join(upcoming_parts))
     gps_status = (
         f"已提供同城定位({lat:.3f},{lng:.3f})"
         if lat is not None and lng is not None
@@ -232,6 +250,20 @@ def _build_layer2_system_block(
         if confirmed:
             parts.append("已定案:" + str(confirmed))
         lines.append("已关联聚会：" + "｜".join(parts))
+        member_briefs = session_info.get("member_briefs") or []
+        if member_briefs:
+            brief_parts: list[str] = []
+            for mb in member_briefs[:8]:
+                nick = str(mb.get("nickname") or "").strip()
+                if not nick:
+                    continue
+                src = str(mb.get("source_label") or "手动").strip()
+                inactive = "·暂不参加" if not mb.get("is_active", True) else ""
+                oname = str(mb.get("origin_name") or "").strip()
+                origin_seg = f"@{oname}" if oname else ""
+                brief_parts.append(f"{nick}[{src}{inactive}]{origin_seg}")
+            if brief_parts:
+                lines.append("现有成员：" + "、".join(brief_parts))
 
     return "\n".join(lines)
 
@@ -369,6 +401,11 @@ class _TurnRuntime:
     seen_search_keys: set[str] = field(default_factory=set)
     poi_cards: list[PoiDetail] = field(default_factory=list)
     emitted_poi_ids: set[str] = field(default_factory=set)
+    weather_card: AiWeatherCardEventData | None = None
+    emitted_weather_card: bool = False
+    commute_card: AiCommuteCardEventData | None = None
+    emitted_commute_card: bool = False
+    steps: list[AiStepItem] = field(default_factory=list)
     session_draft: AiSessionDraftCard | None = None
     degradations: list[DegradationCode] = field(default_factory=list)
     emitted_degradations: set[DegradationCode] = field(default_factory=set)
@@ -894,11 +931,14 @@ class AssistantService:
         city = str(parsed_args.get("city") or default_city).strip() or default_city
 
         if tool_name == "get_weather":
-            label = f"正在核查{city}实时天气"
+            label = f"正在核查{city}天气与7日预报"
+            done_label = f"已核查{city}天气与7日预报"
         elif tool_name == "search_places":
             label = f"正在核验{city}真实门店"
+            done_label = f"已核验{city}真实门店"
         else:
-            label = f"正在比对{city}出行耗时"
+            label = f"正在比对{city}出行路线与导航"
+            done_label = f"已比对{city}出行路线与导航"
 
         # Handle search_places budget cap & deduplication before hitting external APIs.
         if tool_name == "search_places":
@@ -929,20 +969,45 @@ class AssistantService:
             if tool_name == "get_weather":
                 raw_lat = parsed_args.get("lat")
                 raw_lng = parsed_args.get("lng")
+                raw_days = parsed_args.get("forecast_days")
+                forecast_days = (
+                    max(1, min(int(raw_days), 7))
+                    if isinstance(raw_days, (int, float)) and not isinstance(raw_days, bool)
+                    else 7
+                )
                 lat_val = float(raw_lat) if isinstance(raw_lat, (int, float)) else (default_lat if city == default_city else None)
                 lng_val = float(raw_lng) if isinstance(raw_lng, (int, float)) else (default_lng if city == default_city else None)
                 w_res, degs = await asyncio.wait_for(
-                    tool_fetch_weather(self.qweather, city, lat_val, lng_val),
+                    tool_fetch_weather(self.qweather, city, lat_val, lng_val, forecast_days=forecast_days),
                     timeout=_TOOL_TIMEOUT_SECONDS,
                 )
                 summary = str(w_res.get("summary") or "天气核查完成")[:120]
                 if ctx is not None and w_res.get("summary"):
                     ctx.weather_summary = str(w_res["summary"])
+                if ctx is not None and w_res.get("available") and isinstance(w_res.get("weather_card"), dict):
+                    try:
+                        ctx.weather_card = AiWeatherCardEventData.model_validate(w_res["weather_card"])
+                    except ValueError:
+                        logger.warning("Invalid weather_card payload skipped")
+                daily_compact = [
+                    {
+                        "date": d.get("date"),
+                        "weekday": d.get("weekday_label"),
+                        "tag": d.get("day_tag"),
+                        "text": d.get("text_day"),
+                        "temp_min": d.get("temp_min"),
+                        "temp_max": d.get("temp_max"),
+                        "precip_mm": d.get("precip_mm"),
+                    }
+                    for d in (w_res.get("daily_forecast") or [])[:7]
+                    if isinstance(d, dict)
+                ]
                 payload = {
                     "ok": bool(w_res.get("available")),
                     "city": city,
                     "summary": w_res.get("summary"),
                     "alerts": [str(a.get("title") or "") for a in (w_res.get("alerts") or [])[:3]],
+                    "daily_forecast": daily_compact,
                     "is_stale": bool(w_res.get("is_stale")),
                 }
                 if degs:
@@ -1025,9 +1090,34 @@ class AssistantService:
                 summary = str(c_res.get("summary") or "路线比对完成")[:120]
                 if ctx is not None and c_res.get("summary"):
                     ctx.commute_summary = str(c_res["summary"])
+                if c_res.get("available"):
+                    if c_res.get("navigation_only"):
+                        done_label = f"已准备{city}一键导航"
+                    option_items: list[AiCommuteOptionItem] = []
+                    for opt in c_res.get("options") or []:
+                        try:
+                            option_items.append(AiCommuteOptionItem.model_validate(opt))
+                        except ValueError:
+                            continue
+                    if ctx is not None:
+                        ctx.commute_card = AiCommuteCardEventData(
+                            city=str(c_res.get("city") or city),
+                            origin_name=c_res.get("origin_name"),
+                            dest_name=str(c_res.get("dest_name") or dest_place or "目的地"),
+                            origin_gcj02_lat=c_res.get("origin_gcj02_lat"),
+                            origin_gcj02_lng=c_res.get("origin_gcj02_lng"),
+                            dest_gcj02_lat=c_res.get("dest_gcj02_lat"),
+                            dest_gcj02_lng=c_res.get("dest_gcj02_lng"),
+                            navigation_only=bool(c_res.get("navigation_only")),
+                            amap_nav_uri=c_res.get("amap_nav_uri"),
+                            options=option_items,
+                        )
                 payload = {
                     "ok": bool(c_res.get("available")),
                     "city": city,
+                    "navigation_only": bool(c_res.get("navigation_only")),
+                    "dest_name": c_res.get("dest_name"),
+                    "has_nav_uri": bool(c_res.get("amap_nav_uri")),
                     "options": c_res.get("options") or [],
                     "summary": c_res.get("summary"),
                 }
@@ -1047,6 +1137,15 @@ class AssistantService:
         elapsed_ms = max(0, int(round((time.monotonic() - t0) * 1000)))
         if ctx is not None:
             ctx.step_count += 1
+            ctx.steps.append(
+                AiStepItem(
+                    tool_name=tool_name,
+                    label=done_label,
+                    status=status,
+                    duration_ms=elapsed_ms,
+                    summary=summary or "",
+                )
+            )
             for d in degs:
                 ctx.add_degradation(d)
 
@@ -1055,7 +1154,7 @@ class AssistantService:
             AiStepDoneEventData(
                 step_id=step_id,
                 tool_name=tool_name,
-                label=label,
+                label=done_label,
                 status=status,  # type: ignore[arg-type]
                 duration_ms=elapsed_ms,
                 summary=summary,
@@ -1106,8 +1205,14 @@ class AssistantService:
                     }
                 )
 
-        # Emit degradations & poi_cards promptly right after tools complete (before final streamed text).
+        # Emit degradations & rich cards promptly right after tools complete (before final streamed text).
         await self._flush_pending_degradations()
+        if ctx is not None and ctx.weather_card is not None and not ctx.emitted_weather_card:
+            ctx.emitted_weather_card = True
+            await self._emit("weather_card", ctx.weather_card)
+        if ctx is not None and ctx.commute_card is not None and not ctx.emitted_commute_card:
+            ctx.emitted_commute_card = True
+            await self._emit("commute_card", ctx.commute_card)
         if ctx is not None and ctx.poi_cards:
             has_new = any(p.poi_id not in ctx.emitted_poi_ids for p in ctx.poi_cards)
             if has_new:
@@ -1379,6 +1484,10 @@ class AssistantService:
                     yield _serialize_event(AiStepDoneStreamEvent(data=ev_data))
                 elif ev_name == "degradation":
                     yield _serialize_event(AiDegradationStreamEvent(data=ev_data))
+                elif ev_name == "weather_card":
+                    yield _serialize_event(AiWeatherCardStreamEvent(data=ev_data))
+                elif ev_name == "commute_card":
+                    yield _serialize_event(AiCommuteCardStreamEvent(data=ev_data))
                 elif ev_name == "poi_cards":
                     yield _serialize_event(AiPoiCardsStreamEvent(data=ev_data))
                 elif ev_name == "session_draft":
@@ -1418,6 +1527,17 @@ class AssistantService:
                     if runtime.session_draft is not None
                     else None
                 ),
+                "weather_card": (
+                    runtime.weather_card.model_dump(mode="json")
+                    if runtime.weather_card is not None
+                    else None
+                ),
+                "commute_card": (
+                    runtime.commute_card.model_dump(mode="json")
+                    if runtime.commute_card is not None
+                    else None
+                ),
+                "steps": [s.model_dump(mode="json") for s in runtime.steps],
             }
             if poi_anchor:
                 asst_meta["verified_poi_anchor"] = poi_anchor
@@ -1529,6 +1649,30 @@ class AssistantService:
                 except ValueError:
                     session_draft = None
 
+            weather_card: AiWeatherCardEventData | None = None
+            raw_weather = meta.get("weather_card")
+            if isinstance(raw_weather, dict):
+                try:
+                    weather_card = AiWeatherCardEventData.model_validate(raw_weather)
+                except ValueError:
+                    weather_card = None
+
+            commute_card: AiCommuteCardEventData | None = None
+            raw_commute = meta.get("commute_card")
+            if isinstance(raw_commute, dict):
+                try:
+                    commute_card = AiCommuteCardEventData.model_validate(raw_commute)
+                except ValueError:
+                    commute_card = None
+
+            steps: list[AiStepItem] = []
+            for raw_step in meta.get("steps") or []:
+                if isinstance(raw_step, dict):
+                    try:
+                        steps.append(AiStepItem.model_validate(raw_step))
+                    except ValueError:
+                        continue
+
             messages.append(
                 AssistantMessageItem(
                     message_id=str(msg_row["message_id"]),
@@ -1538,6 +1682,9 @@ class AssistantService:
                     step_count=int(meta.get("step_count", 0)),
                     poi_cards=poi_cards,
                     session_draft=session_draft,
+                    weather_card=weather_card,
+                    commute_card=commute_card,
+                    steps=steps,
                     created_at=parse_iso_datetime(msg_row["created_at"]),
                 )
             )

@@ -1305,3 +1305,199 @@ async def test_swap_remaining_counts_match_feasibility_and_swap_response(tmp_pat
         assert exc_a.value.http_status == 409
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_stage1_concurrent_transit_qps_limit_and_timeout_isolation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.gateways.amap import AsyncTokenBucket
+
+    # 1. Token-bucket paced concurrent transit stays strictly <= 2.0 QPS
+    db = Database(tmp_path / "stage1_qps.db")
+    await db.init_db()
+    bucket = AsyncTokenBucket(rate=2.0)
+    try:
+        acquire_times: list[float] = []
+
+        class _PacedAmap(_FakeAmap):
+            async def plan_transit(
+                self,
+                origin: tuple[float, float],
+                destination: tuple[float, float],
+                city: str,
+            ) -> dict[str, Any] | None:
+                await bucket.acquire(priority=1)
+                acquire_times.append(time.monotonic())
+                return {
+                    "duration_seconds": 1200,
+                    "distance_meters": 4000,
+                    "estimate_cost_yuan": 4.0,
+                }
+
+        settings = Settings(db_path=str(tmp_path / "stage1_qps.db"), llm_api_key="")
+        amap = _PacedAmap(
+            hubs=[
+                {"poi_id": "H1", "name": "湖滨", "gcj02_lat": 30.2564, "gcj02_lng": 120.1636},
+                {"poi_id": "H2", "name": "武林", "gcj02_lat": 30.2750, "gcj02_lng": 120.1636},
+            ],
+            dining=[_sample_poi("D1", "小馆", avg_cost=60)],
+        )
+        service = PlanningService(settings, db, amap, _FakeQWeather(rainy=False), _FakeDeepSeek(configured=False))  # type: ignore[arg-type]
+        try:
+            session_row = await _seed_session(db, mode="DINING_ONLY", budget=120)
+            job_resp = await service.start_generation_job(session_row, GeneratePlansRequest())
+            # 6 calls at <= 2.0 QPS take ~2.5s; poll up to 6s.
+            done = None
+            for _ in range(150):
+                resp = await service.get_job_response(session_row, job_resp.job_id)
+                if resp.status in (JobStatus.SUCCEEDED, JobStatus.CONFLICT, JobStatus.FAILED):
+                    done = resp
+                    break
+                await asyncio.sleep(0.04)
+            assert done is not None, f"Job {job_resp.job_id} did not finish in time"
+        finally:
+            await service.shutdown()
+
+        assert done.status == JobStatus.SUCCEEDED
+        assert len(acquire_times) == 6  # 2 hubs × 3 distinct transit members
+        acquire_times.sort()
+        intervals = [b - a for a, b in zip(acquire_times, acquire_times[1:])]
+        assert all(gap >= 0.45 for gap in intervals), f"QPS > 2.0 detected intervals={intervals}"
+    finally:
+        await bucket.close()
+        await db.close()
+
+    # 2. Single slow transit call degrades ONLY that item without dropping completed hubs or blowing timeout
+    monkeypatch.setattr(planner_module, "_STAGE1_TRANSIT_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(planner_module, "_STAGE1_BUDGET_SECONDS", 5.0)
+    db2 = Database(tmp_path / "stage1_timeout.db")
+    await db2.init_db()
+    try:
+        class _SlowOneTransitAmap(_FakeAmap):
+            async def plan_transit(
+                self,
+                origin: tuple[float, float],
+                destination: tuple[float, float],
+                city: str,
+            ) -> dict[str, Any] | None:
+                # Slow only (H1, p2=30.265,120.165)
+                if abs(destination[0] - 30.2564) < 1e-4 and abs(origin[0] - 30.265) < 1e-4:
+                    await asyncio.sleep(5.0)
+                    return {"duration_seconds": 9999, "distance_meters": 9999, "estimate_cost_yuan": 10.0}
+                await asyncio.sleep(0.02)
+                return {"duration_seconds": 1800, "distance_meters": 6000, "estimate_cost_yuan": 5.0}
+
+        settings2 = Settings(db_path=str(tmp_path / "stage1_timeout.db"), llm_api_key="")
+        amap2 = _SlowOneTransitAmap(
+            hubs=[
+                {"poi_id": "H1", "name": "湖滨", "gcj02_lat": 30.2564, "gcj02_lng": 120.1636},
+                {"poi_id": "H2", "name": "武林", "gcj02_lat": 30.2750, "gcj02_lng": 120.1636},
+            ],
+            dining=[_sample_poi("D1", "小馆", avg_cost=60)],
+        )
+        service2 = PlanningService(settings2, db2, amap2, _FakeQWeather(rainy=False), _FakeDeepSeek(configured=False))  # type: ignore[arg-type]
+        session_row2 = await _seed_session(db2, mode="DINING_ONLY", budget=120)
+
+        t0 = time.monotonic()
+        job_resp2 = await service2.start_generation_job(session_row2, GeneratePlansRequest())
+        done2 = await _wait_for_job(service2, session_row2, job_resp2.job_id)
+        elapsed = time.monotonic() - t0
+        await service2.shutdown()
+
+        assert elapsed < 2.0
+        assert done2.status == JobStatus.SUCCEEDED
+        assert DegradationCode.AMAP_TRANSIT_UNAVAILABLE in done2.degradations
+        assert DegradationCode.AMAP_TRANSIT_FALLBACK_DRIVE in done2.degradations
+
+        # Inspect persisted candidate_hubs_json to verify per-hub member commutes
+        async with db2.connection() as conn:
+            async with conn.execute(
+                "SELECT candidate_hubs_json FROM generation_jobs WHERE job_id = ?;",
+                (job_resp2.job_id,),
+            ) as cur:
+                hubs_blob = json.loads((await cur.fetchone())["candidate_hubs_json"])
+            async with conn.execute("SELECT COUNT(*) AS cnt FROM commute_cache;") as cur:
+                cached_commutes = int((await cur.fetchone())["cnt"])
+
+        hub_by_id = {h["hub_id"]: h for h in hubs_blob}
+        h1_commutes = {c["nickname"]: c["duration_minutes"] for c in hub_by_id["H1"]["member_commutes"]}
+        h2_commutes = {c["nickname"]: c["duration_minutes"] for c in hub_by_id["H2"]["member_commutes"]}
+
+        # Healthy calls kept real 30 min (1800s); ONLY (H1, 陈悦) degraded to straight-line estimate
+        assert h1_commutes["小周"] == 30
+        assert h1_commutes["阿晴"] == 30
+        assert h1_commutes["陈悦"] != 30
+        assert h2_commutes == {"小周": 30, "陈悦": 30, "阿晴": 30}
+        # Only 5 successful transit results cached; timed-out call did NOT poison commute_cache
+        assert cached_commutes == 5
+    finally:
+        await db2.close()
+
+
+@pytest.mark.asyncio
+async def test_stage1_hub_degradation_order_deterministic(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = Database(tmp_path / "stage1_order.db")
+    await db.init_db()
+    try:
+        settings = Settings(db_path=str(tmp_path / "stage1_order.db"), llm_api_key="")
+        amap = _FakeAmap(
+            hubs=[
+                {"poi_id": "H1", "name": "湖滨", "gcj02_lat": 30.2564, "gcj02_lng": 120.1636},
+                {"poi_id": "H2", "name": "武林", "gcj02_lat": 30.2750, "gcj02_lng": 120.1636},
+            ],
+            dining=[_sample_poi("D1", "小馆", avg_cost=60)],
+        )
+        service = PlanningService(settings, db, amap, _FakeQWeather(rainy=False), _FakeDeepSeek(configured=False))  # type: ignore[arg-type]
+        session_row = await _seed_session(db, mode="DINING_ONLY", budget=120)
+
+        captured_hub_degs: list[str] = []
+        orig_compute = service._compute_member_commutes
+
+        async def _reordered_compute(
+            city: str,
+            participants: list[dict[str, Any]],
+            hub_lat: float,
+            hub_lng: float,
+            *,
+            stage_deadline: float | None = None,
+            call_semaphore: asyncio.Semaphore | None = None,
+        ) -> tuple[list[dict[str, Any]], list[str]]:
+            commutes, _ = await orig_compute(
+                city,
+                participants,
+                hub_lat,
+                hub_lng,
+                stage_deadline=stage_deadline,
+                call_semaphore=call_semaphore,
+            )
+            if abs(hub_lat - 30.2564) < 1e-4:
+                # H1 finishes AFTER H2
+                await asyncio.sleep(0.08)
+                return commutes, ["AMAP_TRANSIT_UNAVAILABLE"]
+            # H2 finishes FIRST
+            return commutes, ["AMAP_TRANSIT_FALLBACK_DRIVE"]
+
+        monkeypatch.setattr(service, "_compute_member_commutes", _reordered_compute)
+        orig_update = service._update_job_progress
+
+        async def _capture_update(job_id: str, stage: Any, progress_percent: int, **kwargs: Any) -> None:
+            if stage.value == "FETCH_WEATHER_AND_POI" and kwargs.get("degradations") is not None:
+                captured_hub_degs.extend(kwargs["degradations"])
+            await orig_update(job_id, stage, progress_percent, **kwargs)
+
+        monkeypatch.setattr(service, "_update_job_progress", _capture_update)
+
+        job_resp = await service.start_generation_job(session_row, GeneratePlansRequest())
+        done = await _wait_for_job(service, session_row, job_resp.job_id)
+        await service.shutdown()
+
+        assert done.status == JobStatus.SUCCEEDED
+        # Even though H2 finished first, H1's degradation appears before H2's in deterministic hub order
+        assert captured_hub_degs == ["AMAP_TRANSIT_UNAVAILABLE", "AMAP_TRANSIT_FALLBACK_DRIVE"]
+    finally:
+        await db.close()

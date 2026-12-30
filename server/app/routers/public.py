@@ -182,6 +182,11 @@ async def get_public_session(
         status=status,
         expires_at=parse_iso_datetime(session["expires_at"]),
         participant_count=min(MAX_PARTICIPANTS, len(participant_rows)),
+        expected_participants=(
+            int(session["expected_participants"])
+            if session.get("expected_participants") is not None
+            else None
+        ),
         max_participants=8,
         submitted_nicknames=submitted_nicknames,
         quick_landmarks=get_quick_landmarks(str(session["city"])),

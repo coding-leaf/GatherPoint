@@ -269,6 +269,9 @@ fun PartyScreen(
 
     var showManualMemberDialog by remember { mutableStateOf(false) }
     var editingParticipant by remember { mutableStateOf<ParticipantItem?>(null) }
+    var showEditSessionSheet by remember { mutableStateOf(false) }
+    var isSavingSessionEdit by remember { mutableStateOf(false) }
+    var editSessionError by remember { mutableStateOf<String?>(null) }
     var showImportDrawer by remember { mutableStateOf(false) }
     var showQrModal by remember { mutableStateOf(false) }
     var showDecisionWheel by remember { mutableStateOf(false) }
@@ -280,6 +283,7 @@ fun PartyScreen(
     var createCustomDateTime by remember { mutableStateOf(defaultTargetTimeIso(0)) }
     var createTimeSlot by remember { mutableStateOf(TimeSlot.DINNER) }
     var createMode by remember { mutableStateOf(SessionMode.COMBO) }
+    var createExpectedParticipants by remember { mutableStateOf<Int?>(4) }
     var isCreatingSession by remember { mutableStateOf(false) }
     var includeSelfOnCreate by remember { mutableStateOf(true) }
     var draftSelfOriginOverride by remember { mutableStateOf<GeoCandidate?>(null) }
@@ -823,6 +827,8 @@ fun PartyScreen(
                     onTimeSlotChange = { createTimeSlot = it },
                     mode = createMode,
                     onModeChange = { createMode = it },
+                    expectedParticipants = createExpectedParticipants,
+                    onExpectedParticipantsChange = { createExpectedParticipants = it },
                     includeSelf = includeSelfOnCreate,
                     onIncludeSelfChange = { includeSelfOnCreate = it },
                     organizerProfile = organizerProfile,
@@ -910,6 +916,7 @@ fun PartyScreen(
                                         targetTime = normalizedTime,
                                         timeSlot = createTimeSlot,
                                         mode = createMode,
+                                        expectedParticipants = createExpectedParticipants,
                                     ),
                                 )
                                 container.setLastCity(res.session.city)
@@ -1179,11 +1186,84 @@ fun PartyScreen(
                         Toast.makeText(context, "已复制群聊约饭文案，直接发群即可", Toast.LENGTH_SHORT).show()
                     },
                     onOpenQrModal = { showQrModal = true },
+                    onOpenEditSession = {
+                        editSessionError = null
+                        showEditSessionSheet = true
+                    },
                     onViewPlans = { uiStage = PartyUiStage.PLANS },
                     onStartGenerate = { triggerPlanGeneration(forceRecalculate = false) },
                 )
             }
         }
+    }
+
+    if (showEditSessionSheet && activeLocalSession != null) {
+        val currentSession = sessionDetail?.session
+        val initialTimeSlot = currentSession?.timeSlot
+            ?: runCatching { TimeSlot.valueOf(activeLocalSession.timeSlot) }.getOrDefault(TimeSlot.DINNER)
+        val initialMode = currentSession?.mode
+            ?: runCatching { SessionMode.valueOf(activeLocalSession.mode) }.getOrDefault(SessionMode.COMBO)
+        val initialExpected = if (currentSession != null) {
+            currentSession.expectedParticipants
+        } else {
+            activeLocalSession.expectedParticipants
+        }
+        PartyEditSessionSheet(
+            initialTitle = currentSession?.title ?: activeLocalSession.title,
+            initialCity = currentSession?.city ?: activeLocalSession.city,
+            initialTargetTime = currentSession?.targetTime ?: activeLocalSession.targetTime,
+            initialTimeSlot = initialTimeSlot,
+            initialMode = initialMode,
+            initialExpectedParticipants = initialExpected,
+            participantsCount = sessionDetail?.participants?.size ?: 0,
+            isSaving = isSavingSessionEdit,
+            errorMessage = editSessionError,
+            onDismiss = {
+                showEditSessionSheet = false
+                editSessionError = null
+            },
+            onSave = { req ->
+                if (isSavingSessionEdit) return@PartyEditSessionSheet
+                scope.launch {
+                    isSavingSessionEdit = true
+                    editSessionError = null
+                    try {
+                        val previousVersion = sessionDetail?.session?.planningVersion
+                        val updated = container.api.updateSession(
+                            sessionId = activeLocalSession.sessionId,
+                            organizerToken = activeLocalSession.organizerToken,
+                            request = req,
+                        )
+                        syncLocalSessionFromSummary(
+                            container = container,
+                            summary = updated.session,
+                            organizerToken = activeLocalSession.organizerToken,
+                        )
+                        container.setLastCity(updated.session.city)
+                        sessionDetail = updated
+                        if (previousVersion != null && updated.session.planningVersion > previousVersion) {
+                            plansBundle = null
+                            selectedPlanId = null
+                            conflictPayload = null
+                            Toast.makeText(
+                                context,
+                                "聚会已更新，请重新计算最新公平方案",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            Toast.makeText(context, "已保存聚会信息", Toast.LENGTH_SHORT).show()
+                        }
+                        showEditSessionSheet = false
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        editSessionError = readablePartyError(e, "保存聚会修改失败，请重试")
+                    } finally {
+                        isSavingSessionEdit = false
+                    }
+                }
+            },
+        )
     }
 
     // Manual add / edit member bottom sheet
@@ -1625,18 +1705,18 @@ private fun PartyTopSwitcherBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Box {
+        Box(modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = BgSurface,
                 shadowElevation = 2.dp,
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 38.dp)
+                    .defaultMinSize(minHeight = 40.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .clickable { onToggleMenu(true) },
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
@@ -1652,6 +1732,7 @@ private fun PartyTopSwitcherBar(
                         color = TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -1714,12 +1795,12 @@ private fun PartyTopSwitcherBar(
                 shape = RoundedCornerShape(999.dp),
                 color = BrandTint,
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 36.dp)
+                    .defaultMinSize(minHeight = 40.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .clickable(onClick = onOpenDecisionWheel),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -1734,6 +1815,7 @@ private fun PartyTopSwitcherBar(
                         style = MaterialTheme.typography.labelMedium,
                         color = BrandPrimary,
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -1741,7 +1823,7 @@ private fun PartyTopSwitcherBar(
             if (onRefresh != null) {
                 IconButton(
                     onClick = onRefresh,
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
@@ -1769,6 +1851,8 @@ private fun CreateSessionLobbyContent(
     onTimeSlotChange: (TimeSlot) -> Unit,
     mode: SessionMode,
     onModeChange: (SessionMode) -> Unit,
+    expectedParticipants: Int?,
+    onExpectedParticipantsChange: (Int?) -> Unit,
     includeSelf: Boolean,
     onIncludeSelfChange: (Boolean) -> Unit,
     organizerProfile: OrganizerProfile,
@@ -2119,6 +2203,35 @@ private fun CreateSessionLobbyContent(
                         color = TextSecondary,
                     )
                 }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "预计人数",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = TextPrimary,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        EXPECTED_PARTICIPANT_PRESETS.forEach { preset ->
+                            GpChoiceChip(
+                                text = preset?.let { "${it}人" } ?: "不限",
+                                selected = expectedParticipants == preset,
+                                onClick = { onExpectedParticipantsChange(preset) },
+                                minHeight = 36.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "仅作凑局进度参考，临时多来朋友最多仍可加至 8 人",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                }
             }
         }
 
@@ -2326,12 +2439,26 @@ private fun Stage1LobbyContent(
     onCopyInviteLink: () -> Unit,
     onCopyInviteCopy: () -> Unit,
     onOpenQrModal: () -> Unit,
+    onOpenEditSession: () -> Unit,
     onViewPlans: () -> Unit,
     onStartGenerate: () -> Unit,
 ) {
     val participants = detail?.participants.orEmpty()
     val activeCount = participants.count { it.isActive }
     val session = detail?.session
+    val effectiveStatus = session?.status
+        ?: runCatching { SessionStatus.valueOf(localSession.status) }.getOrDefault(SessionStatus.COLLECTING)
+    val canEditSession = effectiveStatus == SessionStatus.COLLECTING || effectiveStatus == SessionStatus.GENERATED
+    val effectiveExpected = if (session != null) {
+        session.expectedParticipants
+    } else {
+        localSession.expectedParticipants
+    }
+    val progressState = computePartyProgress(
+        activeCount = activeCount,
+        totalCount = participants.size,
+        expectedParticipants = effectiveExpected,
+    )
     val isSelfJoined = isOrganizerInParticipants(participants, myNickname)
     val generationStartMs = remember(isGenerating) {
         if (isGenerating) System.nanoTime() / 1_000_000L else 0L
@@ -2349,18 +2476,51 @@ private fun Stage1LobbyContent(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = "${session?.city ?: localSession.city} · ${NativeHelpers.formatIsoTimeShort(session?.targetTime ?: localSession.targetTime)}",
                                 style = MaterialTheme.typography.titleMedium.tabularNums(),
                                 color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             WarmPill(
                                 text = if ((session?.mode?.name ?: localSession.mode) == "COMBO") "吃完顺便玩" else "只吃顿饭",
                                 tone = WarmPillTone.Brand,
                             )
+                            if (canEditSession) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = BgSubtle,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 32.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable(onClick = onOpenEditSession),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "编辑聚会",
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "编辑",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
                         }
                         if (detail?.weatherSnapshot != null) {
                             val w = detail.weatherSnapshot
@@ -2547,7 +2707,7 @@ private fun Stage1LobbyContent(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = "参与名单（$activeCount/${participants.size}人）",
+                                    text = progressState.label,
                                     style = MaterialTheme.typography.titleMedium.tabularNums(),
                                     color = TextPrimary,
                                     maxLines = 1,
@@ -2582,7 +2742,7 @@ private fun Stage1LobbyContent(
                             }
                         }
                         LinearProgressIndicator(
-                            progress = { (participants.size / 8f).coerceIn(0f, 1f) },
+                            progress = { progressState.progress },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
@@ -3367,7 +3527,7 @@ fun formatFriendlyPartyTime(iso: String): String {
     )
 }
 
-private fun parseIsoToLocalDateTimeOrNull(raw: String): LocalDateTime? {
+internal fun parseIsoToLocalDateTimeOrNull(raw: String): LocalDateTime? {
     val trimmed = raw.trim()
     if (trimmed.isBlank()) return null
     return runCatching { OffsetDateTime.parse(trimmed).toLocalDateTime() }.getOrElse {
@@ -3395,7 +3555,7 @@ private fun defaultTargetTimeIso(presetIndex: Int): String {
     )
 }
 
-private fun normalizeIsoWithOffset(raw: String): String {
+internal fun normalizeIsoWithOffset(raw: String): String {
     val trimmed = raw.trim()
     runCatching { return OffsetDateTime.parse(trimmed).toString() }
     val defaultZone = ZoneId.of("Asia/Shanghai")
@@ -3410,6 +3570,30 @@ private fun normalizeIsoWithOffset(raw: String): String {
             )
             OffsetDateTime.of(ldt, defaultZone.rules.getOffset(ldt)).toString()
         }.getOrDefault(fallback)
+    }
+}
+
+internal data class PartyProgressState(
+    val label: String,
+    val progress: Float,
+)
+
+internal fun computePartyProgress(
+    activeCount: Int,
+    totalCount: Int,
+    expectedParticipants: Int?,
+): PartyProgressState {
+    return if (expectedParticipants != null && expectedParticipants > 0) {
+        PartyProgressState(
+            label = "参与名单（已入列 $totalCount / 预计 ${expectedParticipants}人）",
+            progress = (totalCount / expectedParticipants.toFloat()).coerceIn(0f, 1f),
+        )
+    } else {
+        val safeProgress = if (totalCount <= 0) 0f else (activeCount / totalCount.toFloat()).coerceIn(0f, 1f)
+        PartyProgressState(
+            label = "参与名单（$activeCount/${totalCount}人）",
+            progress = safeProgress,
+        )
     }
 }
 
@@ -3437,6 +3621,7 @@ internal suspend fun syncLocalSessionFromSummary(
                 createdAt = summary.createdAt,
                 updatedAt = summary.updatedAt,
                 myNickname = existingNickname,
+                expectedParticipants = summary.expectedParticipants,
             ),
         )
     }

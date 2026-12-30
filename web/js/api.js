@@ -177,6 +177,72 @@
     writeStorage('gp_checkin_' + code, JSON.stringify(data));
   }
 
+  function recentOriginsStorageKey(city) {
+    var cleanCity = String(city || 'default').trim().replace(/市$/, '') || 'default';
+    return 'gp_recent_origins_' + cleanCity;
+  }
+
+  function normalizeOrigin(item) {
+    if (!item || typeof item !== 'object') {
+      return null;
+    }
+    var name = typeof item.name === 'string' ? item.name.trim() : '';
+    var lat = Number(item.gcj02_lat);
+    var lng = Number(item.gcj02_lng);
+    if (!name || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return null;
+    }
+    return {
+      name: name,
+      address: typeof item.address === 'string' ? item.address.trim() : '',
+      district: typeof item.district === 'string' ? item.district.trim() : '',
+      gcj02_lat: lat,
+      gcj02_lng: lng
+    };
+  }
+
+  function getRecentOrigins(city) {
+    var raw = readStorage(recentOriginsStorageKey(city));
+    if (!raw) {
+      return [];
+    }
+    try {
+      var parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      var result = [];
+      for (var i = 0; i < parsed.length && result.length < 3; i += 1) {
+        var norm = normalizeOrigin(parsed[i]);
+        if (norm) {
+          result.push(norm);
+        }
+      }
+      return result;
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  function saveRecentOrigin(city, origin) {
+    var norm = normalizeOrigin(origin);
+    if (!norm) {
+      return [];
+    }
+    var existing = getRecentOrigins(city);
+    var next = [norm];
+    for (var i = 0; i < existing.length && next.length < 3; i += 1) {
+      var item = existing[i];
+      var isSame = item.name === norm.name ||
+        (Math.abs(item.gcj02_lat - norm.gcj02_lat) < 1e-5 && Math.abs(item.gcj02_lng - norm.gcj02_lng) < 1e-5);
+      if (!isSame) {
+        next.push(item);
+      }
+    }
+    writeStorage(recentOriginsStorageKey(city), JSON.stringify(next));
+    return next;
+  }
+
   function friendlyErrorMessage(status, payload) {
     var serverMsg = payload && payload.error && typeof payload.error.message === 'string'
       ? payload.error.message.trim()
@@ -192,7 +258,7 @@
       return '这个分享链接已超过 7 天有效期';
     }
     if (code === 'PARTICIPANT_LIMIT_REACHED') {
-      return serverMsg || '本局已满 8 人，请联系团长调整';
+      return serverMsg || '本局人数已满，请联系团长调整';
     }
     if (code === 'SESSION_LOCKED') {
       return serverMsg || '聚会状态已变化，请刷新页面看看最新安排';
@@ -269,6 +335,72 @@
     });
   }
 
+  function reverseGeocode(shareCode, lat, lng, city) {
+    var code = String(shareCode || '').toUpperCase();
+    return requestJson('/api/v1/geo/regeo', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-Share-Code': code
+      },
+      body: JSON.stringify({
+        lat: Number(lat),
+        lng: Number(lng),
+        city: city ? String(city).trim() : null
+      })
+    });
+  }
+
+  function transformLat(x, y) {
+    var pi = Math.PI;
+    var ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    ret += ((20.0 * Math.sin(6.0 * x * pi) + 20.0 * Math.sin(2.0 * x * pi)) * 2.0) / 3.0;
+    ret += ((20.0 * Math.sin(y * pi) + 40.0 * Math.sin((y / 3.0) * pi)) * 2.0) / 3.0;
+    ret += ((160.0 * Math.sin((y / 12.0) * pi) + 320.0 * Math.sin((y * pi) / 30.0)) * 2.0) / 3.0;
+    return ret;
+  }
+
+  function transformLng(x, y) {
+    var pi = Math.PI;
+    var ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    ret += ((20.0 * Math.sin(6.0 * x * pi) + 20.0 * Math.sin(2.0 * x * pi)) * 2.0) / 3.0;
+    ret += ((20.0 * Math.sin(x * pi) + 40.0 * Math.sin((x / 3.0) * pi)) * 2.0) / 3.0;
+    ret += ((150.0 * Math.sin((x / 12.0) * pi) + 300.0 * Math.sin((x / 30.0) * pi)) * 2.0) / 3.0;
+    return ret;
+  }
+
+  function wgs84ToChinaCoords(lat, lng) {
+    var latNum = Number(lat);
+    var lngNum = Number(lng);
+    if (
+      !Number.isFinite(latNum) ||
+      !Number.isFinite(lngNum) ||
+      lngNum < 72.004 ||
+      lngNum > 137.8347 ||
+      latNum < 0.8293 ||
+      latNum > 55.8271
+    ) {
+      return { lat: latNum, lng: lngNum, outOfChina: true };
+    }
+    var pi = Math.PI;
+    var a = 6378245.0;
+    var ee = 0.00669342162296594323;
+    var dLat = transformLat(lngNum - 105.0, latNum - 35.0);
+    var dLng = transformLng(lngNum - 105.0, latNum - 35.0);
+    var radLat = (latNum / 180.0) * pi;
+    var magic = Math.sin(radLat);
+    magic = 1.0 - ee * magic * magic;
+    var sqrtMagic = Math.sqrt(magic);
+    dLat = (dLat * 180.0) / (((a * (1.0 - ee)) / (magic * sqrtMagic)) * pi);
+    dLng = (dLng * 180.0) / ((a / sqrtMagic) * Math.cos(radLat) * pi);
+    return {
+      lat: Number((latNum + dLat).toFixed(6)),
+      lng: Number((lngNum + dLng).toFixed(6)),
+      outOfChina: false
+    };
+  }
+
   function submitParticipant(shareCode, payload) {
     var code = String(shareCode || '').toUpperCase();
     var reqHeaders = {
@@ -307,8 +439,12 @@
     saveSubmission: saveSubmission,
     getSavedCheckin: getSavedCheckin,
     saveCheckin: saveCheckin,
+    getRecentOrigins: getRecentOrigins,
+    saveRecentOrigin: saveRecentOrigin,
     fetchPublicSession: fetchPublicSession,
     searchLandmarks: searchLandmarks,
+    reverseGeocode: reverseGeocode,
+    wgs84ToChinaCoords: wgs84ToChinaCoords,
     submitParticipant: submitParticipant,
     upsertCheckin: upsertCheckin
   };

@@ -15,29 +15,31 @@
         <line x1="12" y1="8" x2="12" y2="12"></line>
         <line x1="12" y1="16" x2="12.01" y2="16"></line>
       </svg>
-      <span class="wechat-banner-text">点右上角 ··· 在浏览器打开更顺畅</span>
+      <span class="wechat-banner-text">建议用系统相机扫码，或复制链接到系统浏览器打开</span>
       <button type="button" id="btn-copy-link" class="wechat-copy-btn">复制链接</button>
     </div>
   </div>
 
   <main id="app-root" class="app-shell" aria-live="polite">
-    <section class="card skeleton-card" aria-label="正在加载聚会信息">
-      <div class="skeleton-line skeleton-title"></div>
-      <div class="skeleton-line skeleton-meta"></div>
-      <div class="skeleton-bar"></div>
-    </section>
-    <section class="card skeleton-card" aria-hidden="true">
-      <div class="skeleton-line skeleton-short"></div>
-      <div class="skeleton-block"></div>
-    </section>
-    <section class="card skeleton-card" aria-hidden="true">
-      <div class="skeleton-line skeleton-short"></div>
-      <div class="skeleton-chips">
-        <span class="skeleton-chip"></span>
-        <span class="skeleton-chip"></span>
-        <span class="skeleton-chip"></span>
+    <article class="receipt-paper card-enter" aria-label="正在加载聚会信息">
+      <div class="receipt-inner receipt-skeleton">
+        <div class="skeleton-line skeleton-masthead"></div>
+        <div class="receipt-divider is-double"></div>
+        <div class="skeleton-line skeleton-title"></div>
+        <div class="skeleton-line skeleton-meta"></div>
+        <div class="skeleton-bar"></div>
+        <div class="receipt-divider"></div>
+        <div class="skeleton-line skeleton-short"></div>
+        <div class="skeleton-block"></div>
+        <div class="receipt-divider"></div>
+        <div class="skeleton-line skeleton-short"></div>
+        <div class="skeleton-chips">
+          <span class="skeleton-chip"></span>
+          <span class="skeleton-chip"></span>
+          <span class="skeleton-chip"></span>
+        </div>
       </div>
-    </section>
+    </article>
   </main>
 
   <div id="toast" class="gp-toast" role="status" aria-live="polite" aria-atomic="true"></div>

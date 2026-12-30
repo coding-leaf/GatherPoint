@@ -25,6 +25,7 @@ from app.schemas.party import (
     PublicConfirmedPlan,
     SessionDetailResponse,
     SessionStatus,
+    SessionSummary,
     UpdateSessionRequest,
 )
 from app.services.lifecycle import (
@@ -77,6 +78,13 @@ def apply_weak_etag(
     return model
 
 
+def _build_session_summary(session_row: dict[str, Any], public_base_url: str) -> SessionSummary:
+    summary = build_session_summary(session_row, public_base_url)
+    raw_expected = session_row.get("expected_participants")
+    expected_val = int(raw_expected) if raw_expected is not None else None
+    return summary.model_copy(update={"expected_participants": expected_val})
+
+
 async def _assemble_session_detail(
     db: Database,
     session_row: dict[str, Any],
@@ -90,7 +98,7 @@ async def _assemble_session_detail(
     latest_job = await load_latest_job_brief(db, session_id)
     shared_photos = await load_session_photos(db, session_id)
     return SessionDetailResponse(
-        session=build_session_summary(session_row, public_base_url),
+        session=_build_session_summary(session_row, public_base_url),
         participants=participants,
         weather_snapshot=parse_weather_snapshot(session_row.get("weather_snapshot_json")),
         latest_job=latest_job,
@@ -167,9 +175,10 @@ async def create_session(
                     INSERT INTO party_sessions (
                         session_id, share_code, organizer_token_hash,
                         title, city, target_time, time_slot, mode,
+                        expected_participants,
                         status, planning_version,
                         created_at, updated_at, expires_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'COLLECTING', 0, ?, ?, ?);
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'COLLECTING', 0, ?, ?, ?);
                     """,
                     (
                         session_id,
@@ -180,6 +189,7 @@ async def create_session(
                         target_iso,
                         req.time_slot.value,
                         req.mode.value,
+                        req.expected_participants,
                         now_iso,
                         now_iso,
                         expires_iso,
@@ -205,7 +215,7 @@ async def create_session(
         )
 
     return CreateSessionResponse(
-        session=build_session_summary(inserted_row, settings.public_base_url),
+        session=_build_session_summary(inserted_row, settings.public_base_url),
         organizer_token=organizer_token,
     )
 
@@ -254,7 +264,11 @@ async def update_session(
     settings: Settings = request.app.state.settings
     now_iso = to_iso_utc(utc_now())
 
-    config_requested = any(
+    expected_requested = (
+        ("expected_participants" in req.model_fields_set)
+        or req.clear_expected_participants
+    )
+    config_requested = expected_requested or any(
         val is not None
         for val in (req.title, req.city, req.target_time, req.time_slot, req.mode)
     )
@@ -339,6 +353,21 @@ async def update_session(
                 updates.append("mode = ?")
                 params.append(req.mode.value)
                 planning_changed = True
+            # Soft target expected_participants: NEVER bumps planning_version and allows < participant_count.
+            if req.clear_expected_participants or (
+                "expected_participants" in req.model_fields_set and req.expected_participants is None
+            ):
+                if current.get("expected_participants") is not None:
+                    updates.append("expected_participants = NULL")
+            elif req.expected_participants is not None:
+                old_exp = (
+                    int(current["expected_participants"])
+                    if current.get("expected_participants") is not None
+                    else None
+                )
+                if req.expected_participants != old_exp:
+                    updates.append("expected_participants = ?")
+                    params.append(req.expected_participants)
 
             if planning_changed:
                 updates.append("planning_version = planning_version + 1")
@@ -424,7 +453,7 @@ async def confirm_session_plan(
                     confirmed_at=parse_iso_datetime(current["updated_at"]),
                 )
             return ConfirmPlanResponse(
-                session=build_session_summary(current, settings.public_base_url),
+                session=_build_session_summary(current, settings.public_base_url),
                 confirmed_plan=plan_model,
                 public_confirmed_plan=public_plan,
             )
@@ -480,7 +509,7 @@ async def confirm_session_plan(
             updated_row = dict(await cursor.fetchone())
 
     return ConfirmPlanResponse(
-        session=build_session_summary(updated_row, settings.public_base_url),
+        session=_build_session_summary(updated_row, settings.public_base_url),
         confirmed_plan=plan_model,
         public_confirmed_plan=public_plan,
     )

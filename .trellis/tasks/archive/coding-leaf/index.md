@@ -33,3 +33,6 @@
 | 2026-12-30 | plan-timeout-and-progress-ux | plan-timeout-and-progress-ux | [plan.md](2026-12-30-plan-timeout-and-progress-ux/plan.md) |
 | 2026-12-30 | server-sqlite-streaming-and-timeouts | server-sqlite-streaming-and-timeouts | [plan.md](2026-12-30-server-sqlite-streaming-and-timeouts/plan.md) |
 | 2026-12-30 | prod-2c2g-ops-and-polling-polish | prod-2c2g-ops-and-polling-polish | [plan.md](2026-12-30-prod-2c2g-ops-and-polling-polish/plan.md) |
+| 2026-12-30 | ai-md-rich-cards-weather-nav | ai-md-rich-cards-weather-nav | [plan.md](2026-12-30-ai-md-rich-cards-weather-nav/plan.md) |
+| 2026-12-30 | party-update-merge-and-host-edit | party-update-merge-and-host-edit | [plan.md](2026-12-30-party-update-merge-and-host-edit/plan.md) |
+| 2026-12-31 | h5-receipt-ticket-redesign | h5-receipt-ticket-redesign | [plan.md](2026-12-30-h5-receipt-ticket-redesign/plan.md) |

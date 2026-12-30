@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS party_sessions (
     target_time             TEXT NOT NULL,
     time_slot               TEXT NOT NULL CHECK (time_slot IN ('LUNCH','AFTERNOON_TEA','DINNER','LATE_NIGHT')),
     mode                    TEXT NOT NULL CHECK (mode IN ('DINING_ONLY','COMBO')),
+    expected_participants   INTEGER CHECK (expected_participants IS NULL OR (expected_participants >= 2 AND expected_participants <= 8)),
     status                  TEXT NOT NULL DEFAULT 'COLLECTING'
                             CHECK (status IN ('COLLECTING','GENERATED','CONFIRMED','COMPLETED')),
     planning_version        INTEGER NOT NULL DEFAULT 0,
@@ -422,6 +423,7 @@ class Database:
             await conn.execute("DROP INDEX IF EXISTS idx_sessions_share_code;")
             await conn.execute("DROP INDEX IF EXISTS idx_sessions_organizer_token_hash;")
             await self._ensure_one_active_job_index(conn)
+            await self._ensure_expected_participants_column(conn)
             await conn.commit()
 
             if is_memory:
@@ -445,6 +447,18 @@ class Database:
 
         self._conn = conn
         self._read_conn = read_conn
+
+    @staticmethod
+    async def _ensure_expected_participants_column(conn: aiosqlite.Connection) -> None:
+        """Idempotently add nullable expected_participants column to legacy party_sessions tables."""
+        async with conn.execute("PRAGMA table_info(party_sessions);") as cursor:
+            rows = await cursor.fetchall()
+        existing_cols = {str(r[1]) for r in rows}
+        if "expected_participants" not in existing_cols:
+            await conn.execute(
+                "ALTER TABLE party_sessions ADD COLUMN expected_participants INTEGER "
+                "CHECK (expected_participants IS NULL OR (expected_participants >= 2 AND expected_participants <= 8));"
+            )
 
     @staticmethod
     async def _ensure_one_active_job_index(conn: aiosqlite.Connection) -> None:

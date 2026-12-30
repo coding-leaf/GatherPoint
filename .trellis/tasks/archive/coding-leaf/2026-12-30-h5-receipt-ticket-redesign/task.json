@@ -1,0 +1,14 @@
+{
+  "slug": "h5-receipt-ticket-redesign",
+  "dirName": "2026-12-30-h5-receipt-ticket-redesign",
+  "title": "h5-receipt-ticket-redesign",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-30T15:21:23.449Z",
+  "instanceId": "tsk_0656625bddecbd91",
+  "baseCommit": "dd36b739d6dc3967624e6aaae9e45a12dda26e7d",
+  "approvedGovernancePaths": [],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T15:25:49.253Z",
+  "archivedAt": "2026-12-30T17:01:50.415Z"
+}

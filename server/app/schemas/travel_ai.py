@@ -71,6 +71,11 @@ __all__ = [
     # Tab 3 Assistant models
     "ParseChatImageResponse",
     "AiSessionDraftCard",
+    "AiWeatherForecastDay",
+    "AiWeatherCardEventData",
+    "AiCommuteOptionItem",
+    "AiCommuteCardEventData",
+    "AiStepItem",
     "AiMetaEventData",
     "AiStepStartEventData",
     "AiStepDoneEventData",
@@ -87,6 +92,8 @@ __all__ = [
     "AiDegradationStreamEvent",
     "AiDoneStreamEvent",
     "AiErrorStreamEvent",
+    "AiWeatherCardStreamEvent",
+    "AiCommuteCardStreamEvent",
     "AiStreamEvent",
     "AssistantMessageItem",
     "AssistantThreadResponse",
@@ -173,6 +180,8 @@ class AiStreamEventType(str, Enum):
     degradation = "degradation"
     done = "done"
     error = "error"
+    weather_card = "weather_card"
+    commute_card = "commute_card"
 
 
 # =========================================================================
@@ -402,6 +411,62 @@ class AiPoiCardsEventData(BaseModel):
     items: list[PoiDetail] = Field(..., max_length=5)
 
 
+class AiWeatherForecastDay(BaseModel):
+    date: str
+    weekday_label: str
+    day_tag: str | None = None
+    text_day: str
+    icon_day: str | None = None
+    temp_min: int
+    temp_max: int
+    precip_mm: float = 0.0
+    is_rainy: bool = False
+
+
+class AiWeatherCardEventData(BaseModel):
+    city: str
+    temp_c: int
+    text: str
+    icon_code: str | None = None
+    wind_scale: str | None = None
+    precip_mm: float = 0.0
+    is_rainy_or_extreme: bool = False
+    advice: str
+    alerts: list[str] = Field(default_factory=list)
+    is_stale: bool = False
+    daily_forecast: list[AiWeatherForecastDay] = Field(default_factory=list)
+
+
+class AiCommuteOptionItem(BaseModel):
+    mode: str
+    mode_label: str
+    duration_minutes: int
+    distance_meters: int
+    summary: str | None = None
+    cost_yuan: float | None = None
+
+
+class AiCommuteCardEventData(BaseModel):
+    city: str
+    origin_name: str | None = None
+    dest_name: str
+    origin_gcj02_lat: float | None = None
+    origin_gcj02_lng: float | None = None
+    dest_gcj02_lat: float | None = None
+    dest_gcj02_lng: float | None = None
+    navigation_only: bool = False
+    amap_nav_uri: str | None = None
+    options: list[AiCommuteOptionItem] = Field(default_factory=list)
+
+
+class AiStepItem(BaseModel):
+    tool_name: str
+    label: str
+    status: str
+    duration_ms: int = 0
+    summary: str = ""
+
+
 class AiDegradationEventData(BaseModel):
     code: DegradationCode
     message: str
@@ -477,6 +542,20 @@ class AiErrorStreamEvent(BaseModel):
     data: ErrorDetail
 
 
+class AiWeatherCardStreamEvent(BaseModel):
+    model_config = _force_required("event")
+
+    event: Literal["weather_card"] = "weather_card"
+    data: AiWeatherCardEventData
+
+
+class AiCommuteCardStreamEvent(BaseModel):
+    model_config = _force_required("event")
+
+    event: Literal["commute_card"] = "commute_card"
+    data: AiCommuteCardEventData
+
+
 AiStreamEvent = Annotated[
     Union[
         AiMetaStreamEvent,
@@ -488,6 +567,8 @@ AiStreamEvent = Annotated[
         AiDegradationStreamEvent,
         AiDoneStreamEvent,
         AiErrorStreamEvent,
+        AiWeatherCardStreamEvent,
+        AiCommuteCardStreamEvent,
     ],
     Field(discriminator="event"),
 ]
@@ -501,6 +582,9 @@ class AssistantMessageItem(BaseModel):
     step_count: int = Field(default=0, ge=0)
     poi_cards: list[PoiDetail] = Field(default_factory=list)
     session_draft: AiSessionDraftCard | None = None
+    weather_card: AiWeatherCardEventData | None = None
+    commute_card: AiCommuteCardEventData | None = None
+    steps: list[AiStepItem] = Field(default_factory=list)
     created_at: datetime
 
 

@@ -1045,3 +1045,399 @@ async def test_qweather_city_agnostic_key_stale_caps_and_negative_city_cache(tmp
     finally:
         await client.aclose()
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_amap_search_around_keyword_zero_quota_hit_and_isolated_cache(tmp_path: Path) -> None:
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        calls.append(params)
+        kw = params.get("keywords", "")
+        if not kw:
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "pois": [
+                        {
+                            "id": "B0BASE1",
+                            "name": "Haidilao Hotpot 湖滨店",
+                            "address": "延安路258号",
+                            "adname": "上城区",
+                            "location": "120.163600,30.256400",
+                            "typecode": "050100",
+                            "business": {"rating": "4.8", "cost": "120", "keytag": "火锅"},
+                        },
+                        {
+                            "id": "B0BASE2",
+                            "name": "知味观",
+                            "address": "仁和路83号",
+                            "adname": "上城区",
+                            "location": "120.164200,30.256800",
+                            "typecode": "050100",
+                            "business": {"rating": "4.5", "cost": "75", "keytag": "杭帮菜"},
+                        },
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "status": "1",
+                "pois": [
+                    {
+                        "id": "B0KW1",
+                        "name": "浅草屋日料",
+                        "address": "平海路12号",
+                        "adname": "上城区",
+                        "location": "120.165000,30.257100",
+                        "typecode": "050200",
+                        "business": {"rating": "4.7", "cost": "150", "keytag": "日料 刺身"},
+                    }
+                ],
+            },
+        )
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = AmapGateway(settings, db, client=client)
+        base_key = "around:杭州市:30.256,120.164:050000:2000"
+
+        # 1. Cold un-keyworded search populates base cache (1 API call)
+        base_res = await gw.search_around("杭州市", 30.2564, 120.1636, "050000", radius=2000)
+        assert [p["poi_id"] for p in base_res] == ["B0BASE1", "B0BASE2"]
+        assert len(calls) == 1
+        assert "keywords" not in calls[0]
+
+        # 2. Blank keywords still share the exact un-keyworded cache key
+        blank_res = await gw.search_around("杭州市", 30.2564, 120.1636, "050000", radius=2000, keywords="   ")
+        assert [p["poi_id"] for p in blank_res] == ["B0BASE1", "B0BASE2"]
+        assert len(calls) == 1
+
+        # 3. Matching keyword (case-insensitive & multi-token across name/address/keytag) -> 0 quota hit!
+        kw_hit1 = await gw.search_around(
+            "杭州市", 30.2564, 120.1636, "050000", radius=2000, keywords="  HAIDILAO   "
+        )
+        assert [p["poi_id"] for p in kw_hit1] == ["B0BASE1"]
+        kw_hit2 = await gw.search_around(
+            "杭州市", 30.2564, 120.1636, "050000", radius=2000, keywords="延安路 火锅"
+        )
+        assert [p["poi_id"] for p in kw_hit2] == ["B0BASE1"]
+        assert len(calls) == 1
+
+        # Verify `type` field in cached items is also matched
+        cached_raw = await db.get_geo_cache(base_key, allow_stale=False)
+        assert cached_raw.hit and isinstance(cached_raw.value, list)
+        enriched = [dict(cached_raw.value[0]), {**cached_raw.value[1], "type": "中餐馆;浙菜"}]
+        await db.set_geo_cache(base_key, enriched, ttl_seconds=3600)
+        kw_type_hit = await gw.search_around(
+            "杭州市", 30.2564, 120.1636, "050000", radius=2000, keywords="浙菜"
+        )
+        assert [p["poi_id"] for p in kw_type_hit] == ["B0BASE2"]
+        assert len(calls) == 1
+
+        # 4. Non-matching keyword queries Amap with normalized keywords and caches under :kw= key
+        kw_miss = await gw.search_around(
+            "杭州市", 30.2564, 120.1636, "050000", radius=2000, keywords="  日料   刺身 "
+        )
+        assert [p["poi_id"] for p in kw_miss] == ["B0KW1"]
+        assert len(calls) == 2
+        assert calls[1].get("keywords") == "日料 刺身"
+
+        # 5. Repeated keyword search hits isolated :kw= cache (0 extra API calls)
+        kw_repeat = await gw.search_around(
+            "杭州市", 30.2564, 120.1636, "050000", radius=2000, keywords="日料 刺身"
+        )
+        assert [p["poi_id"] for p in kw_repeat] == ["B0KW1"]
+        assert len(calls) == 2
+
+        # 6. Base un-keyworded cache was NEVER polluted by :kw= results
+        base_check = await gw.search_around("杭州市", 30.2564, 120.1636, "050000", radius=2000)
+        assert [p["poi_id"] for p in base_check] == ["B0BASE1", "B0BASE2"]
+        kw_cached_entry = await db.get_geo_cache(f"{base_key}:kw=日料 刺身", allow_stale=False)
+        assert kw_cached_entry.hit is True
+        assert [p["poi_id"] for p in kw_cached_entry.value] == ["B0KW1"]
+
+        quotas = await db.get_quota_snapshot(limits=settings.default_quota_limits())
+        amap_search = next(q for q in quotas if q["quota_bucket"] == "amap:search")
+        assert amap_search["call_count"] == 2
+    finally:
+        await gw.close()
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_amap_gateway_close_cancels_drainer_cleanly(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path, amap_qps_limit=2.0)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"status": "1"})))
+    try:
+        gw = AmapGateway(settings, db, client=client)
+        # Occupy the immediate token so queued waiters spawn the background _drainer task.
+        await gw._bucket.acquire(priority=0)
+        waiter1 = asyncio.create_task(gw._bucket.acquire(priority=1))
+        waiter2 = asyncio.create_task(gw._bucket.acquire(priority=1))
+        await asyncio.sleep(0.02)
+
+        drainer = gw._bucket._drainer
+        assert drainer is not None and not drainer.done()
+
+        await gw.close()
+        assert gw._bucket._drainer is None
+        assert drainer.done()
+
+        for waiter in (waiter1, waiter2):
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+
+        # Calling close() again is idempotent.
+        await gw.close()
+    finally:
+        await client.aclose()
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_amap_reverse_geocode_lbs_quota_grid_cache_municipality_and_degrade(
+    tmp_path: Path,
+) -> None:
+    calls: list[tuple[str, dict[str, str]]] = []
+    mode = "hangzhou"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, dict(request.url.params)))
+        if mode == "hangzhou":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "regeocode": {
+                        "formatted_address": "浙江省杭州市上城区延安路258号",
+                        "addressComponent": {
+                            "province": "浙江省",
+                            "city": "杭州市",
+                            "district": "上城区",
+                            "township": "湖滨街道",
+                            "streetNumber": {"street": "延安路", "number": "258号"},
+                        },
+                    },
+                },
+            )
+        if mode == "beijing":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "regeocode": {
+                        "formatted_address": "北京市朝阳区望京街道",
+                        "addressComponent": {
+                            "province": "北京市",
+                            "city": [],
+                            "district": "朝阳区",
+                            "township": [],
+                            "streetNumber": {"street": [], "number": []},
+                        },
+                    },
+                },
+            )
+        return httpx.Response(500, json={"status": "0", "infocode": "10001"})
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.resolved_db_path)
+    await db.init_db()
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gw = AmapGateway(settings, db, client=client)
+
+        # Invalid coords rejected without quota or HTTP call
+        with pytest.raises(ValueError):
+            await gw.reverse_geocode(gcj02_lat=float("nan"), gcj02_lng=120.16)
+        with pytest.raises(ValueError):
+            await gw.reverse_geocode(gcj02_lat=95.0, gcj02_lng=120.16)
+        assert len(calls) == 0
+
+        # 1. Normal city reverse geocode -> uses LBS bucket, NOT search bucket
+        c1, m1, d1 = await gw.reverse_geocode(gcj02_lat=30.256412, gcj02_lng=120.163621)
+        assert d1 == []
+        assert m1["cache_hit"] is False
+        assert m1["is_stale"] is False
+        assert c1 == {
+            "name": "延安路258号",
+            "address": "浙江省杭州市上城区延安路258号",
+            "district": "上城区",
+            "city": "杭州市",
+            "gcj02_lat": 30.256412,
+            "gcj02_lng": 120.163621,
+        }
+        assert len(calls) == 1
+        assert calls[0][0] == "/v3/geocode/regeo"
+        assert calls[0][1]["location"] == "120.163621,30.256412"
+        assert calls[0][1]["extensions"] == "base"
+        assert calls[0][1]["key"] == "test-amap-key"
+
+        # 2. Same 3-decimal grid hits cache (0 extra HTTP calls) and keeps caller coords
+        c2, m2, d2 = await gw.reverse_geocode(gcj02_lat=30.256488, gcj02_lng=120.163689)
+        assert d2 == []
+        assert m2["cache_hit"] is True
+        assert m2["is_stale"] is False
+        assert c2["name"] == "延安路258号"
+        assert c2["gcj02_lat"] == 30.256488
+        assert c2["gcj02_lng"] == 120.163689
+        assert len(calls) == 1
+
+        # 3. Municipality returns city: [] -> falls back to province, strips prefix for name
+        mode = "beijing"
+        c3, m3, d3 = await gw.reverse_geocode(gcj02_lat=39.9928, gcj02_lng=116.4810)
+        assert d3 == []
+        assert m3["cache_hit"] is False
+        assert c3["city"] == "北京市"
+        assert c3["district"] == "朝阳区"
+        assert c3["name"] == "朝阳区望京街道"
+        assert len(calls) == 2
+
+        # 4. Quota audit: amap:lbs consumed 2 calls, amap:search consumed 0
+        quotas = await db.get_quota_snapshot(limits=settings.default_quota_limits())
+        amap_search = next(q for q in quotas if q["quota_bucket"] == "amap:search")
+        amap_lbs = next(q for q in quotas if q["quota_bucket"] == "amap:lbs")
+        assert amap_search["call_count"] == 0
+        assert amap_lbs["call_count"] == 2
+
+        # 5. Expire Hangzhou cache and fail upstream -> serves stale fallback
+        past = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        async with db.immediate_transaction() as conn:
+            await conn.execute(
+                "UPDATE geo_search_cache SET expires_at = ? WHERE cache_key = ?;",
+                (past, "regeo:30.256,120.164"),
+            )
+        mode = "fail"
+        c_stale, m_stale, d_stale = await gw.reverse_geocode(
+            gcj02_lat=30.256412,
+            gcj02_lng=120.163621,
+        )
+        assert c_stale["name"] == "延安路258号"
+        assert m_stale["cache_hit"] is True
+        assert m_stale["is_stale"] is True
+        assert "STALE_CACHE_FALLBACK" in d_stale
+
+        # 6. Upstream error with NO stale cache -> degrades cleanly to 当前位置
+        c_deg, m_deg, d_deg = await gw.reverse_geocode(gcj02_lat=26.0745, gcj02_lng=119.2965)
+        assert c_deg == {
+            "name": "当前位置",
+            "address": "",
+            "district": "",
+            "city": "",
+            "gcj02_lat": 26.0745,
+            "gcj02_lng": 119.2965,
+        }
+        assert m_deg == {"cache_hit": False, "is_stale": False}
+        assert d_deg == ["AMAP_NEARBY_UNAVAILABLE"]
+    finally:
+        await gw.close()
+        await client.aclose()
+        await db.close()
+
+
+def test_geo_regeo_route_auth_and_openapi_unchanged(tmp_path: Path) -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.url.path == "/v3/geocode/regeo":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "regeocode": {
+                        "formatted_address": "福建省福州市鼓楼区东街口100号",
+                        "addressComponent": {
+                            "province": "福建省",
+                            "city": "福州市",
+                            "district": "鼓楼区",
+                            "township": "鼓东街道",
+                            "streetNumber": {"street": "东街口", "number": "100号"},
+                        },
+                    },
+                },
+            )
+        return httpx.Response(404, json={"status": "0"})
+
+    settings = _make_settings(tmp_path)
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    app = create_app(settings, http_client=mock_client)
+    valid_share_code = "23456789EF"
+
+    # OpenAPI schema must remain at exact 28 paths / 31 ops (route excluded from schema).
+    schema = app.openapi()
+    paths = schema["paths"]
+    assert "/api/v1/geo/regeo" not in paths
+    assert len(paths) == 28
+    http_methods = {"get", "post", "put", "patch", "delete"}
+    op_count = sum(
+        1 for item in paths.values() for method in item.keys() if method.lower() in http_methods
+    )
+    assert op_count == 31
+
+    with TestClient(app) as client:
+        client.portal.call(
+            lambda: _seed_session(
+                app.state.db,
+                session_id="sess_regeo_001",
+                share_code=valid_share_code,
+                organizer_token="org_regeo_token_test",
+                expires_delta=timedelta(days=5),
+            )
+        )
+
+        # Missing auth -> 401
+        r_unauth = client.post("/api/v1/geo/regeo", json={"lat": 26.0822, "lng": 119.3022})
+        assert r_unauth.status_code == 401
+        assert r_unauth.json()["error"]["code"] == "DEVICE_ID_REQUIRED"
+
+        # Invalid coords -> 422
+        r_bad = client.post(
+            "/api/v1/geo/regeo",
+            json={"lat": 120.0, "lng": 119.3022},
+            headers={"X-Share-Code": valid_share_code},
+        )
+        assert r_bad.status_code == 422
+        assert r_bad.json()["error"]["code"] == "VALIDATION_ERROR"
+
+        # First call with X-Share-Code -> 200 cache miss
+        r1 = client.post(
+            "/api/v1/geo/regeo",
+            json={"lat": 26.08221, "lng": 119.30221, "city": "福州市"},
+            headers={"X-Share-Code": valid_share_code},
+        )
+        assert r1.status_code == 200
+        assert r1.json() == {
+            "candidate": {
+                "name": "东街口100号",
+                "address": "福建省福州市鼓楼区东街口100号",
+                "district": "鼓楼区",
+                "city": "福州市",
+                "gcj02_lat": 26.08221,
+                "gcj02_lng": 119.30221,
+            },
+            "cache_hit": False,
+        }
+        assert len(calls) == 1
+
+        # Second call inside same 3-decimal grid -> cache hit, 0 extra HTTP call
+        r2 = client.post(
+            "/api/v1/geo/regeo",
+            json={"lat": 26.08249, "lng": 119.30249},
+            headers={"X-Share-Code": valid_share_code},
+        )
+        assert r2.status_code == 200
+        assert r2.json()["cache_hit"] is True
+        assert r2.json()["candidate"]["name"] == "东街口100号"
+        assert r2.json()["candidate"]["gcj02_lat"] == 26.08249
+        assert r2.json()["candidate"]["gcj02_lng"] == 119.30249
+        assert len(calls) == 1

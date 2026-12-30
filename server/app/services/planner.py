@@ -89,6 +89,11 @@ _VALID_INDOOR_FLAGS = frozenset(f.value for f in IndoorFlag)
 _VALID_DEGRADATIONS = frozenset(d.value for d in DegradationCode)
 
 _JOB_TIMEOUT_SECONDS = 45.0
+_STAGE1_BUDGET_SECONDS = 18.0
+_STAGE1_MIN_HEADROOM_SECONDS = 12.0
+_STAGE1_CALL_CONCURRENCY = 3
+_STAGE1_DISTANCE_TIMEOUT_SECONDS = 5.0
+_STAGE1_TRANSIT_TIMEOUT_SECONDS = 5.0
 _LLM_TAG_BATCH_SIZE = 10
 _LLM_TAG_CONCURRENCY = 3
 _LLM_TAG_MAX_TOKENS = 4096
@@ -1063,18 +1068,108 @@ class PlanningService:
         avg_lng = sum(p["origin_gcj02_lng"] for p in participants) / len(participants)
 
         hub_raw_list = await self._fetch_candidate_hubs(city, avg_lat, avg_lng, degradations)
-        hub_summaries: list[dict[str, Any]] = []
-        for idx, hub in enumerate(hub_raw_list):
+        stage1_budget = min(
+            _STAGE1_BUDGET_SECONDS,
+            max(0.0, job_deadline - time.monotonic() - _STAGE1_MIN_HEADROOM_SECONDS),
+        )
+        stage1_deadline = time.monotonic() + stage1_budget
+        stage1_sem = asyncio.Semaphore(_STAGE1_CALL_CONCURRENCY)
+
+        async def _evaluate_hub(
+            idx: int,
+            hub: dict[str, Any],
+        ) -> tuple[int, dict[str, Any], list[str]]:
             commutes, hub_degs = await self._compute_member_commutes(
                 city,
                 participants,
                 hub["gcj02_lat"],
                 hub["gcj02_lng"],
+                stage_deadline=stage1_deadline,
+                call_semaphore=stage1_sem,
             )
-            degradations.extend(hub_degs)
             fairness_cost, max_min, avg_min, std_min = compute_fairness_metrics(commutes)
-            hub_summaries.append(
-                {
+            summary = {
+                "hub_id": hub["hub_id"],
+                "hub_name": hub["hub_name"],
+                "gcj02_lat": hub["gcj02_lat"],
+                "gcj02_lng": hub["gcj02_lng"],
+                "fairness_cost": fairness_cost,
+                "max_commute_minutes": max_min,
+                "avg_commute_minutes": avg_min,
+                "commute_stddev_minutes": std_min,
+                "member_commutes": commutes,
+                "_order": idx,
+            }
+            return idx, summary, hub_degs
+
+        hub_results_by_idx: dict[int, tuple[dict[str, Any], list[str]]] = {}
+        hub_tasks = {
+            asyncio.create_task(_evaluate_hub(idx, hub)): idx
+            for idx, hub in enumerate(hub_raw_list)
+        }
+        pending_hubs: set[asyncio.Task[tuple[int, dict[str, Any], list[str]]]] = set(hub_tasks.keys())
+        # Give inner per-call timeouts a brief grace window to settle and return partial results.
+        outer_wait = max(0.0, stage1_deadline - time.monotonic()) + 0.5
+        try:
+            done_hubs, pending_hubs = await asyncio.wait(
+                pending_hubs,
+                timeout=outer_wait,
+                return_when=asyncio.ALL_COMPLETED,
+            )
+            for finished in done_hubs:
+                if finished.cancelled():
+                    continue
+                try:
+                    idx, summary, hub_degs = finished.result()
+                    hub_results_by_idx[idx] = (summary, hub_degs)
+                except Exception as exc:
+                    idx = hub_tasks[finished]
+                    logger.warning(
+                        "Stage 1 hub evaluation failed hub_idx=%d error=%s",
+                        idx,
+                        type(exc).__name__,
+                    )
+        finally:
+            if pending_hubs:
+                for task in pending_hubs:
+                    task.cancel()
+                await asyncio.gather(*pending_hubs, return_exceptions=True)
+
+        # Merge results and degradations strictly in deterministic original hub order.
+        hub_summaries: list[dict[str, Any]] = []
+        for idx, hub in enumerate(hub_raw_list):
+            if idx in hub_results_by_idx:
+                summary, hub_degs = hub_results_by_idx[idx]
+            else:
+                fallback_commutes: list[dict[str, Any]] = []
+                hub_degs = []
+                has_transit = False
+                for p in participants:
+                    mode = str(p["travel_mode"]).upper()
+                    est = estimate_commute(
+                        origin_lat=p["origin_gcj02_lat"],
+                        origin_lng=p["origin_gcj02_lng"],
+                        dest_lat=hub["gcj02_lat"],
+                        dest_lng=hub["gcj02_lng"],
+                        travel_mode=mode,
+                    )
+                    if mode == TravelMode.TRANSIT.value:
+                        has_transit = True
+                    hub_degs.extend(est["degradations"])
+                    fallback_commutes.append(
+                        {
+                            "participant_id": p["id"],
+                            "nickname": p["nickname"],
+                            "origin_name": p["origin_name"],
+                            "travel_mode": mode,
+                            "duration_minutes": est["duration_minutes"],
+                            "distance_meters": est["distance_meters"],
+                        }
+                    )
+                if has_transit:
+                    hub_degs.insert(0, DegradationCode.AMAP_TRANSIT_UNAVAILABLE.value)
+                fairness_cost, max_min, avg_min, std_min = compute_fairness_metrics(fallback_commutes)
+                summary = {
                     "hub_id": hub["hub_id"],
                     "hub_name": hub["hub_name"],
                     "gcj02_lat": hub["gcj02_lat"],
@@ -1083,10 +1178,12 @@ class PlanningService:
                     "max_commute_minutes": max_min,
                     "avg_commute_minutes": avg_min,
                     "commute_stddev_minutes": std_min,
-                    "member_commutes": commutes,
+                    "member_commutes": fallback_commutes,
                     "_order": idx,
                 }
-            )
+            degradations.extend(hub_degs)
+            hub_summaries.append(summary)
+
         hub_summaries.sort(key=lambda h: (h["fairness_cost"], h["_order"]))
         top_hubs = hub_summaries[:3]
         for h in top_hubs:
@@ -1621,6 +1718,9 @@ class PlanningService:
         participants: list[dict[str, Any]],
         hub_lat: float,
         hub_lng: float,
+        *,
+        stage_deadline: float | None = None,
+        call_semaphore: asyncio.Semaphore | None = None,
     ) -> tuple[list[dict[str, Any]], list[str]]:
         dest_gh6 = encode_geohash(hub_lat, hub_lng, precision=6)
         degradations: list[str] = []
@@ -1652,7 +1752,83 @@ class PlanningService:
             else:
                 need_drive_measure.append((p, orig_gh6))
 
+        sem = call_semaphore or asyncio.Semaphore(_STAGE1_CALL_CONCURRENCY)
+        deadline = stage_deadline if stage_deadline is not None else (time.monotonic() + _STAGE1_BUDGET_SECONDS)
+
         drive_map: dict[str, tuple[int, int]] = {}
+        walk_map: dict[str, tuple[int, int]] = {}
+        transit_map: dict[str, dict[str, Any] | None] = {}
+        timed_out_transit_gh6s: set[str] = set()
+        timed_out_drive = False
+        timed_out_walk = False
+
+        async def _run_distance(
+            rep_gh6s: list[str],
+            origins: list[tuple[float, float]],
+            distance_type: int,
+        ) -> tuple[str, dict[str, tuple[int, int]], bool]:
+            label = "drive" if distance_type == 1 else "walk"
+            if time.monotonic() >= deadline - 0.05:
+                return label, {}, True
+            try:
+                async with sem:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0.05:
+                        return label, {}, True
+                    per_timeout = min(_STAGE1_DISTANCE_TIMEOUT_SECONDS, remaining)
+                    measured = await asyncio.wait_for(
+                        self.amap.measure_distance(
+                            origins=origins,
+                            destination=(hub_lat, hub_lng),
+                            distance_type=distance_type,
+                        ),
+                        timeout=per_timeout,
+                    )
+            except (asyncio.TimeoutError, TimeoutError):
+                logger.warning("Stage 1 measure_distance timeout type=%d", distance_type)
+                return label, {}, True
+            except GatewayError:
+                return label, {}, False
+            out: dict[str, tuple[int, int]] = {}
+            for row in measured:
+                idx = int(row["origin_id"]) - 1
+                if 0 <= idx < len(rep_gh6s):
+                    out[rep_gh6s[idx]] = (
+                        int(row["duration_seconds"]),
+                        int(row["distance_meters"]),
+                    )
+            return label, out, False
+
+        async def _run_transit(
+            orig_gh6: str,
+            rep: dict[str, Any],
+        ) -> tuple[str, dict[str, Any] | None, bool]:
+            if time.monotonic() >= deadline - 0.05:
+                return orig_gh6, None, True
+            try:
+                async with sem:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0.05:
+                        return orig_gh6, None, True
+                    per_timeout = min(_STAGE1_TRANSIT_TIMEOUT_SECONDS, remaining)
+                    route = await asyncio.wait_for(
+                        self.amap.plan_transit(
+                            origin=(rep["origin_gcj02_lat"], rep["origin_gcj02_lng"]),
+                            destination=(hub_lat, hub_lng),
+                            city=city,
+                        ),
+                        timeout=per_timeout,
+                    )
+            except (asyncio.TimeoutError, TimeoutError):
+                logger.warning("Stage 1 plan_transit timeout orig_gh6=%s", orig_gh6)
+                return orig_gh6, None, True
+            except GatewayError:
+                return orig_gh6, None, True
+            return orig_gh6, route, False
+
+        pending_distance_tasks: dict[asyncio.Task[tuple[str, dict[str, tuple[int, int]], bool]], str] = {}
+        pending_transit_tasks: dict[asyncio.Task[tuple[str, dict[str, Any] | None, bool]], str] = {}
+
         if need_drive_measure:
             drive_reps: dict[str, dict[str, Any]] = {}
             for p, orig_gh6 in need_drive_measure:
@@ -1662,23 +1838,9 @@ class PlanningService:
                 (drive_reps[gh]["origin_gcj02_lat"], drive_reps[gh]["origin_gcj02_lng"])
                 for gh in rep_gh6s
             ]
-            try:
-                measured = await self.amap.measure_distance(
-                    origins=origins,
-                    destination=(hub_lat, hub_lng),
-                    distance_type=1,
-                )
-                for row in measured:
-                    idx = int(row["origin_id"]) - 1
-                    if 0 <= idx < len(rep_gh6s):
-                        drive_map[rep_gh6s[idx]] = (
-                            int(row["duration_seconds"]),
-                            int(row["distance_meters"]),
-                        )
-            except GatewayError:
-                pass
+            t = asyncio.create_task(_run_distance(rep_gh6s, origins, 1))
+            pending_distance_tasks[t] = "drive"
 
-        walk_map: dict[str, tuple[int, int]] = {}
         if need_walk_measure:
             walk_reps: dict[str, dict[str, Any]] = {}
             for p, orig_gh6 in need_walk_measure:
@@ -1688,33 +1850,60 @@ class PlanningService:
                 (walk_reps[gh]["origin_gcj02_lat"], walk_reps[gh]["origin_gcj02_lng"])
                 for gh in rep_gh6s
             ]
-            try:
-                measured = await self.amap.measure_distance(
-                    origins=origins,
-                    destination=(hub_lat, hub_lng),
-                    distance_type=3,
-                )
-                for row in measured:
-                    idx = int(row["origin_id"]) - 1
-                    if 0 <= idx < len(rep_gh6s):
-                        walk_map[rep_gh6s[idx]] = (
-                            int(row["duration_seconds"]),
-                            int(row["distance_meters"]),
-                        )
-            except GatewayError:
-                pass
+            t = asyncio.create_task(_run_distance(rep_gh6s, origins, 3))
+            pending_distance_tasks[t] = "walk"
 
-        transit_map: dict[str, dict[str, Any] | None] = {}
         if need_transit_measure:
             transit_reps: dict[str, dict[str, Any]] = {}
             for p, orig_gh6 in need_transit_measure:
                 transit_reps.setdefault(orig_gh6, p)
             for orig_gh6, rep in transit_reps.items():
-                transit_map[orig_gh6] = await self.amap.plan_transit(
-                    origin=(rep["origin_gcj02_lat"], rep["origin_gcj02_lng"]),
-                    destination=(hub_lat, hub_lng),
-                    city=city,
-                )
+                t = asyncio.create_task(_run_transit(orig_gh6, rep))
+                pending_transit_tasks[t] = orig_gh6
+
+        all_tasks: set[asyncio.Task[Any]] = set(pending_distance_tasks) | set(pending_transit_tasks)
+        if all_tasks:
+            wait_timeout = max(0.0, deadline - time.monotonic())
+            done_tasks: set[asyncio.Task[Any]] = set()
+            pending_tasks: set[asyncio.Task[Any]] = set(all_tasks)
+            try:
+                if wait_timeout > 0.0:
+                    done_tasks, pending_tasks = await asyncio.wait(
+                        all_tasks,
+                        timeout=wait_timeout,
+                        return_when=asyncio.ALL_COMPLETED,
+                    )
+            finally:
+                if pending_tasks:
+                    for task in pending_tasks:
+                        task.cancel()
+                    await asyncio.gather(*pending_tasks, return_exceptions=True)
+
+            for task in done_tasks:
+                if task.cancelled():
+                    continue
+                if task in pending_distance_tasks:
+                    label, out, did_timeout = task.result()
+                    if label == "drive":
+                        drive_map = out
+                        timed_out_drive = did_timeout
+                    else:
+                        walk_map = out
+                        timed_out_walk = did_timeout
+                elif task in pending_transit_tasks:
+                    orig_gh6, route, did_fail = task.result()
+                    transit_map[orig_gh6] = route
+                    if did_fail:
+                        timed_out_transit_gh6s.add(orig_gh6)
+
+            for task in pending_tasks:
+                if task in pending_distance_tasks:
+                    if pending_distance_tasks[task] == "drive":
+                        timed_out_drive = True
+                    else:
+                        timed_out_walk = True
+                elif task in pending_transit_tasks:
+                    timed_out_transit_gh6s.add(pending_transit_tasks[task])
 
         pending_cache: dict[str, dict[str, Any]] = {}
         for p, orig_gh6 in [*need_drive_measure, *need_walk_measure, *need_transit_measure]:
@@ -1735,17 +1924,25 @@ class PlanningService:
                 walk_dist_m=walk_dist,
                 transit_info=transit_info,
             )
+            is_transient_timeout = (
+                (mode == TravelMode.TRANSIT.value and orig_gh6 in timed_out_transit_gh6s)
+                or (mode == TravelMode.WALKING.value and timed_out_walk)
+                or (mode in (TravelMode.DRIVING.value, TravelMode.TAXI.value) and timed_out_drive)
+            )
+            if mode == TravelMode.TRANSIT.value and orig_gh6 in timed_out_transit_gh6s:
+                degradations.append(DegradationCode.AMAP_TRANSIT_UNAVAILABLE.value)
             degradations.extend(est["degradations"])
-            cache_key = f"{orig_gh6}:{dest_gh6}:{mode}"
-            ttl = _COMMUTE_CACHE_TTL_TAXI if mode == TravelMode.TAXI.value else _COMMUTE_CACHE_TTL_DEFAULT
-            pending_cache[cache_key] = {
-                "cache_key": cache_key,
-                "commute_mode": mode,
-                "duration_seconds": est["duration_seconds"],
-                "distance_meters": est["distance_meters"],
-                "estimate_cost_yuan": est["estimate_cost_yuan"],
-                "ttl_seconds": ttl,
-            }
+            if not is_transient_timeout:
+                cache_key = f"{orig_gh6}:{dest_gh6}:{mode}"
+                ttl = _COMMUTE_CACHE_TTL_TAXI if mode == TravelMode.TAXI.value else _COMMUTE_CACHE_TTL_DEFAULT
+                pending_cache[cache_key] = {
+                    "cache_key": cache_key,
+                    "commute_mode": mode,
+                    "duration_seconds": est["duration_seconds"],
+                    "distance_meters": est["distance_meters"],
+                    "estimate_cost_yuan": est["estimate_cost_yuan"],
+                    "ttl_seconds": ttl,
+                }
             results_by_id[pid] = {
                 "participant_id": pid,
                 "nickname": p["nickname"],

@@ -450,6 +450,7 @@ class CreateSessionRequest(BaseModel):
     target_time: datetime
     time_slot: TimeSlot
     mode: SessionMode
+    expected_participants: int | None = Field(default=None, ge=2, le=8)
 
 
 class SessionSummary(BaseModel):
@@ -461,6 +462,7 @@ class SessionSummary(BaseModel):
     target_time: datetime
     time_slot: TimeSlot
     mode: SessionMode
+    expected_participants: int | None = Field(default=None, ge=2, le=8)
     status: SessionStatus
     planning_version: int = Field(..., ge=0)
     selected_plan_id: str | None = None
@@ -517,6 +519,8 @@ class UpdateSessionRequest(BaseModel):
     target_time: datetime | None = None
     time_slot: TimeSlot | None = None
     mode: SessionMode | None = None
+    expected_participants: int | None = Field(default=None, ge=2, le=8)
+    clear_expected_participants: bool = False
     status: Literal["COMPLETED"] | None = None
 
 
@@ -618,6 +622,7 @@ class PublicSessionResponse(BaseModel):
     status: SessionStatus
     expires_at: datetime
     participant_count: int = Field(..., ge=0, le=8)
+    expected_participants: int | None = Field(default=None, ge=2, le=8)
     max_participants: Literal[8] = 8
     submitted_nicknames: list[str]
     quick_landmarks: list[GeoCandidate]

@@ -1,0 +1,16 @@
+{
+  "slug": "party-update-merge-and-host-edit",
+  "dirName": "2026-12-30-party-update-merge-and-host-edit",
+  "title": "party-update-merge-and-host-edit",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-30T14:57:08.119Z",
+  "instanceId": "tsk_966efc152e7ee655",
+  "baseCommit": "dd36b739d6dc3967624e6aaae9e45a12dda26e7d",
+  "approvedGovernancePaths": [
+    "docs/api-contract.yaml`（新增可空 `expected_participants` 字段，保持 28 paths / 31 ops / `max_participants` `const: 8` 不变）。"
+  ],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T15:00:47.310Z",
+  "archivedAt": "2026-12-30T15:20:58.916Z"
+}

@@ -21,10 +21,10 @@
   };
 
   var CHECKIN_OPTIONS = [
-    { value: 'NOT_STARTED', label: '未出发', pillClass: 'pill-muted' },
-    { value: 'ON_THE_WAY', label: '在路上', pillClass: 'pill-brand' },
-    { value: 'ARRIVING_SOON', label: '5分钟到', pillClass: 'pill-warn' },
-    { value: 'ARRIVED', label: '已落座', pillClass: 'pill-safe' }
+    { value: 'NOT_STARTED', label: '未出发', tagClass: 'is-muted' },
+    { value: 'ON_THE_WAY', label: '在路上', tagClass: 'is-brand' },
+    { value: 'ARRIVING_SOON', label: '5分钟到', tagClass: 'is-warn' },
+    { value: 'ARRIVED', label: '已落座', tagClass: 'is-safe' }
   ];
 
   var CHECKIN_META = {};
@@ -284,10 +284,13 @@
       grid.appendChild(thumbBtn);
     });
 
-    return el('section', { className: 'card card-enter' }, [
-      el('div', { className: 'header-top', style: 'align-items:center;margin-bottom:10px' }, [
-        el('h2', { className: 'card-title', style: 'margin-bottom:0' }, ['本场聚会合照']),
-        el('span', { className: 'pill pill-brand tnum', text: safeItems.length + ' 张' })
+    return el('section', { className: 'receipt-section' }, [
+      el('div', { className: 'receipt-section-head' }, [
+        el('h2', { className: 'receipt-section-title' }, [
+          el('span', { className: 'receipt-step-no', text: '影' }),
+          '本场聚会合照'
+        ]),
+        el('span', { className: 'receipt-tag is-brand tnum', text: safeItems.length + ' 张' })
       ]),
       el('div', { className: 'submitted-strip', style: 'margin-top:0;margin-bottom:10px', text: '点开可查看大图或长按保存' }),
       grid
@@ -351,6 +354,26 @@
     ]);
   }
 
+  function buildReceiptMasthead(shareCode) {
+    var orderLabel = shareCode ? 'NO. ' + String(shareCode).toUpperCase() : 'NO. --------';
+    return el('div', { className: 'receipt-masthead' }, [
+      el('span', { className: 'receipt-brand' }, [
+        el('span', { className: 'receipt-brand-dot', 'aria-hidden': 'true' }),
+        '聚点 · GATHERPOINT'
+      ]),
+      el('span', { className: 'receipt-order-no', text: orderLabel })
+    ]);
+  }
+
+  function buildReceiptBarcode(shareCode, footText) {
+    var orderLabel = shareCode ? 'NO. ' + String(shareCode).toUpperCase() : '';
+    return el('div', { className: 'receipt-barcode-wrap' }, [
+      el('div', { className: 'receipt-barcode', 'aria-hidden': 'true' }),
+      orderLabel ? el('div', { className: 'receipt-barcode-code', text: orderLabel }) : null,
+      footText ? el('div', { className: 'receipt-barcode-foot', text: footText }) : null
+    ]);
+  }
+
   function buildVenueThumbnail(poi) {
     var box = el('div', { className: 'venue-thumb' });
     var photos = poi && Array.isArray(poi.photo_urls)
@@ -373,14 +396,24 @@
     return box;
   }
 
-  function buildVenueCard(poi, stopLabel, extraPills) {
-    var hasAvgCost = poi.avg_cost !== null && poi.avg_cost !== undefined && !Number.isNaN(Number(poi.avg_cost));
-    var costPill = hasAvgCost
-      ? el('span', { className: 'pill pill-neutral tnum', text: '¥' + Math.round(Number(poi.avg_cost)) + '/人' })
-      : el('span', { className: 'pill pill-muted', text: '人均待定' });
+  function buildSectionHeading(code, title, rightNode) {
+    return el('div', { className: 'receipt-section-head' }, [
+      el('h2', { className: 'receipt-section-title' }, [
+        code ? el('span', { className: 'receipt-step-no', text: code }) : null,
+        title
+      ]),
+      rightNode || null
+    ]);
+  }
 
-    var ratingPill = poi.rating !== null && poi.rating !== undefined && Number(poi.rating) > 0
-      ? el('span', { className: 'pill pill-brand tnum', text: Number(poi.rating).toFixed(1) + '分' })
+  function buildVenueSection(poi, stepCode, stopLabel, extraTags) {
+    var hasAvgCost = poi.avg_cost !== null && poi.avg_cost !== undefined && !Number.isNaN(Number(poi.avg_cost));
+    var costTag = hasAvgCost
+      ? el('span', { className: 'receipt-tag is-muted tnum', text: '¥' + Math.round(Number(poi.avg_cost)) + '/人' })
+      : el('span', { className: 'receipt-tag is-muted', text: '人均待定' });
+
+    var ratingTag = poi.rating !== null && poi.rating !== undefined && Number(poi.rating) > 0
+      ? el('span', { className: 'receipt-tag is-brand tnum', text: Number(poi.rating).toFixed(1) + '分' })
       : null;
 
     var openTimeRaw = typeof poi.opentime_display === 'string' ? poi.opentime_display.trim() : '';
@@ -400,14 +433,9 @@
     var navUri = safeExternalUri(poi.amap_nav_uri);
     var telUri = poi.tel ? safeExternalUri('tel:' + String(poi.tel).split(/[;,\/]/)[0].trim()) : '';
 
-    var headerPills = [el('span', { className: 'pill pill-neutral', text: stopLabel })];
-    if (Array.isArray(extraPills)) {
-      extraPills.forEach(function (p) {
-        if (p) {
-          headerPills.push(p);
-        }
-      });
-    }
+    var rightTags = Array.isArray(extraTags) && extraTags.length > 0
+      ? el('div', { className: 'venue-head-tags' }, extraTags)
+      : null;
 
     var actionRow = el('div', { className: 'btn-row' }, [
       navUri
@@ -432,22 +460,26 @@
         : null
     ]);
 
-    return el('section', { className: 'card card-enter' }, [
-      el('div', { className: 'venue-stop-header' }, headerPills),
-      el('div', { className: 'venue-main' }, [
-        buildVenueThumbnail(poi),
-        el('div', { className: 'venue-info' }, [
-          el('h2', { className: 'venue-name', text: poi.name || '聚会地点' }),
-          el('div', { className: 'venue-badges' }, [ratingPill, costPill])
+    return el('section', { className: 'receipt-section' }, [
+      buildSectionHeading(stepCode, stopLabel, rightTags),
+      el('div', { className: 'venue-slip' }, [
+        el('div', { className: 'venue-main' }, [
+          buildVenueThumbnail(poi),
+          el('div', { className: 'venue-info' }, [
+            el('h3', { className: 'venue-name', text: poi.name || '聚会地点' }),
+            el('div', { className: 'venue-badges' }, [ratingTag, costTag])
+          ])
+        ]),
+        el('div', { className: 'venue-meta-rows' }, [
+          el('p', { className: 'venue-detail-line' }, [
+            createPinIcon(),
+            el('span', { text: addrText })
+          ]),
+          el('p', { className: 'venue-detail-line' }, [
+            createClockIcon(),
+            el('span', { className: 'mono', text: openTimeText })
+          ])
         ])
-      ]),
-      el('p', { className: 'venue-detail-line' }, [
-        createPinIcon(),
-        el('span', { text: addrText })
-      ]),
-      el('p', { className: 'venue-detail-line' }, [
-        createClockIcon(),
-        el('span', { className: 'tnum', text: openTimeText })
       ]),
       actionRow
     ]);
@@ -468,7 +500,7 @@
           el('div', { className: 'checkin-board-left' }, [
             el('div', { className: 'checkin-board-top' }, [
               el('span', { className: 'checkin-board-name', text: item.nickname || '' }),
-              el('span', { className: 'pill ' + meta.pillClass, text: meta.label })
+              el('span', { className: 'receipt-tag ' + meta.tagClass, text: meta.label })
             ]),
             item.seat_note
               ? el('div', { className: 'checkin-board-note', text: '桌号/备注：' + item.seat_note })
@@ -485,21 +517,40 @@
     root.classList.remove('has-sticky-footer');
     root.innerHTML = '';
     root.appendChild(buildBrandRow(opts.subtitle || '聚点'));
+
+    var stampClass = 'is-warn';
+    if (opts.circleClass === 'is-danger') {
+      stampClass = 'is-danger';
+    } else if (opts.circleClass === 'is-safe') {
+      stampClass = 'is-safe';
+    }
+    var stampText = opts.stampText || opts.subtitle || '已作废';
+
     root.appendChild(
-      el('section', { className: 'card center-card card-enter' }, [
-        el('div', { className: 'status-circle ' + (opts.circleClass || 'is-warn') }, [createAlertIcon(26)]),
-        el('h1', { className: 'center-card-title', text: opts.title }),
-        el('p', { className: 'center-card-desc', text: opts.desc }),
-        opts.actionLabel && typeof opts.onAction === 'function'
-          ? el('div', { className: 'btn-row', style: 'margin-top:20px' }, [
-            el('button', {
-              type: 'button',
-              className: 'btn btn-primary',
-              text: opts.actionLabel,
-              onClick: opts.onAction
-            })
-          ])
-          : null
+      el('article', { className: 'receipt-paper card-enter' }, [
+        el('div', { className: 'receipt-inner' }, [
+          buildReceiptMasthead(opts.shareCode || ''),
+          el('hr', { className: 'receipt-divider is-double' }),
+          el('div', { className: 'receipt-error-body' }, [
+            el('div', { style: 'margin-bottom:14px' }, [
+              el('span', { className: 'receipt-stamp ' + stampClass, text: stampText })
+            ]),
+            el('div', { className: 'status-circle ' + (opts.circleClass || 'is-warn') }, [createAlertIcon(24)]),
+            el('h1', { className: 'center-card-title', text: opts.title }),
+            el('p', { className: 'center-card-desc', text: opts.desc }),
+            opts.actionLabel && typeof opts.onAction === 'function'
+              ? el('div', { className: 'btn-row', style: 'margin-top:20px' }, [
+                el('button', {
+                  type: 'button',
+                  className: 'btn btn-primary',
+                  text: opts.actionLabel,
+                  onClick: opts.onAction
+                })
+              ])
+              : null
+          ]),
+          buildReceiptBarcode(opts.shareCode || '', 'VOID / CLOSED RECEIPT')
+        ])
       ])
     );
   }
@@ -518,7 +569,9 @@
 
     if (!plan) {
       renderStateCard(root, {
+        shareCode: shareCode,
         subtitle: isCompleted ? '已结束' : '已定案',
+        stampText: '待同步',
         circleClass: 'is-warn',
         title: '暂未同步到定案详情',
         desc: '稍等片刻后刷新重试，或回微信群查看团长发的海报',
@@ -532,69 +585,91 @@
     var savedCheckin = api.getSavedCheckin(shareCode);
     var preferredNickname = (savedCheckin && savedCheckin.nickname) || (savedSubmission && savedSubmission.nickname) || '';
 
-    // Top summary card
-    var statusPill = isCompleted
-      ? el('span', { className: 'pill pill-neutral', text: '已结束 · 只读回顾' })
-      : el('span', { className: 'pill pill-safe', text: '已定案' });
+    var bodySections = [];
 
-    var summaryBadges = [];
+    // Upper voucher header with tilted rubber stamp
+    var stampNode = isCompleted
+      ? el('span', { className: 'receipt-stamp is-muted', text: '已结束' })
+      : el('span', { className: 'receipt-stamp is-brand', text: '已定案' });
+
+    bodySections.push(buildReceiptMasthead(shareCode));
+    bodySections.push(el('hr', { className: 'receipt-divider is-double' }));
+    bodySections.push(
+      el('div', { className: 'receipt-header-row' }, [
+        el('div', { className: 'receipt-header-main' }, [
+          el('h1', { className: 'page-title', text: session.title || '聚会定案' }),
+          el('div', { className: 'meta-row' }, [
+            el('span', { text: plan.hub_name || session.city || '' }),
+            el('span', { className: 'meta-sep', text: '·' }),
+            el('span', { className: 'mono', text: formatMeetingTime(session.target_time, session.time_slot) }),
+            el('span', { className: 'meta-sep', text: '·' }),
+            el('span', { text: MODE_LABELS[session.mode] || '聚会' })
+          ])
+        ]),
+        stampNode
+      ])
+    );
+
+    // Weather & budget receipt rows
+    var kvRows = [];
     if (plan.weather_summary) {
-      summaryBadges.push(
-        el('span', {
-          className: 'pill ' + (plan.weather_is_rainy ? 'pill-warn' : 'pill-neutral'),
-          text: plan.weather_summary
-        })
-      );
+      kvRows.push(['天气预报', plan.weather_summary, plan.weather_is_rainy ? 'color:var(--warn-fg)' : '']);
     }
     if (plan.total_cost_display) {
-      summaryBadges.push(
-        el('span', { className: 'pill pill-muted tnum', text: plan.total_cost_display })
+      kvRows.push(['预算参考', plan.total_cost_display, '']);
+    }
+    var completedKvRow = isCompleted ? ['凭证状态', '已结束 · 只读回顾', 'color:var(--text-muted)'] : null;
+    if (completedKvRow) {
+      kvRows.push(completedKvRow);
+    }
+    if (kvRows.length > 0) {
+      bodySections.push(
+        el('div', { className: 'receipt-kv-list', style: 'margin-top:12px' }, kvRows.map(function (row) {
+          return el('div', { className: 'receipt-kv-row' }, [
+            el('span', { className: 'receipt-kv-label', text: row[0] }),
+            el('span', {
+              className: 'receipt-kv-value mono',
+              style: row[2] || null,
+              text: row[1]
+            })
+          ]);
+        }))
       );
     }
 
-    var headerCard = el('section', { className: 'card card-enter' }, [
-      el('div', { className: 'header-top' }, [
-        el('h1', { className: 'page-title', text: session.title || '聚会定案' }),
-        statusPill
-      ]),
-      el('div', { className: 'meta-row' }, [
-        el('span', { text: plan.hub_name || session.city || '' }),
-        el('span', { className: 'meta-sep', text: '·' }),
-        el('span', { className: 'tnum', text: formatMeetingTime(session.target_time, session.time_slot) }),
-        el('span', { className: 'meta-sep', text: '·' }),
-        el('span', { text: MODE_LABELS[session.mode] || '聚会' })
-      ]),
-      summaryBadges.length > 0
-        ? el('div', { className: 'venue-badges', style: 'margin-top:10px' }, summaryBadges)
-        : null
-    ]);
-    root.appendChild(headerCard);
-
-    // Venue card 1: Dining
-    var diningExtraPills = [];
+    // Stop 1: Dining
+    var diningExtraTags = [];
     if (plan.same_mall_complex) {
-      diningExtraPills.push(el('span', { className: 'pill pill-safe', text: '同楼零淋雨' }));
+      diningExtraTags.push(el('span', { className: 'receipt-tag is-safe', text: '同楼零淋雨' }));
     }
-    root.appendChild(buildVenueCard(plan.dining_poi, '第一站 · 正餐', diningExtraPills));
+    bodySections.push(buildVenueSection(plan.dining_poi, '01', '第一站 · 正餐', diningExtraTags));
 
-    // Venue card 2: Optional After-party
+    // Stop 2: Optional After-party
+    var nextStepCode = '02';
     if (plan.after_poi) {
-      var afterExtraPills = [];
+      var afterExtraTags = [];
       if (plan.same_mall_complex) {
-        afterExtraPills.push(el('span', { className: 'pill pill-safe', text: '同楼零淋雨' }));
+        afterExtraTags.push(el('span', { className: 'receipt-tag is-safe', text: '同楼零淋雨' }));
       } else if (typeof plan.walk_seconds_between === 'number' && plan.walk_seconds_between > 0) {
         var walkMins = Math.max(1, Math.round(plan.walk_seconds_between / 60));
-        afterExtraPills.push(el('span', { className: 'pill pill-neutral tnum', text: '步行约 ' + walkMins + ' 分钟' }));
+        afterExtraTags.push(el('span', { className: 'receipt-tag is-muted tnum', text: '步行约 ' + walkMins + ' 分钟' }));
       }
-      root.appendChild(buildVenueCard(plan.after_poi, '第二站 · 续摊', afterExtraPills));
+      bodySections.push(buildVenueSection(plan.after_poi, '02', '第二站 · 续摊', afterExtraTags));
+      nextStepCode = '03';
     }
 
-    // Commute & carpool card
+    // Commute & carpool receipt table
     var commutes = Array.isArray(plan.member_commutes) ? plan.member_commutes : [];
     var carpoolHints = Array.isArray(plan.carpool_hints) ? plan.carpool_hints : [];
     if (commutes.length > 0 || carpoolHints.length > 0) {
-      var commuteCard = el('section', { className: 'card card-enter' }, [
-        el('h2', { className: 'card-title' }, ['大家怎么去'])
+      var commuteSection = el('section', { className: 'receipt-section' }, [
+        buildSectionHeading(
+          nextStepCode,
+          '大家怎么去',
+          commutes.length > 0
+            ? el('span', { className: 'card-title-opt mono', text: commutes.length + ' 人行程' })
+            : null
+        )
       ]);
 
       var personalCommute = null;
@@ -608,7 +683,7 @@
       }
 
       if (personalCommute) {
-        commuteCard.appendChild(
+        commuteSection.appendChild(
           el('div', { className: 'commute-highlight' }, [
             el('div', null, [
               el('div', { className: 'commute-highlight-label', text: '你的预估路程' }),
@@ -642,41 +717,60 @@
           );
         });
         if (list.childNodes.length > 0) {
-          commuteCard.appendChild(list);
+          commuteSection.appendChild(list);
         }
       }
 
       if (carpoolHints.length > 0) {
-        commuteCard.appendChild(
+        commuteSection.appendChild(
           el('div', { className: 'carpool-list' }, carpoolHints.map(function (hint) {
             return el('div', { className: 'carpool-item', text: hint.message });
           }))
         );
       }
 
-      root.appendChild(commuteCard);
+      bodySections.push(commuteSection);
     }
 
     // Shared party photo album (visible in both CONFIRMED and COMPLETED)
     var sharedAlbumCard = buildSharedAlbumCard(session.shared_photos);
     if (sharedAlbumCard) {
-      root.appendChild(sharedAlbumCard);
+      bodySections.push(sharedAlbumCard);
     }
 
-    // Check-in section: interactive ONLY in CONFIRMED, read-only recap (or omitted) in COMPLETED
+    // Check-in tear-off stub: interactive ONLY in CONFIRMED, read-only recap in COMPLETED
     var initialCheckins = Array.isArray(session.checkins) ? session.checkins : [];
+    var tearLabel = isCompleted ? '✂ 聚会纪念联' : '✂ 到达签到联';
+    var stubNodes = [];
 
     if (isCompleted) {
       if (initialCheckins.length > 0) {
         var recapBoard = el('div', { className: 'checkin-board', style: 'margin-top:0;padding-top:0;border-top:none' });
         renderCheckinBoardList(recapBoard, initialCheckins);
-        root.appendChild(
-          el('section', { className: 'card card-enter' }, [
-            el('h2', { className: 'card-title' }, ['当日到达记录']),
-            recapBoard
-          ])
+        stubNodes.push(
+          buildSectionHeading(
+            '记',
+            '当日到达记录',
+            el('span', { className: 'card-title-opt mono', text: initialCheckins.length + ' 条' })
+          )
+        );
+        stubNodes.push(recapBoard);
+      } else {
+        stubNodes.push(
+          el('p', { className: 'stub-note', style: 'margin-bottom:0', text: '本场聚会已圆满结束，感谢相聚' })
         );
       }
+      stubNodes.push(buildReceiptBarcode(shareCode, 'MEMORIAL STUB · COMPLETED'));
+
+      root.appendChild(
+        el('article', { className: 'receipt-paper card-enter' }, [
+          el('div', { className: 'receipt-body' }, bodySections),
+          el('div', { className: 'ticket-tear' }, [
+            el('span', { className: 'ticket-tear-label', text: tearLabel })
+          ]),
+          el('div', { className: 'ticket-stub' }, stubNodes)
+        ])
+      );
       return;
     }
 
@@ -790,8 +884,9 @@
       );
     });
 
-    var checkinCard = el('section', { className: 'card card-enter' }, [
-      el('h2', { className: 'card-title' }, [
+    stubNodes.push(
+      buildSectionHeading(
+        '签',
         '到哪了',
         typeof onRefresh === 'function'
           ? el('button', {
@@ -801,18 +896,29 @@
             onClick: onRefresh
           })
           : null
-      ]),
-      pillRow,
+      )
+    );
+    stubNodes.push(pillRow);
+    stubNodes.push(
       el('div', { className: 'checkin-field-stack' }, [
         nicknameInput,
         seatNoteInput,
         updateBtn
-      ]),
-      errorSlot,
-      boardContainer
-    ]);
+      ])
+    );
+    stubNodes.push(errorSlot);
+    stubNodes.push(boardContainer);
+    stubNodes.push(buildReceiptBarcode(shareCode, 'ARRIVAL CHECK-IN STUB'));
 
-    root.appendChild(checkinCard);
+    root.appendChild(
+      el('article', { className: 'receipt-paper card-enter' }, [
+        el('div', { className: 'receipt-body' }, bodySections),
+        el('div', { className: 'ticket-tear' }, [
+          el('span', { className: 'ticket-tear-label', text: tearLabel })
+        ]),
+        el('div', { className: 'ticket-stub' }, stubNodes)
+      ])
+    );
   }
 
   function initWeChatBanner() {
@@ -822,7 +928,7 @@
     if (copyBtn) {
       copyBtn.addEventListener('click', function () {
         api.copyText(global.location.href).then(function (ok) {
-          api.showToast(ok ? '链接已复制，去浏览器粘贴打开' : '复制失败，请点右上角菜单打开');
+          api.showToast(ok ? '链接已复制，去系统浏览器粘贴打开' : '复制失败，请用系统相机扫码或菜单打开');
         });
       });
     }
@@ -843,7 +949,9 @@
     function loadSession() {
       if (!shareCode || !/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{10}$/.test(shareCode)) {
         renderStateCard(root, {
+          shareCode: '',
           subtitle: '聚点',
+          stampText: '链接异常',
           circleClass: 'is-danger',
           title: '链接不太完整',
           desc: '请回微信群重新点击团长发送的聚会链接'
@@ -859,7 +967,9 @@
             global.GPForm.render(root, session, loadSession);
           } else {
             renderStateCard(root, {
+              shareCode: shareCode,
               subtitle: '聚点',
+              stampText: '未完成',
               circleClass: 'is-danger',
               title: '页面没加载完整',
               desc: '请刷新页面重试',
@@ -872,21 +982,27 @@
           var status = err && err.status;
           if (status === 410) {
             renderStateCard(root, {
+              shareCode: shareCode,
               subtitle: '已过期',
+              stampText: '已过期',
               circleClass: 'is-warn',
               title: '链接已过期',
               desc: '这场聚会的分享链接已超过 7 天有效期'
             });
           } else if (status === 404) {
             renderStateCard(root, {
+              shareCode: shareCode,
               subtitle: '未找到',
+              stampText: '未找到',
               circleClass: 'is-danger',
               title: '没找到这场聚会',
               desc: '分享链接可能有误，请回微信群让团长重新发送'
             });
           } else {
             renderStateCard(root, {
+              shareCode: shareCode,
               subtitle: '聚点',
+              stampText: '已断开',
               circleClass: 'is-warn',
               title: '暂时连不上服务器',
               desc: (err && err.message) || '请检查网络后重试',

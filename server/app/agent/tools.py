@@ -8,9 +8,11 @@ Safety guarantees:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -18,6 +20,7 @@ from app.db.database import Database
 from app.gateways import GatewayError
 from app.gateways.amap import AmapGateway
 from app.gateways.deepseek import DeepSeekGateway
+from app.gateways.holiday import get_upcoming_14d_windows
 from app.gateways.qweather import QWeatherGateway, resolve_fast_city_center
 from app.schemas.foundation import DegradationCode
 from app.schemas.party import (
@@ -158,6 +161,21 @@ _CATEGORY_TYPE_MAP: dict[str, str] = {
 }
 
 _COMMUTE_CACHE_TTL_SECONDS = 6 * 3600
+_BEIJING_TZ = timezone(timedelta(hours=8))
+_WEEKDAY_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+_COMMUTE_MODE_LABELS: dict[str, str] = {
+    "DRIVING": "驾车",
+    "TRANSIT": "地铁公交",
+    "BICYCLING": "骑行",
+    "WALKING": "步行",
+    "TAXI": "打车",
+}
+_GENERIC_POI_KEYWORDS: frozenset[str] = frozenset({
+    "美食", "餐厅", "饭店", "吃饭", "聚餐", "小吃", "吃的", "午餐", "晚餐", "夜宵", "宵夜", "午饭", "晚饭",
+    "咖啡", "咖啡厅", "咖啡店", "咖啡甜品", "奶茶", "甜品", "下午茶", "茶馆",
+    "酒吧", "清吧", "ktv", "桌游", "台球", "影院", "电影院", "电影", "休闲娱乐", "娱乐",
+    "停车场", "停车", "药店", "药房", "充电桩", "充电站", "公厕", "厕所", "洗手间",
+})
 
 # Static, immutable Layer 0 tool definitions (4 tools: 3 read-only + 1 terminal draft tool).
 # Keep key ordering stable to maximize upstream prefix cache reuse.
@@ -166,13 +184,19 @@ OPENAI_ASSISTANT_TOOLS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "get_weather",
-            "description": "查询指定城市或坐标的实时天气、穿衣/带伞建议与气象预警（只读）。",
+            "description": "查询指定城市或坐标的实时天气、未来最多7天逐日预报（含周末/节假日标）、穿衣/带伞建议与气象预警（只读）。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "city": {"type": "string", "description": "城市名称，如杭州市"},
                     "lat": {"type": "number", "description": "可选 GCJ-02 纬度"},
                     "lng": {"type": "number", "description": "可选 GCJ-02 经度"},
+                    "forecast_days": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 7,
+                        "description": "可选：未来逐日预报天数（1-7，默认 7）",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -215,7 +239,7 @@ OPENAI_ASSISTANT_TOOLS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "compare_commute",
-            "description": "对比两个地点之间的驾车、地铁公交与骑行耗时（只读；缺起点或终点时勿编造坐标）。",
+            "description": "对比两地驾车、地铁公交与骑行耗时并准备一键导航卡片；仅给出目的地时也可生成单目的地快速导航卡片（只读；严禁编造坐标）。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -482,6 +506,128 @@ def _to_degradation_codes(raw_codes: list[str]) -> list[DegradationCode]:
     return out
 
 
+def _extract_around_search_keyword(query: str, city: str) -> str | None:
+    """Return None for generic category words (shares 25-item cache); else clean specific keyword."""
+    raw = query.strip()
+    if not raw:
+        return None
+    compact = re.sub(r"[？?，,。！!、\s]+", "", raw)
+    if not compact or compact.lower() in _GENERIC_POI_KEYWORDS:
+        return None
+
+    cleaned = _CONVERSATIONAL_POI_RE.sub("", raw)
+    city_clean = city.strip()
+    if city_clean:
+        cleaned = cleaned.replace(city_clean, "").replace(city_clean.removesuffix("市"), "")
+    cleaned = cleaned.strip("吃玩喝看找去在的了 ？?，,。！!、")
+    if not cleaned or cleaned.lower() in _GENERIC_POI_KEYWORDS:
+        return None
+    if not _CONVERSATIONAL_POI_RE.search(raw):
+        return raw[:24]
+    if 2 <= len(cleaned) <= 24:
+        return cleaned
+    return None
+
+
+def _safe_int(raw: Any, default: int = 0) -> int:
+    if isinstance(raw, bool) or raw is None:
+        return default
+    try:
+        return int(round(float(str(raw).strip())))
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(raw: Any, default: float = 0.0) -> float:
+    if isinstance(raw, bool) or raw is None:
+        return default
+    try:
+        return float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_daily_forecast(
+    daily_payload: Any,
+    *,
+    forecast_days: int = 7,
+) -> list[dict[str, Any]]:
+    """Parse QWeather /v7/weather/7d payload and annotate with offline holiday/weekend tags."""
+    if not isinstance(daily_payload, dict):
+        return []
+    raw_daily = daily_payload.get("daily")
+    if not isinstance(raw_daily, list) or not raw_daily:
+        return []
+
+    days_limit = max(1, min(int(forecast_days), 7))
+    parsed_dates: list[tuple[dict[str, Any], date]] = []
+    for item in raw_daily:
+        if not isinstance(item, dict):
+            continue
+        fx_date = str(item.get("fxDate") or "").strip()
+        if not fx_date:
+            continue
+        try:
+            d_obj = date.fromisoformat(fx_date)
+        except ValueError:
+            continue
+        parsed_dates.append((item, d_obj))
+        if len(parsed_dates) >= days_limit:
+            break
+
+    if not parsed_dates:
+        return []
+
+    base_date = min(parsed_dates[0][1], datetime.now(_BEIJING_TZ).date())
+    span_days = max(14, (parsed_dates[-1][1] - base_date).days + 2)
+    windows_by_date: dict[str, dict[str, Any]] = {}
+    for w in get_upcoming_14d_windows(start_date=base_date, days=min(span_days, 31)):
+        w_date = str(w.get("date") or "")
+        if w_date:
+            windows_by_date[w_date] = w
+
+    out: list[dict[str, Any]] = []
+    for item, d_obj in parsed_dates:
+        iso = d_obj.isoformat()
+        weekday_label = _WEEKDAY_LABELS[d_obj.weekday()]
+        w_info = windows_by_date.get(iso)
+        if w_info is not None:
+            if w_info.get("is_makeup_workday"):
+                day_tag = "补班"
+            elif w_info.get("is_holiday"):
+                w_label = str(w_info.get("label") or "").strip()
+                day_tag = "周末" if (not w_label or w_label == "周末正常休") else w_label
+            else:
+                day_tag = "工作日"
+        else:
+            day_tag = "工作日"
+
+        text_day = str(item.get("textDay") or "未知").strip() or "未知"
+        raw_icon = item.get("iconDay")
+        icon_day = str(raw_icon).strip() if raw_icon is not None and str(raw_icon).strip() else None
+        temp_min = _safe_int(item.get("tempMin"), 0)
+        temp_max = _safe_int(item.get("tempMax"), temp_min)
+        precip_mm = max(0.0, _safe_float(item.get("precip"), 0.0))
+
+        icon_num = _safe_int(icon_day, -1) if icon_day is not None else -1
+        is_rainy = bool((300 <= icon_num <= 499) or precip_mm >= 0.1 or ("雨" in text_day) or ("雪" in text_day))
+
+        out.append(
+            {
+                "date": iso,
+                "weekday_label": weekday_label,
+                "day_tag": day_tag,
+                "text_day": text_day,
+                "icon_day": icon_day,
+                "temp_min": temp_min,
+                "temp_max": temp_max,
+                "precip_mm": precip_mm,
+                "is_rainy": is_rainy,
+            }
+        )
+    return out
+
+
 # =========================================================================
 # Read-Only LangGraph Tools (ZERO writes, ZERO fabricated venues)
 # =========================================================================
@@ -492,44 +638,90 @@ async def tool_fetch_weather(
     city: str,
     lat: float | None = None,
     lng: float | None = None,
+    *,
+    forecast_days: int = 7,
 ) -> tuple[dict[str, Any], list[DegradationCode]]:
-    """Read-only weather snapshot + alert lookup via QWeather cache/fuse gateway."""
+    """Read-only weather snapshot + alerts + optional 7-day forecast via QWeather cache/fuse gateway."""
     resolved_lat, resolved_lng = lat, lng
     lookup_degs: list[str] = []
     if resolved_lat is None or resolved_lng is None:
         fallback, lookup_degs = await qweather.lookup_city_center(city)
         if fallback is None:
             degs = _to_degradation_codes(lookup_degs) or [DegradationCode.WEATHER_UNAVAILABLE_SKIPPED]
-            return {"city": city, "available": False, "summary": "缺少坐标，无法精确查询天气"}, degs
+            return {
+                "city": city,
+                "available": False,
+                "daily_forecast": [],
+                "weather_card": None,
+                "summary": "缺少坐标，无法精确查询天气",
+            }, degs
         resolved_lat, resolved_lng = fallback
 
-    snapshot, meta, deg_raw = await qweather.build_weather_snapshot(
-        city=city,
-        lat=resolved_lat,
-        lng=resolved_lng,
+    snap_res, alert_res, daily_res = await asyncio.gather(
+        qweather.build_weather_snapshot(city=city, lat=resolved_lat, lng=resolved_lng),
+        qweather.get_alerts(lat=resolved_lat, lng=resolved_lng, city=city),
+        qweather.get_daily_7d(lat=resolved_lat, lng=resolved_lng, city=city),
+        return_exceptions=True,
     )
-    alerts, _alert_meta, alert_deg = await qweather.get_alerts(
-        lat=resolved_lat,
-        lng=resolved_lng,
-        city=city,
-    )
-    degradations = _to_degradation_codes([*lookup_degs, *deg_raw, *alert_deg])
+
+    if isinstance(snap_res, BaseException):
+        logger.warning("QWeather snapshot failed error=%s", type(snap_res).__name__)
+        snapshot, meta, deg_raw = None, {"is_stale": False}, ["WEATHER_UNAVAILABLE_SKIPPED"]
+    else:
+        snapshot, meta, deg_raw = snap_res
+
+    if isinstance(alert_res, BaseException):
+        logger.warning("QWeather alerts failed error=%s", type(alert_res).__name__)
+        alerts, alert_deg = [], ["WEATHER_UNAVAILABLE_SKIPPED"]
+    else:
+        alerts, _alert_meta, alert_deg = alert_res
+
+    if isinstance(daily_res, BaseException):
+        logger.warning("QWeather daily_7d degraded error=%s", type(daily_res).__name__)
+        daily_payload, daily_deg = None, ["WEATHER_UNAVAILABLE_SKIPPED"]
+    else:
+        daily_payload, _daily_meta, daily_deg = daily_res
+
+    degradations = _to_degradation_codes([*lookup_degs, *deg_raw, *alert_deg, *daily_deg])
+    daily_forecast = _parse_daily_forecast(daily_payload, forecast_days=forecast_days)
+
     if snapshot is None:
         return {
             "city": city,
             "available": False,
             "alerts": alerts[:3],
+            "daily_forecast": daily_forecast,
+            "weather_card": None,
             "summary": "天气服务暂时不可用或已达安全上限",
             "is_stale": bool(meta.get("is_stale")),
         }, degradations
 
-    alert_text = f"，预警：{alerts[0]['title']}" if alerts else ""
-    summary = f"{snapshot['text']} {snapshot['temp_c']}°C{alert_text}；{snapshot['advice']}"
+    temp_int = _safe_int(snapshot.get("temp_c"), 0)
+    alert_titles = [str(a.get("title") or "").strip() for a in alerts[:3] if isinstance(a, dict) and str(a.get("title") or "").strip()]
+    alert_text = f"，预警：{alert_titles[0]}" if alert_titles else ""
+    forecast_note = f"，含未来{len(daily_forecast)}天预报" if daily_forecast else ""
+    summary = f"{snapshot['text']} {temp_int}°C{alert_text}{forecast_note}；{snapshot['advice']}"
+
+    weather_card: dict[str, Any] = {
+        "city": city,
+        "temp_c": temp_int,
+        "text": str(snapshot.get("text") or "未知"),
+        "icon_code": snapshot.get("icon_code"),
+        "wind_scale": snapshot.get("wind_scale"),
+        "precip_mm": max(0.0, _safe_float(snapshot.get("precip_mm"), 0.0)),
+        "is_rainy_or_extreme": bool(snapshot.get("is_rainy_or_extreme")),
+        "advice": str(snapshot.get("advice") or ""),
+        "alerts": alert_titles,
+        "is_stale": bool(meta.get("is_stale")),
+        "daily_forecast": daily_forecast,
+    }
     return {
         "city": city,
         "available": True,
         "snapshot": snapshot,
         "alerts": alerts[:3],
+        "daily_forecast": daily_forecast,
+        "weather_card": weather_card,
         "is_stale": bool(meta.get("is_stale")),
         "summary": summary,
     }, degradations
@@ -564,6 +756,43 @@ async def _resolve_place_coords(
         return None, None, [code]
 
 
+def _localize_commute_options(raw_options: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ensure every commute option carries a Chinese mode_label and safe float cost_yuan."""
+    normalized: list[dict[str, Any]] = []
+    for raw in raw_options:
+        if not isinstance(raw, dict):
+            continue
+        mode = str(raw.get("mode") or "").strip().upper()
+        if not mode:
+            continue
+        mode_label = str(raw.get("mode_label") or _COMMUTE_MODE_LABELS.get(mode) or mode).strip()
+        raw_cost = raw.get("cost_yuan")
+        cost_yuan: float | None = None
+        if raw_cost is not None and not isinstance(raw_cost, bool):
+            try:
+                cost_yuan = float(raw_cost)
+            except (TypeError, ValueError):
+                cost_yuan = None
+        opt_summary = raw.get("summary")
+        normalized.append(
+            {
+                "mode": mode,
+                "mode_label": mode_label,
+                "duration_minutes": max(1, _safe_int(raw.get("duration_minutes"), 1)),
+                "distance_meters": max(0, _safe_int(raw.get("distance_meters"), 0)),
+                "summary": str(opt_summary).strip() if isinstance(opt_summary, str) and opt_summary.strip() else None,
+                "cost_yuan": cost_yuan,
+            }
+        )
+    return normalized
+
+
+def _format_commute_summary(options: list[dict[str, Any]]) -> str:
+    if not options:
+        return "暂无可用的路线耗时数据"
+    return " / ".join(f"{opt['mode_label']} 约 {opt['duration_minutes']} 分钟" for opt in options)
+
+
 async def tool_compare_commute(
     amap: AmapGateway,
     city: str,
@@ -573,7 +802,7 @@ async def tool_compare_commute(
     origin_place: str | None = None,
     dest_place: str | None = None,
 ) -> tuple[dict[str, Any], list[DegradationCode]]:
-    """Read-only commute comparison with inline landmark lookup and 6h OD cache.
+    """Read-only commute comparison & quick navigation card with inline landmark lookup and 6h OD cache.
 
     NEVER calls /v3/distance with type=2 and NEVER fabricates fake coordinate offsets.
     """
@@ -600,36 +829,72 @@ async def tool_compare_commute(
         if found_name:
             dest_label = found_name
 
+    # Single-destination quick navigation card when origin is unavailable.
+    if resolved_origin is None and resolved_dest is not None:
+        dlat, dlng = resolved_dest
+        nav_dest_name = dest_label or "目的地"
+        return {
+            "city": clean_city,
+            "available": True,
+            "navigation_only": True,
+            "origin_name": origin_label,
+            "dest_name": nav_dest_name,
+            "origin_gcj02_lat": None,
+            "origin_gcj02_lng": None,
+            "dest_gcj02_lat": dlat,
+            "dest_gcj02_lng": dlng,
+            "amap_nav_uri": AmapGateway.build_nav_uri(nav_dest_name, dlat, dlng),
+            "options": [],
+            "summary": f"已定位「{nav_dest_name}」，可直接点击一键导航前往",
+            "cache_hit": False,
+        }, degradations
+
     if resolved_origin is None or resolved_dest is None:
         return {
             "city": clean_city,
             "available": False,
-            "options": [],
+            "navigation_only": False,
             "origin_name": origin_label,
             "dest_name": dest_label,
+            "origin_gcj02_lat": resolved_origin[0] if resolved_origin is not None else None,
+            "origin_gcj02_lng": resolved_origin[1] if resolved_origin is not None else None,
+            "dest_gcj02_lat": None,
+            "dest_gcj02_lng": None,
+            "amap_nav_uri": None,
+            "options": [],
             "summary": "缺少出发地或目的地位置，请补充具体地标或开启同城定位后再帮你对比路线",
         }, degradations
 
     olat, olng = resolved_origin
     dlat, dlng = resolved_dest
+    nav_dest_name = dest_label or "目的地"
+    nav_uri = AmapGateway.build_nav_uri(nav_dest_name, dlat, dlng)
     cache_key = f"commute:{clean_city}:{olat:.3f},{olng:.3f}->{dlat:.3f},{dlng:.3f}"
+
+    def _hydrate_cached(raw_cached: dict[str, Any]) -> dict[str, Any]:
+        hydrated = dict(raw_cached)
+        opts = _localize_commute_options(hydrated.get("options") or [])
+        hydrated["options"] = opts
+        hydrated["summary"] = _format_commute_summary(opts)
+        hydrated["cache_hit"] = True
+        hydrated["origin_name"] = origin_label or hydrated.get("origin_name")
+        hydrated["dest_name"] = dest_label or hydrated.get("dest_name") or nav_dest_name
+        hydrated["origin_gcj02_lat"] = olat
+        hydrated["origin_gcj02_lng"] = olng
+        hydrated["dest_gcj02_lat"] = dlat
+        hydrated["dest_gcj02_lng"] = dlng
+        hydrated["navigation_only"] = False
+        hydrated["amap_nav_uri"] = hydrated.get("amap_nav_uri") or nav_uri
+        return hydrated
 
     cached = await amap.db.get_geo_cache(cache_key, allow_stale=False)
     if cached.hit and isinstance(cached.value, list) and cached.value and isinstance(cached.value[0], dict):
-        hit_payload = dict(cached.value[0])
-        hit_payload["cache_hit"] = True
-        if origin_label:
-            hit_payload["origin_name"] = origin_label
-        if dest_label:
-            hit_payload["dest_name"] = dest_label
-        return hit_payload, degradations
+        return _hydrate_cached(cached.value[0]), degradations
 
     async def _fetch() -> tuple[dict[str, Any], list[DegradationCode]]:
         recheck = await amap.db.get_geo_cache(cache_key, allow_stale=False)
         if recheck.hit and isinstance(recheck.value, list) and recheck.value and isinstance(recheck.value[0], dict):
-            hit_payload = dict(recheck.value[0])
-            hit_payload["cache_hit"] = True
-            return hit_payload, []
+            return _hydrate_cached(recheck.value[0]), []
 
         fetch_degs: list[DegradationCode] = []
         options: list[dict[str, Any]] = []
@@ -641,6 +906,7 @@ async def tool_compare_commute(
                 options.append(
                     {
                         "mode": "DRIVING",
+                        "mode_label": _COMMUTE_MODE_LABELS["DRIVING"],
                         "duration_minutes": max(1, round(row["duration_seconds"] / 60)),
                         "distance_meters": row["distance_meters"],
                     }
@@ -651,13 +917,16 @@ async def tool_compare_commute(
 
         transit = await amap.plan_transit(resolved_origin, resolved_dest, clean_city)
         if transit is not None:
+            raw_cost = transit.get("estimate_cost_yuan")
+            cost_val = float(raw_cost) if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool) else None
             options.append(
                 {
                     "mode": "TRANSIT",
+                    "mode_label": _COMMUTE_MODE_LABELS["TRANSIT"],
                     "duration_minutes": max(1, round(transit["duration_seconds"] / 60)),
                     "distance_meters": transit["distance_meters"],
                     "summary": transit.get("summary"),
-                    "cost_yuan": transit.get("estimate_cost_yuan"),
+                    "cost_yuan": cost_val,
                 }
             )
         else:
@@ -668,6 +937,7 @@ async def tool_compare_commute(
             options.append(
                 {
                     "mode": "BICYCLING",
+                    "mode_label": _COMMUTE_MODE_LABELS["BICYCLING"],
                     "duration_minutes": max(1, round(bike["duration_seconds"] / 60)),
                     "distance_meters": bike["distance_meters"],
                 }
@@ -675,17 +945,19 @@ async def tool_compare_commute(
         else:
             fetch_degs.append(DegradationCode.AMAP_BICYCLING_UNAVAILABLE)
 
-        if options:
-            summary_parts = [f"{opt['mode']} 约 {opt['duration_minutes']} 分钟" for opt in options]
-            summary = " / ".join(summary_parts)
-        else:
-            summary = "暂无可用的路线耗时数据"
+        summary = _format_commute_summary(options)
 
         result_payload: dict[str, Any] = {
             "city": clean_city,
             "available": bool(options),
+            "navigation_only": False,
             "origin_name": origin_label,
-            "dest_name": dest_label,
+            "dest_name": nav_dest_name,
+            "origin_gcj02_lat": olat,
+            "origin_gcj02_lng": olng,
+            "dest_gcj02_lat": dlat,
+            "dest_gcj02_lng": dlng,
+            "amap_nav_uri": nav_uri,
             "options": options,
             "summary": summary,
             "cache_hit": False,
@@ -735,6 +1007,7 @@ async def tool_search_real_pois(
 
     try:
         if resolved_lat is not None and resolved_lng is not None:
+            around_kw = _extract_around_search_keyword(keyword, clean_city)
             raw_list = await amap.search_around(
                 city=clean_city,
                 gcj02_lat=resolved_lat,
@@ -742,6 +1015,7 @@ async def tool_search_real_pois(
                 types=types,
                 radius=2000,
                 page_size=max(clamped_limit * 2, 10),
+                keywords=around_kw,
             )
             for raw in raw_list:
                 if not _matches_allowed_typecode(raw.get("typecode"), allowed_prefixes):
@@ -796,6 +1070,14 @@ async def tool_search_real_pois(
             filtered = budget_matches
 
     return filtered[:clamped_limit], degradations
+
+
+_PARTICIPANT_SOURCE_LABELS: dict[str, str] = {
+    "WEB_FORM": "自助填表",
+    "MANUAL": "手动",
+    "CHAT_AI": "群聊",
+    "CHAT_IMAGE_AI": "群聊",
+}
 
 
 async def read_session_readonly(
@@ -871,6 +1153,20 @@ async def read_session_readonly(
 
     status = str(row["status"])
     is_locked = status in ("CONFIRMED", "COMPLETED")
+    member_briefs: list[dict[str, Any]] = []
+    for p in participants[:8]:
+        nick = str(p.get("nickname") or "").strip()[:12]
+        if not nick:
+            continue
+        raw_source = str(p.get("source") or "MANUAL").strip().upper()
+        member_briefs.append(
+            {
+                "nickname": nick,
+                "source_label": _PARTICIPANT_SOURCE_LABELS.get(raw_source, "手动"),
+                "is_active": bool(p.get("is_active", 1)),
+                "origin_name": str(p.get("origin_name") or "").strip()[:16],
+            }
+        )
     return {
         "session_id": str(row["session_id"]),
         "title": str(row["title"]),
@@ -887,6 +1183,7 @@ async def read_session_readonly(
         "budget_max": max(budgets) if budgets else None,
         "origin_names": origin_names[:8],
         "confirmed_summary": confirmed_summary,
+        "member_briefs": member_briefs,
     }
 
 

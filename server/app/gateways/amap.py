@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import heapq
 import logging
+import math
 import re
 import time
 from datetime import datetime, timezone
@@ -32,6 +33,18 @@ def _now_iso() -> str:
 
 def _normalize_keyword(keyword: str) -> str:
     return _WHITESPACE_RE.sub(" ", keyword.strip()).lower()
+
+
+def _matches_around_keyword(poi: dict[str, Any], normalized_kw: str) -> bool:
+    """Case-insensitive token match across name, address, type, and keytag."""
+    tokens = normalized_kw.split()
+    if not tokens:
+        return True
+    haystack = " ".join(
+        str(poi.get(field) or "").lower()
+        for field in ("name", "address", "type", "keytag")
+    )
+    return all(token in haystack for token in tokens)
 
 
 def _build_cache_meta(
@@ -151,6 +164,21 @@ class AsyncTokenBucket:
         finally:
             self._drainer = None
 
+    async def close(self) -> None:
+        """Cancel the background drainer task and clear pending waiters cleanly."""
+        drainer = self._drainer
+        self._drainer = None
+        while self._waiters:
+            _, _, fut = heapq.heappop(self._waiters)
+            if not fut.done():
+                fut.cancel()
+        if drainer is not None and not drainer.done():
+            drainer.cancel()
+            try:
+                await drainer
+            except asyncio.CancelledError:
+                pass
+
 
 class AmapGateway:
     """Server-side proxy for Amap POI 2.0, distance, transit, bicycling, and static maps."""
@@ -174,6 +202,7 @@ class AmapGateway:
         return self._client
 
     async def close(self) -> None:
+        await self._bucket.close()
         if self._owns_client and self._client is not None:
             await self._client.aclose()
             self._client = None
@@ -508,16 +537,30 @@ class AmapGateway:
         types: str,
         radius: int = 2000,
         page_size: int = 20,
+        keywords: str | None = None,
         *,
         priority: int = 1,
     ) -> list[dict[str, Any]]:
         """Nearby POI 2.0 search via Amap /v5/place/around with grid cache, SingleFlight, quota fuse, and token bucket."""
         clean_city = city.strip()
         clean_types = types.strip()
+        clean_kw = _normalize_keyword(keywords) if keywords else ""
         clamped_radius = max(100, min(int(radius), 50000))
         clamped_page_size = max(1, min(int(page_size), 25))
-        cache_key = f"around:{clean_city}:{gcj02_lat:.3f},{gcj02_lng:.3f}:{clean_types}:{clamped_radius}"
+        base_cache_key = f"around:{clean_city}:{gcj02_lat:.3f},{gcj02_lng:.3f}:{clean_types}:{clamped_radius}"
+        cache_key = f"{base_cache_key}:kw={clean_kw}" if clean_kw else base_cache_key
         ttl_seconds = max(60, int(self.settings.poi_cache_days) * 86400)
+
+        if clean_kw:
+            base_cached = await self.db.get_geo_cache(base_cache_key, allow_stale=False)
+            if base_cached.hit and isinstance(base_cached.value, list):
+                matched = [
+                    item
+                    for item in base_cached.value
+                    if isinstance(item, dict) and _matches_around_keyword(item, clean_kw)
+                ]
+                if matched:
+                    return matched[:clamped_page_size]
 
         cached = await self.db.get_geo_cache(cache_key, allow_stale=False)
         if cached.hit and isinstance(cached.value, list):
@@ -535,6 +578,17 @@ class AmapGateway:
             return None
 
         async def _fetch() -> list[dict[str, Any]]:
+            if clean_kw:
+                base_recheck = await self.db.get_geo_cache(base_cache_key, allow_stale=False)
+                if base_recheck.hit and isinstance(base_recheck.value, list):
+                    matched = [
+                        item
+                        for item in base_recheck.value
+                        if isinstance(item, dict) and _matches_around_keyword(item, clean_kw)
+                    ]
+                    if matched:
+                        return matched[:clamped_page_size]
+
             recheck = await self.db.get_geo_cache(cache_key, allow_stale=False)
             if recheck.hit and isinstance(recheck.value, list):
                 return recheck.value[:clamped_page_size]
@@ -565,17 +619,21 @@ class AmapGateway:
                     },
                 )
 
+            around_params: dict[str, str] = {
+                "location": f"{gcj02_lng:.6f},{gcj02_lat:.6f}",
+                "region": clean_city,
+                "types": clean_types,
+                "radius": str(clamped_radius),
+                "page_size": "25",
+                "show_fields": "business,indoor,photos",
+            }
+            if clean_kw:
+                around_params["keywords"] = clean_kw
+
             try:
                 payload = await self._get_json(
                     "/v5/place/around",
-                    {
-                        "location": f"{gcj02_lng:.6f},{gcj02_lat:.6f}",
-                        "region": clean_city,
-                        "types": clean_types,
-                        "radius": str(clamped_radius),
-                        "page_size": "25",
-                        "show_fields": "business,indoor,photos",
-                    },
+                    around_params,
                     acquire_token=False,
                 )
             except GatewayError:
@@ -611,6 +669,185 @@ class AmapGateway:
             return results[:clamped_page_size]
 
         return await self._singleflight.do(f"around:{cache_key}", _fetch)
+
+    async def reverse_geocode(
+        self,
+        *,
+        gcj02_lat: float,
+        gcj02_lng: float,
+        priority: int = 0,
+    ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+        """Reverse geocode GCJ-02 coordinates via Amap /v3/geocode/regeo using LBS quota."""
+        if (
+            isinstance(gcj02_lat, bool)
+            or isinstance(gcj02_lng, bool)
+            or not isinstance(gcj02_lat, (int, float))
+            or not isinstance(gcj02_lng, (int, float))
+            or not math.isfinite(gcj02_lat)
+            or not math.isfinite(gcj02_lng)
+        ):
+            raise ValueError(f"Non-finite coordinates: lat={gcj02_lat!r}, lng={gcj02_lng!r}")
+
+        lat = float(gcj02_lat)
+        lng = float(gcj02_lng)
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
+            raise ValueError(f"Coordinates out of range: lat={lat!r}, lng={lng!r}")
+
+        rounded_lat = round(lat, 6)
+        rounded_lng = round(lng, 6)
+        cache_key = f"regeo:{lat:.3f},{lng:.3f}"
+        ttl_seconds = max(60, int(self.settings.poi_cache_days) * 86400)
+
+        def _with_coords(entry: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "name": _safe_str(entry.get("name"), "当前位置"),
+                "address": _safe_str(entry.get("address")),
+                "district": _safe_str(entry.get("district")),
+                "city": _safe_str(entry.get("city")),
+                "gcj02_lat": rounded_lat,
+                "gcj02_lng": rounded_lng,
+            }
+
+        def _degraded() -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+            return (
+                {
+                    "name": "当前位置",
+                    "address": "",
+                    "district": "",
+                    "city": "",
+                    "gcj02_lat": rounded_lat,
+                    "gcj02_lng": rounded_lng,
+                },
+                {"cache_hit": False, "is_stale": False},
+                ["AMAP_NEARBY_UNAVAILABLE"],
+            )
+
+        async def _stale_or_degrade(
+            degradations_on_stale: list[str],
+        ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+            stale = await self.db.get_geo_cache(cache_key, allow_stale=True)
+            if stale.hit and isinstance(stale.value, list) and stale.value and isinstance(stale.value[0], dict):
+                meta = _build_cache_meta(
+                    cache_hit=True,
+                    cache_bucket="geo_search",
+                    cached_at=stale.updated_at,
+                    ttl_seconds_remaining=0,
+                    is_stale=True,
+                )
+                return _with_coords(stale.value[0]), meta, degradations_on_stale
+            return _degraded()
+
+        cached = await self.db.get_geo_cache(cache_key, allow_stale=False)
+        if cached.hit and isinstance(cached.value, list) and cached.value and isinstance(cached.value[0], dict):
+            meta = _build_cache_meta(
+                cache_hit=True,
+                cache_bucket="geo_search",
+                cached_at=cached.updated_at,
+                ttl_seconds_remaining=cached.ttl_seconds_remaining,
+                is_stale=False,
+            )
+            return _with_coords(cached.value[0]), meta, []
+
+        async def _fetch() -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+            recheck = await self.db.get_geo_cache(cache_key, allow_stale=False)
+            if (
+                recheck.hit
+                and isinstance(recheck.value, list)
+                and recheck.value
+                and isinstance(recheck.value[0], dict)
+            ):
+                meta = _build_cache_meta(
+                    cache_hit=True,
+                    cache_bucket="geo_search",
+                    cached_at=recheck.updated_at,
+                    ttl_seconds_remaining=recheck.ttl_seconds_remaining,
+                    is_stale=False,
+                )
+                return _with_coords(recheck.value[0]), meta, []
+
+            try:
+                self._ensure_api_key()
+            except GatewayError:
+                return await _stale_or_degrade(["STALE_CACHE_FALLBACK"])
+
+            await self._bucket.acquire(priority=priority)
+
+            allowed, _exceeded_period = await self._reserve_lbs_quota()
+            if not allowed:
+                return await _stale_or_degrade(["AMAP_QUOTA_CIRCUIT_OPEN", "STALE_CACHE_FALLBACK"])
+
+            try:
+                payload = await self._get_json(
+                    "/v3/geocode/regeo",
+                    {
+                        "location": f"{lng:.6f},{lat:.6f}",
+                        "extensions": "base",
+                    },
+                    acquire_token=False,
+                )
+            except GatewayError:
+                return await _stale_or_degrade(["STALE_CACHE_FALLBACK"])
+
+            if str(payload.get("status")) != "1":
+                logger.warning(
+                    "Amap /v3/geocode/regeo non-success infocode=%s",
+                    _safe_str(payload.get("infocode")),
+                )
+                return await _stale_or_degrade(["STALE_CACHE_FALLBACK"])
+
+            regeocode = payload.get("regeocode") if isinstance(payload.get("regeocode"), dict) else {}
+            addr_comp = (
+                regeocode.get("addressComponent")
+                if isinstance(regeocode.get("addressComponent"), dict)
+                else {}
+            )
+            province = _safe_str(addr_comp.get("province"))
+            city = _safe_str(addr_comp.get("city")) or province
+            district = _safe_str(addr_comp.get("district"))
+            township = _safe_str(addr_comp.get("township"))
+            formatted_address = _safe_str(regeocode.get("formatted_address"))
+
+            street_info = (
+                addr_comp.get("streetNumber")
+                if isinstance(addr_comp.get("streetNumber"), dict)
+                else {}
+            )
+            street = _safe_str(street_info.get("street"))
+            number = _safe_str(street_info.get("number"))
+            street_label = f"{street}{number}".strip()
+
+            if street_label:
+                name = street_label
+            elif township:
+                name = township
+            elif formatted_address:
+                stripped = formatted_address
+                for prefix in (province, city):
+                    if prefix and stripped.startswith(prefix):
+                        stripped = stripped[len(prefix) :].strip()
+                name = stripped or formatted_address
+            else:
+                name = "当前位置"
+
+            candidate = {
+                "name": name,
+                "address": formatted_address,
+                "district": district,
+                "city": city,
+                "gcj02_lat": rounded_lat,
+                "gcj02_lng": rounded_lng,
+            }
+            await self.db.set_geo_cache(cache_key, [candidate], ttl_seconds=ttl_seconds)
+            meta = _build_cache_meta(
+                cache_hit=False,
+                cache_bucket="geo_search",
+                cached_at=_now_iso(),
+                ttl_seconds_remaining=ttl_seconds,
+                is_stale=False,
+            )
+            return candidate, meta, []
+
+        return await self._singleflight.do(f"regeo:{cache_key}", _fetch)
 
     async def measure_distance(
         self,

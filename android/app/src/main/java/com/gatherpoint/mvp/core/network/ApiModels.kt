@@ -509,6 +509,7 @@ data class CreateSessionRequest(
     @SerialName("target_time") val targetTime: String,
     @SerialName("time_slot") val timeSlot: TimeSlot,
     @SerialName("mode") val mode: SessionMode,
+    @SerialName("expected_participants") val expectedParticipants: Int? = null,
 )
 
 @Serializable
@@ -523,6 +524,7 @@ data class SessionSummary(
     @SerialName("mode") val mode: SessionMode,
     @SerialName("status") val status: SessionStatus,
     @SerialName("planning_version") val planningVersion: Int,
+    @SerialName("expected_participants") val expectedParticipants: Int? = null,
     @SerialName("selected_plan_id") val selectedPlanId: String? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
@@ -580,6 +582,8 @@ data class UpdateSessionRequest(
     @SerialName("target_time") val targetTime: String? = null,
     @SerialName("time_slot") val timeSlot: TimeSlot? = null,
     @SerialName("mode") val mode: SessionMode? = null,
+    @SerialName("expected_participants") val expectedParticipants: Int? = null,
+    @SerialName("clear_expected_participants") val clearExpectedParticipants: Boolean? = null,
     @SerialName("status") val status: String? = null, // Only "COMPLETED" is accepted by server
 )
 
@@ -677,6 +681,7 @@ data class PublicSessionResponse(
     @SerialName("status") val status: SessionStatus,
     @SerialName("expires_at") val expiresAt: String,
     @SerialName("participant_count") val participantCount: Int,
+    @SerialName("expected_participants") val expectedParticipants: Int? = null,
     @SerialName("max_participants") val maxParticipants: Int = 8,
     @SerialName("submitted_nicknames") val submittedNicknames: List<String> = emptyList(),
     @SerialName("quick_landmarks") val quickLandmarks: List<GeoCandidate> = emptyList(),
@@ -716,6 +721,7 @@ data class PublicParticipantSubmitResponse(
     @SerialName("nickname") val nickname: String,
     @SerialName("updated") val updated: Boolean,
     @SerialName("participant_count") val participantCount: Int,
+    @SerialName("expected_participants") val expectedParticipants: Int? = null,
     @SerialName("max_participants") val maxParticipants: Int = 8,
 )
 
@@ -892,6 +898,8 @@ enum class AiStreamEventType {
     @SerialName("degradation") DEGRADATION,
     @SerialName("done") DONE,
     @SerialName("error") ERROR,
+    @SerialName("weather_card") WEATHER_CARD,
+    @SerialName("commute_card") COMMUTE_CARD,
 }
 
 @Serializable
@@ -1143,6 +1151,67 @@ data class AiDoneEventData(
     @SerialName("degradations") val degradations: List<DegradationCode> = emptyList(),
 )
 
+@Serializable
+data class AiWeatherForecastDay(
+    @SerialName("date") val date: String,
+    @SerialName("weekday_label") val weekdayLabel: String,
+    @SerialName("day_tag") val dayTag: String? = null,
+    @SerialName("text_day") val textDay: String,
+    @SerialName("icon_day") val iconDay: String? = null,
+    @SerialName("temp_min") val tempMin: Int,
+    @SerialName("temp_max") val tempMax: Int,
+    @SerialName("precip_mm") val precipMm: Double = 0.0,
+    @SerialName("is_rainy") val isRainy: Boolean = false,
+)
+
+@Serializable
+data class AiWeatherCardEventData(
+    @SerialName("city") val city: String,
+    @SerialName("temp_c") val tempC: Int,
+    @SerialName("text") val text: String,
+    @SerialName("icon_code") val iconCode: String? = null,
+    @SerialName("wind_scale") val windScale: String? = null,
+    @SerialName("precip_mm") val precipMm: Double = 0.0,
+    @SerialName("is_rainy_or_extreme") val isRainyOrExtreme: Boolean = false,
+    @SerialName("advice") val advice: String,
+    @SerialName("alerts") val alerts: List<String> = emptyList(),
+    @SerialName("is_stale") val isStale: Boolean = false,
+    @SerialName("daily_forecast") val dailyForecast: List<AiWeatherForecastDay> = emptyList(),
+)
+
+@Serializable
+data class AiCommuteOptionItem(
+    @SerialName("mode") val mode: String,
+    @SerialName("mode_label") val modeLabel: String,
+    @SerialName("duration_minutes") val durationMinutes: Int,
+    @SerialName("distance_meters") val distanceMeters: Int,
+    @SerialName("summary") val summary: String? = null,
+    @SerialName("cost_yuan") val costYuan: Double? = null,
+)
+
+@Serializable
+data class AiCommuteCardEventData(
+    @SerialName("city") val city: String,
+    @SerialName("origin_name") val originName: String? = null,
+    @SerialName("dest_name") val destName: String,
+    @SerialName("origin_gcj02_lat") val originGcj02Lat: Double? = null,
+    @SerialName("origin_gcj02_lng") val originGcj02Lng: Double? = null,
+    @SerialName("dest_gcj02_lat") val destGcj02Lat: Double? = null,
+    @SerialName("dest_gcj02_lng") val destGcj02Lng: Double? = null,
+    @SerialName("navigation_only") val navigationOnly: Boolean = false,
+    @SerialName("amap_nav_uri") val amapNavUri: String? = null,
+    @SerialName("options") val options: List<AiCommuteOptionItem> = emptyList(),
+)
+
+@Serializable
+data class AiStepItem(
+    @SerialName("tool_name") val toolName: String,
+    @SerialName("label") val label: String,
+    @SerialName("status") val status: String,
+    @SerialName("duration_ms") val durationMs: Int = 0,
+    @SerialName("summary") val summary: String = "",
+)
+
 /** Raw SSE frame emitted by [SseChatClient]. */
 data class ParsedSseEvent(
     val event: String,
@@ -1156,6 +1225,8 @@ data class ParsedSseEvent(
             "step_done" -> AiStreamEvent.StepDone(json.decodeFromString(data))
             "text_delta" -> AiStreamEvent.TextDelta(json.decodeFromString(data))
             "poi_cards" -> AiStreamEvent.PoiCards(json.decodeFromString(data))
+            "weather_card" -> AiStreamEvent.WeatherCard(json.decodeFromString(data))
+            "commute_card" -> AiStreamEvent.CommuteCard(json.decodeFromString(data))
             "session_draft" -> AiStreamEvent.SessionDraft(json.decodeFromString(data))
             "degradation" -> AiStreamEvent.Degradation(json.decodeFromString(data))
             "done" -> AiStreamEvent.Done(json.decodeFromString(data))
@@ -1171,6 +1242,8 @@ sealed interface AiStreamEvent {
     data class StepDone(val data: AiStepDoneEventData) : AiStreamEvent
     data class TextDelta(val data: AiTextDeltaEventData) : AiStreamEvent
     data class PoiCards(val data: AiPoiCardsEventData) : AiStreamEvent
+    data class WeatherCard(val data: AiWeatherCardEventData) : AiStreamEvent
+    data class CommuteCard(val data: AiCommuteCardEventData) : AiStreamEvent
     data class SessionDraft(val data: AiSessionDraftCard) : AiStreamEvent
     data class Degradation(val data: AiDegradationEventData) : AiStreamEvent
     data class Done(val data: AiDoneEventData) : AiStreamEvent
@@ -1185,7 +1258,10 @@ data class AssistantMessageItem(
     @SerialName("content") val content: String,
     @SerialName("has_image") val hasImage: Boolean,
     @SerialName("step_count") val stepCount: Int = 0,
+    @SerialName("steps") val steps: List<AiStepItem> = emptyList(),
     @SerialName("poi_cards") val poiCards: List<PoiDetail> = emptyList(),
+    @SerialName("weather_card") val weatherCard: AiWeatherCardEventData? = null,
+    @SerialName("commute_card") val commuteCard: AiCommuteCardEventData? = null,
     @SerialName("session_draft") val sessionDraft: AiSessionDraftCard? = null,
     @SerialName("created_at") val createdAt: String,
 )

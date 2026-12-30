@@ -18,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agent.graph import AssistantService
@@ -55,6 +55,12 @@ _UUID_V4_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
     re.IGNORECASE,
 )
+
+
+class GeoRegeoRequest(BaseModel):
+    lat: float = Field(ge=-90.0, le=90.0, allow_inf_nan=False)
+    lng: float = Field(ge=-180.0, le=180.0, allow_inf_nan=False)
+    city: str | None = None
 
 
 class ApiError(Exception):
@@ -463,6 +469,25 @@ def create_app(
             cache=cache_meta,
             candidates=candidates,
         )
+
+    @app_instance.post(
+        "/api/v1/geo/regeo",
+        include_in_schema=False,
+    )
+    async def reverse_geo_location(
+        req: GeoRegeoRequest,
+        request: Request,
+        _auth: dict[str, str] = Depends(require_geo_auth),
+    ) -> dict[str, Any]:
+        amap_gateway: AmapGateway = request.app.state.amap_gateway
+        candidate, raw_cache, _degradations = await amap_gateway.reverse_geocode(
+            gcj02_lat=req.lat,
+            gcj02_lng=req.lng,
+        )
+        return {
+            "candidate": candidate,
+            "cache_hit": bool(raw_cache.get("cache_hit", False)) if raw_cache else False,
+        }
 
     app_instance.include_router(sessions.router)
     app_instance.include_router(participants.router)
