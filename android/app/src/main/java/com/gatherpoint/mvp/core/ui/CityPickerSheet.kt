@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,14 +26,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -190,8 +189,25 @@ fun CityPickerSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = WarmOutlineVariant) },
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
+        dragHandle = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 10.dp, bottom = 8.dp)
+                        .size(width = 36.dp, height = 3.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(WarmOutlineVariant),
+                )
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = InkPrimary,
+                )
+            }
+        },
     ) {
         Column(
             modifier = Modifier
@@ -209,7 +225,7 @@ fun CityPickerSheet(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = "搜索城市名或拼音（如 宁波 / nb）",
-                leadingIcon = Icons.Rounded.Search,
+                leadingIcon = Icons.Outlined.Search,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -366,7 +382,6 @@ fun CityPickerSheet(
                                     .fillMaxWidth()
                                     .weight(1f, fill = false)
                                     .defaultMinSize(minHeight = 16.dp)
-                                    .clip(CircleShape)
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
@@ -383,7 +398,7 @@ fun CityPickerSheet(
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.Bold,
                                     ),
-                                    color = BrandPrimary,
+                                    color = InkPrimary,
                                     maxLines = 1,
                                 )
                             }
@@ -406,10 +421,13 @@ private fun CurrentLocationCityCard(
     modifier: Modifier = Modifier,
 ) {
     val isAlreadyCurrent = !locatedCity.isNullOrBlank() && locatedCity == currentCity
+    val cardShape = RoundedCornerShape(RadiusCard)
+    val iconShape = RoundedCornerShape(RadiusControl)
+    val buttonShape = RoundedCornerShape(RadiusControl)
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(cardShape)
             .clickable(
                 enabled = !isLocating && !isAlreadyCurrent,
                 role = Role.Button,
@@ -421,9 +439,11 @@ private fun CurrentLocationCityCard(
                     }
                 },
             ),
-        shape = RoundedCornerShape(12.dp),
+        shape = cardShape,
         color = BgCanvas,
+        border = BorderStroke(1.dp, BorderHairline),
         tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
@@ -432,26 +452,29 @@ private fun CurrentLocationCityCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(if (!locatedCity.isNullOrBlank()) SafeBg else BrandTint),
-                contentAlignment = Alignment.Center,
+            Surface(
+                modifier = Modifier.size(34.dp),
+                shape = iconShape,
+                color = if (!locatedCity.isNullOrBlank()) SafeBg else BgSubtle,
+                border = BorderStroke(1.dp, if (!locatedCity.isNullOrBlank()) SafeFg.copy(alpha = 0.25f) else BorderHairline),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
             ) {
-                if (isLocating) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = BrandPrimary,
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (!locatedCity.isNullOrBlank()) Icons.Rounded.LocationOn else Icons.Rounded.MyLocation,
-                        contentDescription = null,
-                        tint = if (!locatedCity.isNullOrBlank()) SafeFg else BrandPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
+                Box(contentAlignment = Alignment.Center) {
+                    if (isLocating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = InkPrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (!locatedCity.isNullOrBlank()) Icons.Outlined.LocationOn else Icons.Outlined.MyLocation,
+                            contentDescription = null,
+                            tint = if (!locatedCity.isNullOrBlank()) SafeFg else InkPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
 
@@ -497,15 +520,18 @@ private fun CurrentLocationCityCard(
 
             Surface(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(buttonShape)
                     .clickable(enabled = !isLocating, onClick = onLocateClick),
-                shape = RoundedCornerShape(999.dp),
+                shape = buttonShape,
                 color = BgSurface,
+                border = BorderStroke(1.dp, BorderHairline),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
             ) {
                 Text(
                     text = if (locatedCity.isNullOrBlank()) "定位" else "重新定位",
                     style = MaterialTheme.typography.labelMedium,
-                    color = BrandPrimary,
+                    color = InkPrimary,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
@@ -547,7 +573,6 @@ private fun CityGridSection(
                         onClick = { onSelect(standard) },
                         modifier = Modifier.weight(1f),
                         minHeight = 40.dp,
-                        cornerRadius = 10.dp,
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                     )
                 }
@@ -573,7 +598,7 @@ private fun CityListRow(
                 .clickable(
                     role = Role.Button,
                     interactionSource = remember { MutableInteractionSource() },
-                    indication = ripple(color = BrandPrimary.copy(alpha = 0.08f)),
+                    indication = ripple(color = InkPrimary.copy(alpha = 0.08f)),
                     onClick = onClick,
                 )
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -585,7 +610,7 @@ private fun CityListRow(
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 ),
-                color = if (isSelected) BrandPrimary else TextPrimary,
+                color = if (isSelected) InkPrimary else TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -599,17 +624,17 @@ private fun CityListRow(
             )
             if (isSelected) {
                 Icon(
-                    imageVector = Icons.Rounded.Check,
+                    imageVector = Icons.Outlined.Check,
                     contentDescription = "已选中",
-                    tint = BrandPrimary,
+                    tint = InkPrimary,
                     modifier = Modifier.size(18.dp),
                 )
             }
         }
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 16.dp),
-            thickness = 0.5.dp,
-            color = GatherPointThemeTokens.extendedColors.dividerSubtle,
+            thickness = 1.dp,
+            color = BorderHairline,
         )
     }
 }

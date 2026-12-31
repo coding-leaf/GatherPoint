@@ -1,7 +1,6 @@
 package com.gatherpoint.mvp.core.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -80,15 +79,15 @@ fun GpInputField(
     showClearButton: Boolean = true,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
-    containerColor: Color = BgSubtle,
+    containerColor: Color = BgSurface,
     onClick: (() -> Unit)? = null,
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(RadiusControl)
     val border = when {
         isError -> BorderStroke(1.5.dp, DangerFg)
-        isFocused && enabled && !readOnly -> BorderStroke(1.5.dp, BrandPrimary)
-        else -> null
+        isFocused && enabled && !readOnly -> BorderStroke(1.5.dp, InkPrimary)
+        else -> BorderStroke(1.dp, BorderHairline)
     }
     val textColor = if (enabled) TextPrimary else TextMuted
 
@@ -140,7 +139,7 @@ fun GpInputField(
                         contentDescription = null,
                         tint = when {
                             isError -> DangerFg
-                            isFocused -> BrandPrimary
+                            isFocused -> InkPrimary
                             else -> TextSecondary
                         },
                         modifier = Modifier
@@ -184,7 +183,7 @@ fun GpInputField(
                             maxLines = maxLines,
                             minLines = minLines,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(color = textColor),
-                            cursorBrush = SolidColor(BrandPrimary),
+                            cursorBrush = SolidColor(InkPrimary),
                             keyboardOptions = keyboardOptions,
                             keyboardActions = keyboardActions,
                             modifier = Modifier
@@ -202,7 +201,7 @@ fun GpInputField(
                             modifier = Modifier.size(32.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = Icons.Outlined.Close,
                                 contentDescription = "清除",
                                 tint = TextMuted,
                                 modifier = Modifier.size(16.dp),
@@ -224,8 +223,8 @@ fun GpInputField(
 }
 
 /**
- * Unified choice chip: borderless warm gray when unselected, soft brand tint + 1.5dp
- * orange outline + bold dark-orange text when selected.
+ * Unified choice chip: crisp white paper card with hairline border when unselected,
+ * subtle fill + 1.5dp ink outline + bold ink text when selected.
  */
 @Composable
 fun GpChoiceChip(
@@ -235,14 +234,14 @@ fun GpChoiceChip(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
-    selectedContainerColor: Color = BrandTint,
-    unselectedContainerColor: Color = BgSubtle,
-    selectedBorderColor: Color = BrandPrimary,
-    selectedContentColor: Color = BrandPressed,
+    selectedContainerColor: Color = BgSubtle,
+    unselectedContainerColor: Color = BgSurface,
+    selectedBorderColor: Color = InkPrimary,
+    selectedContentColor: Color = InkPrimary,
     unselectedContentColor: Color = TextPrimary,
     contentPadding: PaddingValues = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
     minHeight: Dp = 36.dp,
-    cornerRadius: Dp = 10.dp,
+    cornerRadius: Dp = RadiusTag,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val bgColor = when {
@@ -255,10 +254,10 @@ fun GpChoiceChip(
         selected -> selectedContentColor
         else -> unselectedContentColor
     }
-    val border = if (selected && enabled) {
-        BorderStroke(1.5.dp, selectedBorderColor)
-    } else {
-        null
+    val border = when {
+        selected && enabled -> BorderStroke(1.5.dp, selectedBorderColor)
+        !enabled -> BorderStroke(1.dp, BorderHairline.copy(alpha = 0.55f))
+        else -> BorderStroke(1.dp, BorderHairline)
     }
 
     Surface(
@@ -269,7 +268,7 @@ fun GpChoiceChip(
                 enabled = enabled,
                 role = Role.RadioButton,
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(color = BrandPrimary.copy(alpha = 0.12f)),
+                indication = ripple(color = InkPrimary.copy(alpha = 0.08f)),
                 onClick = onClick,
             ),
         shape = shape,
@@ -306,7 +305,7 @@ fun GpChoiceChip(
 }
 
 /**
- * Soft rounded segmented switch for 2–4 mutually exclusive views.
+ * Crisp paper-framed segmented switch for 2–4 mutually exclusive views.
  */
 @Composable
 fun GpSegmentedSwitch(
@@ -317,50 +316,57 @@ fun GpSegmentedSwitch(
     compact: Boolean = false,
 ) {
     if (options.isEmpty()) return
-    val outerShape = RoundedCornerShape(if (compact) 10.dp else 12.dp)
-    val innerShape = RoundedCornerShape(if (compact) 8.dp else 10.dp)
+    val outerShape = RoundedCornerShape(RadiusControl)
+    val innerShape = RoundedCornerShape(RadiusTag)
     val trackPadding = 3.dp
     val itemMinHeight = if (compact) 30.dp else 34.dp
 
-    Row(
-        modifier = modifier
-            .clip(outerShape)
-            .background(BgSubtle)
-            .padding(trackPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    Surface(
+        modifier = modifier,
+        shape = outerShape,
+        color = BgSubtle,
+        border = BorderStroke(1.dp, BorderHairline),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
-        options.forEachIndexed { index, label ->
-            val isSelected = index == selectedIndex
-            Surface(
-                modifier = Modifier
-                    .let { if (compact) it else it.weight(1f) }
-                    .defaultMinSize(minHeight = itemMinHeight)
-                    .clip(innerShape)
-                    .clickable(
-                        role = Role.Tab,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(color = BrandPrimary.copy(alpha = 0.08f)),
-                        onClick = { onSelect(index) },
-                    ),
-                shape = innerShape,
-                color = if (isSelected) BgSurface else Color.Transparent,
-                shadowElevation = if (isSelected) 2.dp else 0.dp,
-                tonalElevation = 0.dp,
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = if (compact) 10.dp else 6.dp, vertical = 5.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+        Row(
+            modifier = Modifier.padding(trackPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            options.forEachIndexed { index, label ->
+                val isSelected = index == selectedIndex
+                Surface(
+                    modifier = Modifier
+                        .let { if (compact) it else it.weight(1f) }
+                        .defaultMinSize(minHeight = itemMinHeight)
+                        .clip(innerShape)
+                        .clickable(
+                            role = Role.Tab,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(color = InkPrimary.copy(alpha = 0.08f)),
+                            onClick = { onSelect(index) },
                         ),
-                        color = if (isSelected) TextPrimary else TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    shape = innerShape,
+                    color = if (isSelected) BgSurface else Color.Transparent,
+                    border = if (isSelected) BorderStroke(1.dp, InkPrimary) else null,
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = if (compact) 10.dp else 6.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (isSelected) InkPrimary else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -415,15 +421,15 @@ fun GpSheetHeader(
                 modifier = Modifier.size(40.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = Icons.Outlined.Close,
                     contentDescription = "关闭",
                     tint = TextSecondary,
                 )
             }
         }
         HorizontalDivider(
-            thickness = 0.5.dp,
-            color = GatherPointThemeTokens.extendedColors.dividerSubtle,
+            thickness = 1.dp,
+            color = BorderHairline,
         )
     }
 }
@@ -455,8 +461,8 @@ fun GpSheetActionBar(
                 .navigationBarsPadding(),
         ) {
             HorizontalDivider(
-                thickness = 0.5.dp,
-                color = GatherPointThemeTokens.extendedColors.dividerSubtle,
+                thickness = 1.dp,
+                color = BorderHairline,
             )
             Column(
                 modifier = Modifier
@@ -485,8 +491,8 @@ fun GpSheetActionBar(
                             modifier = Modifier
                                 .weight(if (secondaryText != null && onSecondaryClick != null) 1.5f else 1f)
                                 .defaultMinSize(minHeight = 48.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            color = BrandPrimary.copy(alpha = 0.75f),
+                            shape = RoundedCornerShape(RadiusControl),
+                            color = InkPrimary.copy(alpha = 0.78f),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -544,6 +550,7 @@ fun DeveloperServerAddressDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(RadiusDialog),
         containerColor = BgSurface,
         title = {
             Text(

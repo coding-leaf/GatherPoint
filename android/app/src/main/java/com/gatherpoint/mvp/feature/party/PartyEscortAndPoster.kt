@@ -6,11 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.LinearGradient
+import android.graphics.DashPathEffect
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
@@ -22,6 +20,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -43,18 +42,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBackIosNew
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.LocationOff
-import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.RestaurantMenu
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Umbrella
+import androidx.compose.material.icons.outlined.ArrowBackIosNew
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.LocationOff
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.RestaurantMenu
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Umbrella
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,12 +77,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -118,20 +117,37 @@ import com.gatherpoint.mvp.core.network.UpdateSessionRequest
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPrimary
-import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
 import com.gatherpoint.mvp.core.ui.GpInputField
+import com.gatherpoint.mvp.core.ui.GpMemberTag
+import com.gatherpoint.mvp.core.ui.HeroActionButton
+import com.gatherpoint.mvp.core.ui.InkPrimary
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.RadiusCard
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusDialog
+import com.gatherpoint.mvp.core.ui.RadiusSheet
+import com.gatherpoint.mvp.core.ui.ReceiptBarcode
+import com.gatherpoint.mvp.core.ui.ReceiptCard
+import com.gatherpoint.mvp.core.ui.ReceiptDashedDivider
+import com.gatherpoint.mvp.core.ui.ReceiptLedgerBox
+import com.gatherpoint.mvp.core.ui.ReceiptLedgerRow
+import com.gatherpoint.mvp.core.ui.ReceiptStampBadge
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.computeReceiptBarcodeBars
+import com.gatherpoint.mvp.core.ui.computeSawtoothCount
+import com.gatherpoint.mvp.core.ui.computeSawtoothVertices
+import com.gatherpoint.mvp.core.ui.monoTabularNums
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.core.widget.refreshGatherPointWidgets
 import com.gatherpoint.mvp.core.work.computeStaggeredDeparturePlan
@@ -337,138 +353,200 @@ internal fun PartyEscortStage(
             Row(
                 modifier = Modifier
                     .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(RadiusControl))
                     .clickable(onClick = onBackToPlans)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(Icons.Rounded.ArrowBackIosNew, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                Icon(Icons.Outlined.ArrowBackIosNew, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
                 Text("查看方案对比", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
             }
         }
 
-        // Top hero card: countdown + venue summary + 48dp primary navigation button
-        PorcelainCard {
+        // Signature thermal-receipt escort ticket card
+        val orderNo = remember(display.shareCode, display.sessionId) {
+            formatPosterOrderNo(display.shareCode, display.sessionId)
+        }
+        val barcodeSeed = remember(display.shareCode, display.sessionId) {
+            resolvePosterBarcodeSeed(display.shareCode, display.sessionId)
+        }
+        val ext = GatherPointThemeTokens.extendedColors
+        val hasCost = display.diningCostDisplay.isNotBlank() && !display.diningCostDisplay.contains("待定")
+        val hasOpenTime = display.diningOpenTimeDisplay.isNotBlank() && !display.diningOpenTimeDisplay.contains("致电确认")
+        val formattedTargetTime = remember(display.targetTime) {
+            NativeHelpers.formatIsoTimeShort(display.targetTime)
+        }
+
+        ReceiptCard(
+            showTopTeeth = true,
+            showBottomTeeth = true,
+            tearLabel = "凭单集合",
+            stubContent = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    EscortVenuePreviewMap(
+                        isTabActive = isTabActive,
+                        diningName = display.diningName,
+                        diningLat = if (display.hasDiningCoords) display.diningLat else null,
+                        diningLng = if (display.hasDiningCoords) display.diningLng else null,
+                        afterName = display.afterName,
+                        afterLat = display.afterLat,
+                        afterLng = display.afterLng,
+                        onQuickNavigate = {
+                            NativeHelpers.openAmapNavigation(
+                                context = context,
+                                navUri = display.diningNavUri,
+                                name = display.diningName,
+                                lat = display.diningLat,
+                                lng = display.diningLng,
+                            )
+                        },
+                    )
+
+                    HeroActionButton(
+                        text = "一键高德导航",
+                        leadingIcon = Icons.Outlined.Navigation,
+                        onClick = {
+                            NativeHelpers.openAmapNavigation(
+                                context = context,
+                                navUri = display.diningNavUri,
+                                name = display.diningName,
+                                lat = display.diningLat,
+                                lng = display.diningLng,
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    ReceiptBarcode(
+                        seed = barcodeSeed,
+                        caption = orderNo,
+                        barHeight = 26.dp,
+                    )
+                }
+            },
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    WarmPill(
-                        text = countdownText,
-                        tone = if (display.isCompleted) WarmPillTone.Subtle else WarmPillTone.Brand,
-                    )
                     Text(
-                        text = NativeHelpers.formatIsoTimeShort(display.targetTime),
-                        style = MaterialTheme.typography.labelLarge.tabularNums(),
-                        color = TextSecondary,
-                    )
-                }
-
-                Text(
-                    text = display.diningName,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
-                )
-                Text(
-                    text = display.diningAddress.ifBlank { "${display.city} · ${display.hubName}" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-
-                val hasCost = display.diningCostDisplay.isNotBlank() && !display.diningCostDisplay.contains("待定")
-                if (hasCost || display.sameMallComplex) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (hasCost) {
-                            WarmPill(text = display.diningCostDisplay, tone = WarmPillTone.Subtle)
-                        }
-                        if (display.sameMallComplex) {
-                            WarmPill("同栋不用淋雨", tone = WarmPillTone.Safe, leadingIcon = Icons.Rounded.Umbrella)
-                        }
-                    }
-                }
-
-                if (display.diningOpenTimeDisplay.isNotBlank() && !display.diningOpenTimeDisplay.contains("致电确认")) {
-                    Text(
-                        text = display.diningOpenTimeDisplay,
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "聚点 · 聚会确认单",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
                         color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = orderNo,
+                        style = MaterialTheme.typography.labelSmall.monoTabularNums(),
+                        color = TextMuted,
+                        maxLines = 1,
                     )
                 }
 
-                if (!display.afterName.isNullOrBlank()) {
-                    Surface(
-                        color = BgSubtle,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                ReceiptDashedDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                text = "饭后去处：${display.afterName}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
+                        Text(
+                            text = display.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            WarmPill(
+                                text = countdownText,
+                                tone = if (display.isCompleted) WarmPillTone.Subtle else WarmPillTone.Brand,
                             )
-                            Text(
-                                text = listOfNotNull(display.afterCostDisplay, display.afterAddress).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (display.sameMallComplex) {
+                                WarmPill(
+                                    text = "同栋不用淋雨",
+                                    tone = WarmPillTone.Safe,
+                                    leadingIcon = Icons.Outlined.Umbrella,
+                                )
+                            }
                         }
                     }
-                }
-
-                if (!display.weatherSummary.isNullOrBlank()) {
-                    WarmPill(
-                        text = display.weatherSummary,
-                        tone = if (display.weatherIsRainy) WarmPillTone.Warn else WarmPillTone.Safe,
-                        leadingIcon = if (display.weatherIsRainy) Icons.Rounded.Umbrella else null,
+                    Spacer(Modifier.width(8.dp))
+                    ReceiptStampBadge(
+                        text = if (display.isCompleted) "已结束" else "已定局",
+                        tint = if (display.isCompleted) TextMuted else ext.safeFg,
+                        rotationDegrees = -6f,
                     )
                 }
 
-                EscortVenuePreviewMap(
-                    isTabActive = isTabActive,
-                    diningName = display.diningName,
-                    diningLat = if (display.hasDiningCoords) display.diningLat else null,
-                    diningLng = if (display.hasDiningCoords) display.diningLng else null,
-                    afterName = display.afterName,
-                    afterLat = display.afterLat,
-                    afterLng = display.afterLng,
-                    onQuickNavigate = {
-                        NativeHelpers.openAmapNavigation(
-                            context = context,
-                            navUri = display.diningNavUri,
-                            name = display.diningName,
-                            lat = display.diningLat,
-                            lng = display.diningLng,
+                ReceiptLedgerBox {
+                    ReceiptLedgerRow(
+                        label = "正餐地点",
+                        value = display.diningName,
+                    )
+                    ReceiptLedgerRow(
+                        label = "详细地址",
+                        value = display.diningAddress.ifBlank { "${display.city} · ${display.hubName}" },
+                        showTopDivider = true,
+                    )
+                    ReceiptLedgerRow(
+                        label = "约定时间",
+                        value = formattedTargetTime,
+                        isMonoValue = formattedTargetTime.none { it in '\u4e00'..'\u9fff' },
+                        showTopDivider = true,
+                    )
+                    if (hasCost) {
+                        ReceiptLedgerRow(
+                            label = "人均参考",
+                            value = display.diningCostDisplay,
+                            isMonoValue = display.diningCostDisplay.none { it in '\u4e00'..'\u9fff' },
+                            showTopDivider = true,
                         )
-                    },
-                )
-
-                PrimaryActionButton(
-                    text = "一键高德导航",
-                    leadingIcon = Icons.Rounded.Navigation,
-                    onClick = {
-                        NativeHelpers.openAmapNavigation(
-                            context = context,
-                            navUri = display.diningNavUri,
-                            name = display.diningName,
-                            lat = display.diningLat,
-                            lng = display.diningLng,
+                    }
+                    if (hasOpenTime) {
+                        ReceiptLedgerRow(
+                            label = "营业时间",
+                            value = display.diningOpenTimeDisplay,
+                            isMonoValue = display.diningOpenTimeDisplay.none { it in '\u4e00'..'\u9fff' },
+                            showTopDivider = true,
                         )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    }
+                    if (!display.afterName.isNullOrBlank()) {
+                        val afterValue = listOfNotNull(
+                            display.afterName,
+                            display.afterCostDisplay?.takeIf { it.isNotBlank() && !it.contains("待定") },
+                        ).joinToString(" · ")
+                        ReceiptLedgerRow(
+                            label = "饭后续摊",
+                            value = afterValue,
+                            showTopDivider = true,
+                        )
+                    }
+                    if (!display.weatherSummary.isNullOrBlank()) {
+                        ReceiptLedgerRow(
+                            label = "天气提示",
+                            value = display.weatherSummary,
+                            valueColor = if (display.weatherIsRainy) ext.warnFg else ext.safeFg,
+                            showTopDivider = true,
+                        )
+                    }
+                }
             }
         }
 
-        // Mid card: 4-state light check-in pills + 40-char table/seat note
+        // Mid card: 4-state light check-in toggles + 40-char table/seat note
         PorcelainCard {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("我的状态与桌号", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
@@ -480,12 +558,13 @@ internal fun PartyEscortStage(
                     CheckinStatus.entries.forEach { state ->
                         val selected = selectedCheckin == state
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selected) BrandPrimary else BgSubtle,
+                            shape = RoundedCornerShape(RadiusControl),
+                            color = if (selected) InkPrimary else BgCanvas,
+                            border = BorderStroke(1.dp, if (selected) InkPrimary else BorderHairline),
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(999.dp))
+                                .defaultMinSize(minHeight = 44.dp)
+                                .clip(RoundedCornerShape(RadiusControl))
                                 .clickable { selectedCheckin = state },
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
@@ -595,24 +674,35 @@ internal fun PartyEscortStage(
                 )
 
                 if (checkins.isNotEmpty()) {
+                    ReceiptDashedDivider()
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         checkins.forEach { item ->
+                            val isSelf = item.nickname.trim() == myNickname.trim()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = buildString {
-                                        append(item.nickname)
-                                        if (!item.seatNote.isNullOrBlank()) append(" · ${item.seatNote}")
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Row(
                                     modifier = Modifier.weight(1f),
-                                )
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    GpMemberTag(
+                                        text = item.nickname,
+                                        isSelf = isSelf,
+                                    )
+                                    if (!item.seatNote.isNullOrBlank()) {
+                                        Text(
+                                            text = item.seatNote,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(6.dp))
                                 WarmPill(
                                     text = checkinLabel(item.status),
                                     tone = when (item.status) {
@@ -640,7 +730,7 @@ internal fun PartyEscortStage(
         ) {
             EscortQuickActionTile(
                 label = if (isRenderingPoster) "生成中…" else "聚会海报",
-                icon = Icons.Rounded.Image,
+                icon = Icons.Outlined.Image,
                 enabled = !isRenderingPoster,
                 onClick = {
                     scope.launch {
@@ -671,7 +761,7 @@ internal fun PartyEscortStage(
             )
             EscortQuickActionTile(
                 label = "加入日历",
-                icon = Icons.Rounded.CalendarMonth,
+                icon = Icons.Outlined.CalendarMonth,
                 onClick = {
                     val millis = parseEpochMillisOrNow(display.targetTime)
                     NativeHelpers.openAddToCalendarIntent(
@@ -685,7 +775,7 @@ internal fun PartyEscortStage(
             )
             EscortQuickActionTile(
                 label = "发到群聊",
-                icon = Icons.Rounded.Send,
+                icon = Icons.Outlined.Send,
                 onClick = { showPushDialog = true },
                 modifier = Modifier.weight(1f),
             )
@@ -695,7 +785,7 @@ internal fun PartyEscortStage(
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SecondaryActionButton(
                 text = if (reminderStatusText != null) "重新预约出发提醒" else "开启出发提醒",
-                leadingIcon = Icons.Rounded.NotificationsActive,
+                leadingIcon = Icons.Outlined.NotificationsActive,
                 onClick = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         val granted = ContextCompat.checkSelfPermission(
@@ -715,7 +805,7 @@ internal fun PartyEscortStage(
                 WarmPill(
                     text = status,
                     tone = WarmPillTone.Safe,
-                    leadingIcon = Icons.Rounded.NotificationsActive,
+                    leadingIcon = Icons.Outlined.NotificationsActive,
                 )
             }
         }
@@ -738,12 +828,12 @@ internal fun PartyEscortStage(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.RestaurantMenu, contentDescription = null, tint = BrandPrimary)
+                        Icon(Icons.Outlined.RestaurantMenu, contentDescription = null, tint = InkPrimary)
                         Spacer(Modifier.height(6.dp))
                         Text("到店拍菜单", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                         Text("自动带入忌口", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextMuted)
+                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = TextMuted)
                 }
             }
 
@@ -760,12 +850,12 @@ internal fun PartyEscortStage(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = GatherPointThemeTokens.extendedColors.safeFg)
+                        Icon(Icons.Outlined.SportsEsports, contentDescription = null, tint = GatherPointThemeTokens.extendedColors.safeFg)
                         Spacer(Modifier.height(6.dp))
                         Text("饭后加场去处", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                         Text("500米内室内去处", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextMuted)
+                    Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = TextMuted)
                 }
             }
         }
@@ -774,7 +864,7 @@ internal fun PartyEscortStage(
         if (!display.isCompleted) {
             PrimaryActionButton(
                 text = if (isCompleting) "归档中…" else "结束聚会并归入足迹",
-                leadingIcon = Icons.Rounded.CheckCircle,
+                leadingIcon = Icons.Outlined.CheckCircle,
                 enabled = !isCompleting,
                 onClick = { showCompleteDialog = true },
                 modifier = Modifier.fillMaxWidth(),
@@ -801,11 +891,16 @@ internal fun PartyEscortStage(
         AlertDialog(
             onDismissRequest = { showPushDialog = false },
             containerColor = BgSurface,
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(RadiusDialog),
             title = { Text("发方案到群聊", style = MaterialTheme.typography.titleLarge, color = TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(color = BgSubtle, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        color = BgCanvas,
+                        shape = RoundedCornerShape(RadiusControl),
+                        border = BorderStroke(1.dp, BorderHairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text(
                             text = summaryText,
                             style = MaterialTheme.typography.bodySmall,
@@ -879,6 +974,7 @@ internal fun PartyEscortStage(
         AlertDialog(
             onDismissRequest = { showCompleteDialog = false },
             containerColor = BgSurface,
+            shape = RoundedCornerShape(RadiusDialog),
             title = { Text("结束聚会并归入足迹？", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
@@ -982,7 +1078,7 @@ private fun AfterPartyBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         modifier = Modifier.statusBarsPadding(),
     ) {
         Column(
@@ -999,7 +1095,7 @@ private fun AfterPartyBottomSheet(
                 color = TextPrimary,
             )
             if (weatherIsRainy) {
-                WarmPill("已优先展示室内避雨去处", tone = WarmPillTone.Safe, leadingIcon = Icons.Rounded.Umbrella)
+                WarmPill("已优先展示室内避雨去处", tone = WarmPillTone.Safe, leadingIcon = Icons.Outlined.Umbrella)
             }
             when {
                 isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -1062,12 +1158,42 @@ private fun AfterPartyBottomSheet(
     }
 }
 
+internal fun resolvePosterBarcodeSeed(shareCode: String, sessionId: String): String {
+    val code = shareCode.trim()
+    if (code.isNotEmpty()) return code
+    val sid = sessionId.trim()
+    if (sid.isNotEmpty()) return sid
+    return "GP-PARTY"
+}
+
+internal fun formatPosterOrderNo(shareCode: String, sessionId: String): String {
+    val seed = resolvePosterBarcodeSeed(shareCode, sessionId)
+    val cleaned = seed.uppercase()
+        .replace(Regex("[^A-Z0-9-]"), "")
+        .trim('-')
+        .ifEmpty { "GP-PARTY" }
+        .take(8)
+    return "NO.$cleaned"
+}
+
+internal fun computePosterCanvasHeight(
+    hasAfterParty: Boolean,
+    memberCount: Int,
+    hasVenuePhoto: Boolean,
+): Int {
+    val baseHeight = 1108
+    val photoHeight = if (hasVenuePhoto) 328 else 0
+    val afterHeight = if (hasAfterParty) 140 else 0
+    val membersHeight = memberCount.coerceAtLeast(1) * 48
+    return baseHeight + photoHeight + afterHeight + membersHeight
+}
+
 private suspend fun generateAndSavePoster(
     context: Context,
     data: EscortDisplayData,
     seatNote: String,
 ): File {
-    // Load venue photo offscreen with allowHardware(false) and 3s timeout, falling back to warm vector header!
+    // Load venue photo offscreen with allowHardware(false) and 3s timeout; omitted cleanly on failure.
     val loadedPhoto: Bitmap? = data.diningPhotoUrl?.takeIf { it.isNotBlank() }?.let { url ->
         withTimeoutOrNull(3000L) {
             runCatching {
@@ -1075,7 +1201,7 @@ private suspend fun generateAndSavePoster(
                 val req = ImageRequest.Builder(context)
                     .data(url)
                     .allowHardware(false)
-                    .size(1080, 560)
+                    .size(960, 480)
                     .build()
                 val result = loader.execute(req)
                 (result.drawable as? BitmapDrawable)?.bitmap
@@ -1085,130 +1211,382 @@ private suspend fun generateAndSavePoster(
 
     return withContext(Dispatchers.Default) {
         val width = 1080
-        val memberSectionHeight = (data.memberLines.size.coerceAtLeast(1) * 56) + 90
-        val afterHeight = if (!data.afterName.isNullOrBlank()) 170 else 0
-        val height = 1080 + afterHeight + memberSectionHeight
+        val hasAfter = !data.afterName.isNullOrBlank()
+        val hasPhoto = loadedPhoto != null
+        val height = computePosterCanvasHeight(
+            hasAfterParty = hasAfter,
+            memberCount = data.memberLines.size,
+            hasVenuePhoto = hasPhoto,
+        )
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        // Warm Hearth canvas background
-        canvas.drawColor(0xFFF6F4EF.toInt())
+        // Warm Hearth paper backdrop
+        val canvasBgColor = 0xFFF6F4EF.toInt()
+        val inkColor = 0xFF1C1917.toInt()
+        val secondaryColor = 0xFF57534E.toInt()
+        val mutedColor = 0xFF6B6560.toInt()
+        val stoneColor = 0xFFD6CFC4.toInt()
+        val safeColor = 0xFF146C4B.toInt()
+        canvas.drawColor(canvasBgColor)
 
-        // Header visual (loaded photo or warm gradient vector fallback)
-        val headerRect = Rect(0, 0, width, 460)
-        if (loadedPhoto != null) {
-            canvas.drawBitmap(loadedPhoto, null, headerRect, Paint(Paint.FILTER_BITMAP_FLAG))
-            val scrim = Paint().apply {
-                shader = LinearGradient(
-                    0f, 180f, 0f, 460f,
-                    0x22000000, 0xCC1C1917.toInt(),
-                    Shader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRect(headerRect, scrim)
-        } else {
-            val grad = Paint().apply {
-                shader = LinearGradient(
-                    0f, 0f, width.toFloat(), 460f,
-                    0xFFC2410C.toInt(), 0xFF9A3412.toInt(),
-                    Shader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRect(headerRect, grad)
+        val paperLeft = 48f
+        val paperRight = width - 48f
+        val paperWidth = paperRight - paperLeft
+        val contentLeft = paperLeft + 48f
+        val contentRight = paperRight - 48f
+        val contentWidth = contentRight - contentLeft
+        val outerTop = 56f
+        val toothHeight = 16f
+        val toothCount = computeSawtoothCount(paperWidth, 24f).coerceAtLeast(2)
+
+        val paperBodyTop = outerTop + toothHeight
+        val paperBodyBottom = height - 56f - toothHeight
+        val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = stoneColor
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            strokeJoin = Paint.Join.MITER
+        }
+        val dashedLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x551C1917
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
         }
 
-        val whiteBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
+        // Paper body rectangle
+        canvas.drawRect(paperLeft, paperBodyTop, paperRight, paperBodyBottom, paperPaint)
+
+        // Sawtooth top & bottom edges using shared Slice 1 geometry helpers
+        val topVertices = computeSawtoothVertices(paperWidth, toothHeight, toothCount, isTop = true)
+        if (topVertices.isNotEmpty()) {
+            val topFill = android.graphics.Path()
+            val topStroke = android.graphics.Path()
+            topVertices.forEachIndexed { idx, (vx, vy) ->
+                val x = paperLeft + vx
+                val y = outerTop + vy
+                if (idx == 0) {
+                    topFill.moveTo(x, y)
+                    topStroke.moveTo(x, y)
+                } else {
+                    topFill.lineTo(x, y)
+                    topStroke.lineTo(x, y)
+                }
+            }
+            topFill.lineTo(paperRight, paperBodyTop + 1f)
+            topFill.lineTo(paperLeft, paperBodyTop + 1f)
+            topFill.close()
+            canvas.drawPath(topFill, paperPaint)
+            canvas.drawPath(topStroke, borderPaint)
+        }
+
+        val bottomVertices = computeSawtoothVertices(paperWidth, toothHeight, toothCount, isTop = false)
+        if (bottomVertices.isNotEmpty()) {
+            val bottomFill = android.graphics.Path()
+            val bottomStroke = android.graphics.Path()
+            bottomVertices.forEachIndexed { idx, (vx, vy) ->
+                val x = paperLeft + vx
+                val y = paperBodyBottom + vy
+                if (idx == 0) {
+                    bottomFill.moveTo(x, y)
+                    bottomStroke.moveTo(x, y)
+                } else {
+                    bottomFill.lineTo(x, y)
+                    bottomStroke.lineTo(x, y)
+                }
+            }
+            bottomFill.lineTo(paperRight, paperBodyBottom - 1f)
+            bottomFill.lineTo(paperLeft, paperBodyBottom - 1f)
+            bottomFill.close()
+            canvas.drawPath(bottomFill, paperPaint)
+            canvas.drawPath(bottomStroke, borderPaint)
+        }
+
+        // Crisp left & right receipt side borders
+        canvas.drawLine(paperLeft, paperBodyTop, paperLeft, paperBodyBottom, borderPaint)
+        canvas.drawLine(paperRight, paperBodyTop, paperRight, paperBodyBottom, borderPaint)
+
+        // Typography paints
+        val mastheadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = mutedColor
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 58f
+            textSize = 26f
+            letterSpacing = 0.08f
         }
-        val whiteSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFF1E8.toInt()
-            textSize = 34f
+        val orderNoText = formatPosterOrderNo(data.shareCode, data.sessionId)
+        val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = mutedColor
+            typeface = Typeface.MONOSPACE
+            textSize = 26f
+            textAlign = Paint.Align.RIGHT
         }
-        canvas.drawText("聚点 · 聚会海报", 60f, 110f, whiteSub)
-        canvas.drawText(data.title.take(16), 60f, 340f, whiteBold)
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 52f
+        }
+        val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = secondaryColor
+            textSize = 28f
+        }
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = secondaryColor
+            textSize = 26f
+        }
+        val valueBoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 36f
+        }
+        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            textSize = 28f
+        }
+        val sectionTagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 26f
+        }
+
+        // Masthead
+        var y = paperBodyTop + 36f
+        canvas.drawText("聚点 · 聚会邀请单", contentLeft, y + 28f, mastheadPaint)
+        canvas.drawText(orderNoText, contentRight, y + 28f, monoPaint)
+        y += 44f
+        y += 24f
+        canvas.drawLine(contentLeft, y, contentRight, y, dashedLinePaint)
+        y += 24f
+
+        // Title + City/Time + tilted double-bordered rubber stamp
+        val stampTint = if (data.isCompleted) mutedColor else safeColor
+        val stampLabel = if (data.isCompleted) "已结束" else "已定局"
+        canvas.drawText(data.title.take(14), contentLeft, y + 50f, titlePaint)
         canvas.drawText(
             "${data.city} · ${NativeHelpers.formatIsoTimeShort(data.targetTime)}",
-            60f,
-            405f,
-            whiteSub,
+            contentLeft,
+            y + 98f,
+            subtitlePaint,
         )
 
-        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
-        val primaryText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF1C1917.toInt()
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 46f
+        canvas.save()
+        canvas.translate(contentRight - 86f, y + 52f)
+        canvas.rotate(-6f)
+        val stampBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (stampTint and 0x00FFFFFF) or 0x16000000 }
+        val stampOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = stampTint
+            style = Paint.Style.STROKE
+            strokeWidth = 3.5f
         }
-        val bodyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF57534E.toInt()
-            textSize = 32f
+        val stampInner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = (stampTint and 0x00FFFFFF) or 0xB0000000.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f
         }
-        val brandText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFC2410C.toInt()
+        val stampTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = stampTint
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 32f
+            textSize = 28f
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.08f
+        }
+        val outerStampRect = RectF(-76f, -30f, 76f, 30f)
+        val innerStampRect = RectF(-68f, -22f, 68f, 22f)
+        canvas.drawRoundRect(outerStampRect, 6f, 6f, stampBg)
+        canvas.drawRoundRect(outerStampRect, 6f, 6f, stampOuter)
+        canvas.drawRoundRect(innerStampRect, 4f, 4f, stampInner)
+        val stampFm = stampTextPaint.fontMetrics
+        val stampBaseline = -(stampFm.ascent + stampFm.descent) * 0.5f
+        canvas.drawText(stampLabel, 0f, stampBaseline, stampTextPaint)
+        canvas.restore()
+
+        y += 118f + 24f
+
+        // Optional compact venue photo inset cropped crisply inside RadiusControl-style rounded rect
+        if (loadedPhoto != null) {
+            val photoRect = RectF(contentLeft, y, contentRight, y + 300f)
+            val clipPath = android.graphics.Path().apply {
+                addRoundRect(photoRect, 12f, 12f, android.graphics.Path.Direction.CW)
+            }
+            canvas.save()
+            canvas.clipPath(clipPath)
+            val scale = maxOf(
+                photoRect.width() / loadedPhoto.width.toFloat(),
+                photoRect.height() / loadedPhoto.height.toFloat(),
+            )
+            val dstW = loadedPhoto.width * scale
+            val dstH = loadedPhoto.height * scale
+            val dstLeft = photoRect.centerX() - dstW * 0.5f
+            val dstTop = photoRect.centerY() - dstH * 0.5f
+            canvas.drawBitmap(
+                loadedPhoto,
+                null,
+                RectF(dstLeft, dstTop, dstLeft + dstW, dstTop + dstH),
+                Paint(Paint.FILTER_BITMAP_FLAG),
+            )
+            canvas.restore()
+            canvas.drawRoundRect(photoRect, 12f, 12f, borderPaint)
+            y += 328f
         }
 
-        var y = 500f
-        val mainCardBottom = y + 360f
-        canvas.drawRoundRect(RectF(48f, y, width - 48f, mainCardBottom), 36f, 36f, cardPaint)
-        canvas.drawText("正餐地点", 88f, y + 66f, brandText)
-        canvas.drawText(data.diningName.take(18), 88f, y + 132f, primaryText)
-        canvas.drawText(data.diningAddress.ifBlank { data.hubName }.take(26), 88f, y + 190f, bodyText)
+        // Dashed warm ledger box
+        val memberCountSafe = data.memberLines.size.coerceAtLeast(1)
+        val ledgerHeight = 354f + (if (hasAfter) 140f else 0f) + memberCountSafe * 48f
+        val ledgerRect = RectF(contentLeft, y, contentRight, y + ledgerHeight)
+        val ledgerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = canvasBgColor }
+        val ledgerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x551C1917
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+        }
+        canvas.drawRoundRect(ledgerRect, 12f, 12f, ledgerFill)
+        canvas.drawRoundRect(ledgerRect, 12f, 12f, ledgerBorder)
+
+        val lLeft = contentLeft + 30f
+        val lRight = contentRight - 30f
+        var ly = y + 28f
+
+        canvas.drawText("正餐地点", lLeft, ly + 22f, labelPaint)
+        canvas.drawText(data.diningName.take(18), lLeft, ly + 62f, valueBoldPaint)
+        ly += 68f
+
+        canvas.drawText(
+            data.diningAddress.ifBlank { "${data.city} · ${data.hubName}" }.take(28),
+            lLeft,
+            ly + 36f,
+            subtitlePaint,
+        )
+        ly += 54f
+
         val posterMeta = listOf(
             data.diningCostDisplay.takeIf { it.isNotBlank() && !it.contains("待定") },
             data.diningOpenTimeDisplay.takeIf { it.isNotBlank() && !it.contains("致电确认") },
-        ).filterNotNull().joinToString("  ｜  ")
-        if (posterMeta.isNotBlank()) {
-            canvas.drawText(posterMeta, 88f, y + 250f, bodyText)
+        ).filterNotNull().joinToString(" · ")
+        canvas.drawText(
+            posterMeta.ifBlank { "商圈汇合 · 人均以现场为准" }.take(32),
+            lLeft,
+            ly + 36f,
+            valuePaint,
+        )
+        val noteLine = when {
+            seatNote.isNotBlank() -> "座位备注：${seatNote.trim().take(24)}"
+            data.sameMallComplex -> "同栋直达，不用淋雨"
+            else -> "记得按时出发，祝聚餐愉快"
         }
-        if (seatNote.isNotBlank()) {
-            canvas.drawText("桌号备注：${seatNote.trim().take(24)}", 88f, y + 310f, brandText)
-        } else {
-            canvas.drawText(
-                if (data.sameMallComplex) "同栋不用淋雨 · 到店拍菜单更省心" else "记得按时出发 · 祝聚餐愉快",
-                88f,
-                y + 310f,
-                bodyText,
-            )
-        }
-        y = mainCardBottom + 36f
+        canvas.drawText(
+            noteLine,
+            lLeft,
+            ly + 82f,
+            if (seatNote.isNotBlank()) sectionTagPaint else subtitlePaint,
+        )
+        ly += 104f
 
-        if (!data.afterName.isNullOrBlank()) {
-            val afterBottom = y + 140f
-            canvas.drawRoundRect(RectF(48f, y, width - 48f, afterBottom), 32f, 32f, cardPaint)
-            canvas.drawText("饭后：${data.afterName.take(18)}", 88f, y + 66f, primaryText.apply { textSize = 38f })
-            val afterCost = data.afterCostDisplay?.takeIf { it.isNotBlank() && !it.contains("待定") }
-            if (afterCost != null) {
-                canvas.drawText(afterCost, 88f, y + 114f, bodyText)
-            }
-            primaryText.textSize = 46f
-            y = afterBottom + 36f
+        if (hasAfter) {
+            ly += 12f
+            canvas.drawLine(lLeft, ly, lRight, ly, dashedLinePaint)
+            ly += 24f
+            canvas.drawText("饭后续摊", lLeft, ly + 20f, labelPaint)
+            canvas.drawText(data.afterName.orEmpty().take(18), lLeft + 128f, ly + 20f, sectionTagPaint)
+            val afterMeta = listOfNotNull(
+                data.afterCostDisplay?.takeIf { it.isNotBlank() && !it.contains("待定") },
+                data.afterAddress?.takeIf { it.isNotBlank() },
+            ).joinToString(" · ").ifBlank { "正餐附近步行可达" }
+            canvas.drawText(afterMeta.take(28), lLeft, ly + 66f, subtitlePaint)
+            ly += 104f
         }
 
-        // Members commute section
-        val memberBottom = y + memberSectionHeight - 24f
-        canvas.drawRoundRect(RectF(48f, y, width - 48f, memberBottom), 32f, 32f, cardPaint)
-        canvas.drawText("大家怎么过来", 88f, y + 62f, brandText)
-        var lineY = y + 118f
+        ly += 14f
+        canvas.drawLine(lLeft, ly, lRight, ly, dashedLinePaint)
+        ly += 14f
+        canvas.drawText("同行成员清单", lLeft, ly + 30f, sectionTagPaint)
+        ly += 44f
         if (data.memberLines.isEmpty()) {
-            canvas.drawText("全员导航集合见", 88f, lineY, bodyText)
+            canvas.drawText("全员高德导航，准时集合", lLeft, ly + 32f, subtitlePaint)
         } else {
             data.memberLines.forEach { line ->
-                canvas.drawText(line.take(30), 88f, lineY, bodyText)
-                lineY += 56f
+                canvas.drawText("· ${line.take(30)}", lLeft, ly + 32f, subtitlePaint)
+                ly += 48f
             }
         }
 
-        // Footer
+        y = ledgerRect.bottom + 28f
+
+        // Perforated tear seam: semicircular notches matching backdrop + dashed rule + "凭单入席"
+        val seamCy = y + 28f
+        val notchRadius = 22f
+        val bgNotchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = canvasBgColor }
+        canvas.drawCircle(paperLeft, seamCy, notchRadius, bgNotchPaint)
+        canvas.drawCircle(paperRight, seamCy, notchRadius, bgNotchPaint)
+        canvas.drawArc(
+            RectF(paperLeft - notchRadius, seamCy - notchRadius, paperLeft + notchRadius, seamCy + notchRadius),
+            -90f,
+            180f,
+            false,
+            borderPaint,
+        )
+        canvas.drawArc(
+            RectF(paperRight - notchRadius, seamCy - notchRadius, paperRight + notchRadius, seamCy + notchRadius),
+            90f,
+            180f,
+            false,
+            borderPaint,
+        )
+        canvas.drawLine(
+            paperLeft + notchRadius + 16f,
+            seamCy,
+            paperRight - notchRadius - 16f,
+            seamCy,
+            dashedLinePaint,
+        )
+        val tearTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = mutedColor
+            textSize = 24f
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.14f
+        }
+        val tearTextRect = RectF(width * 0.5f - 84f, seamCy - 18f, width * 0.5f + 84f, seamCy + 18f)
+        canvas.drawRect(tearTextRect, paperPaint)
+        val tearFm = tearTextPaint.fontMetrics
+        canvas.drawText("凭单入席", width * 0.5f, seamCy - (tearFm.ascent + tearFm.descent) * 0.5f, tearTextPaint)
+        y += 56f
+
+        // Stub section: deterministic vector barcode + monospace order code + Chinese footer
+        y += 24f
+        val bars = computeReceiptBarcodeBars(resolvePosterBarcodeSeed(data.shareCode, data.sessionId))
+        val totalUnits = bars.sumOf { it.first }.coerceAtLeast(1)
+        val barcodeLeft = contentLeft + 24f
+        val barcodeWidth = contentWidth - 48f
+        val unitPx = barcodeWidth / totalUnits.toFloat()
+        val barPaint = Paint().apply { color = inkColor }
+        var cursor = 0
+        for ((units, isBar) in bars) {
+            val startX = barcodeLeft + cursor * unitPx
+            val endX = barcodeLeft + (cursor + units) * unitPx
+            if (isBar && endX > startX) {
+                canvas.drawRect(startX, y, endX, y + 92f, barPaint)
+            }
+            cursor += units
+        }
+        y += 92f + 16f
+
+        val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = mutedColor
+            typeface = Typeface.MONOSPACE
+            textSize = 26f
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.14f
+        }
+        canvas.drawText(orderNoText, width * 0.5f, y + 24f, captionPaint)
+        y += 32f + 22f
+
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF6B6560.toInt()
-            textSize = 28f
+            color = secondaryColor
+            textSize = 26f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("由 聚点 GatherPoint 生成 · 直接扫码导航赴约", width / 2f, height - 48f, footerPaint)
+        canvas.drawText("聚点 · 凭此邀请单准时赴约", width * 0.5f, y + 24f, footerPaint)
 
         val dir = File(context.filesDir, "posters").apply { mkdirs() }
         val file = File(dir, "party_${data.sessionId.take(16)}.png")
@@ -1398,8 +1776,9 @@ private fun EscortVenuePreviewMap(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(RadiusControl))
                 .background(BgSubtle)
+                .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl))
                 .clickable(onClick = onQuickNavigate),
             contentAlignment = Alignment.Center,
         ) {
@@ -1408,7 +1787,7 @@ private fun EscortVenuePreviewMap(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.LocationOff,
+                    imageVector = Icons.Outlined.LocationOff,
                     contentDescription = null,
                     tint = TextMuted,
                     modifier = Modifier.size(28.dp),
@@ -1527,8 +1906,9 @@ private fun EscortVenuePreviewMap(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(BgSubtle),
+            .clip(RoundedCornerShape(RadiusControl))
+            .background(BgSubtle)
+            .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl)),
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -1549,28 +1929,29 @@ private fun EscortVenuePreviewMap(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(8.dp)
-                .defaultMinSize(minHeight = 48.dp)
-                .shadow(elevation = 3.dp, shape = RoundedCornerShape(999.dp))
-                .clip(RoundedCornerShape(999.dp))
+                .defaultMinSize(minHeight = 40.dp)
+                .clip(RoundedCornerShape(RadiusControl))
                 .clickable(onClick = onQuickNavigate),
-            shape = RoundedCornerShape(999.dp),
+            shape = RoundedCornerShape(RadiusControl),
             color = BgSurface.copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, BorderHairline),
+            shadowElevation = 0.dp,
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Navigation,
+                    imageVector = Icons.Outlined.Navigation,
                     contentDescription = "高德导航",
-                    tint = BrandPrimary,
+                    tint = InkPrimary,
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
                     text = "导航",
                     style = MaterialTheme.typography.labelMedium,
-                    color = BrandPrimary,
+                    color = InkPrimary,
                 )
             }
         }
@@ -1656,11 +2037,12 @@ private fun EscortQuickActionTile(
     Surface(
         modifier = modifier
             .defaultMinSize(minHeight = 64.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(RadiusCard))
             .clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(RadiusCard),
         color = BgSurface,
-        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, BorderHairline),
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
@@ -1670,7 +2052,7 @@ private fun EscortQuickActionTile(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (enabled) BrandPrimary else TextMuted,
+                tint = if (enabled) InkPrimary else TextMuted,
                 modifier = Modifier.size(20.dp),
             )
             Text(

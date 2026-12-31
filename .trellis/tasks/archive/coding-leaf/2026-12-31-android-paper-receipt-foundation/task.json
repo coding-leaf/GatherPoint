@@ -1,0 +1,14 @@
+{
+  "slug": "android-paper-receipt-foundation",
+  "dirName": "2026-12-31-android-paper-receipt-foundation",
+  "title": "android-paper-receipt-foundation",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-30T18:40:09.479Z",
+  "instanceId": "tsk_510d79d48c4b91ac",
+  "baseCommit": "3c179082cf2a1d9196e5cba95fb544236f319e2b",
+  "approvedGovernancePaths": [],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-30T19:36:46.268Z",
+  "archivedAt": "2026-12-31T00:39:33.275Z"
+}

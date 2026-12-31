@@ -70,9 +70,9 @@ export function getTaskInstanceId(task) {
     return `legacy:${toPosix(task.relDir)}:${task.record.createdAt}`;
 }
 /**
- * Samples the bound planning task and its valid `plan.md` SHA-256 at the start of a new user turn.
- * Deduplicates by `lastUserInputHash` so subagent wakeups replaying the previous user input or
- * repeated identical prompts do not refresh the snapshot mid-turn.
+ * Samples the bound planning task and its valid `plan.md` SHA-256 at the start of an eligible
+ * human turn (`invocationNum === 0`). Does not deduplicate identical user prompts so repeated
+ * short confirmations (e.g. "ok", "继续") always refresh the snapshot.
  */
 export function recordHumanTurnPlanSnapshot(repoRoot, sessionId, rawUserInput, activeTask) {
     const trimmedInput = rawUserInput.trim();
@@ -81,12 +81,7 @@ export function recordHumanTurnPlanSnapshot(repoRoot, sessionId, rawUserInput, a
     const sid = sanitizeSessionId(sessionId);
     if (sid === "default")
         return false;
-    const inputHash = computeNormalizedTextSha256(trimmedInput);
     const sess = readSessionState(repoRoot, sid);
-    if (sess.lastUserInputHash === inputHash) {
-        return false;
-    }
-    sess.lastUserInputHash = inputHash;
     if (activeTask && activeTask.record.status === "planning") {
         const planSha256 = computePlanFileDigest(activeTask.absDir);
         sess.turnPlanSnapshot = planSha256

@@ -15,6 +15,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -42,32 +43,31 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBackIosNew
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.Casino
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LocalParking
-import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Restaurant
-import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Umbrella
-import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.outlined.ArrowBackIosNew
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Casino
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LocalParking
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Umbrella
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -132,6 +132,7 @@ import com.gatherpoint.mvp.core.network.TravelNearbyRequest
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.CommuteFairnessChart
@@ -139,10 +140,16 @@ import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
 import com.gatherpoint.mvp.core.ui.GpSheetActionBar
 import com.gatherpoint.mvp.core.ui.GpSheetHeader
+import com.gatherpoint.mvp.core.ui.HeroActionButton
+import com.gatherpoint.mvp.core.ui.InkPrimary
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusSheet
+import com.gatherpoint.mvp.core.ui.RadiusTag
+import com.gatherpoint.mvp.core.ui.ReceiptDashedDivider
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
@@ -150,6 +157,7 @@ import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmOutlineVariant
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.monoTabularNums
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.di.AppContainer
 import kotlinx.coroutines.launch
@@ -465,12 +473,13 @@ internal fun PartyMapAndPlanStage(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Surface(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 color = BgSurface.copy(alpha = 0.96f),
-                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, BorderHairline),
+                shadowElevation = 1.dp,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(RadiusControl))
                     .clickable(onClick = onBackToLobby),
             ) {
                 Row(
@@ -479,7 +488,7 @@ internal fun PartyMapAndPlanStage(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ArrowBackIosNew,
+                        imageVector = Icons.Outlined.ArrowBackIosNew,
                         contentDescription = "返回聚会名单",
                         tint = TextPrimary,
                         modifier = Modifier.size(16.dp),
@@ -497,12 +506,13 @@ internal fun PartyMapAndPlanStage(
             }
 
             Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = TextPrimary,
-                shadowElevation = 4.dp,
+                shape = RoundedCornerShape(RadiusControl),
+                color = InkPrimary,
+                border = BorderStroke(1.dp, InkPrimary),
+                shadowElevation = 1.dp,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(RadiusControl))
                     .clickable {
                         val copyText = buildFactualWeChatComparisonText(
                             title = sessionSummary?.title ?: "小聚方案",
@@ -519,7 +529,7 @@ internal fun PartyMapAndPlanStage(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
+                        imageVector = Icons.Outlined.ContentCopy,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(16.dp),
@@ -536,9 +546,10 @@ internal fun PartyMapAndPlanStage(
         // Clicked member commute bubble floating right under top bar
         clickedMemberTooltip?.let { commute ->
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 color = BgSurface,
-                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, BorderHairline),
+                shadowElevation = 1.dp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 66.dp, start = 16.dp, end = 16.dp)
@@ -564,9 +575,10 @@ internal fun PartyMapAndPlanStage(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(animatedSheetHeight),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
             color = BgCanvas,
-            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, InkPrimary),
+            shadowElevation = 2.dp,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Drag handle & tap-to-cycle stop
@@ -594,9 +606,9 @@ internal fun PartyMapAndPlanStage(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(40.dp)
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .width(36.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(1.dp))
                             .background(GatherPointThemeTokens.extendedColors.grabber),
                     )
                 }
@@ -605,12 +617,13 @@ internal fun PartyMapAndPlanStage(
                 if (plansBundle.isStale) {
                     Surface(
                         color = GatherPointThemeTokens.extendedColors.warnBg,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(RadiusControl),
+                        border = BorderStroke(1.dp, GatherPointThemeTokens.extendedColors.warnFg.copy(alpha = 0.25f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                             .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable(enabled = !isRecalculating, onClick = onRecalculate),
                     ) {
                         Row(
@@ -619,7 +632,7 @@ internal fun PartyMapAndPlanStage(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.Refresh,
+                                Icons.Outlined.Refresh,
                                 contentDescription = null,
                                 tint = GatherPointThemeTokens.extendedColors.warnFg,
                                 modifier = Modifier.size(18.dp),
@@ -636,7 +649,8 @@ internal fun PartyMapAndPlanStage(
                 if (showAiFallback) {
                     Surface(
                         color = BgSubtle,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(RadiusControl),
+                        border = BorderStroke(1.dp, BorderHairline),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -661,17 +675,25 @@ internal fun PartyMapAndPlanStage(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .background(BgSubtle, RoundedCornerShape(999.dp))
-                            .padding(4.dp),
+                            .background(BgSubtle, RoundedCornerShape(RadiusControl))
+                            .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl))
+                            .padding(3.dp),
                     ) {
                         PlanSortMode.entries.forEach { mode ->
                             val selected = sortMode == mode
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .defaultMinSize(minHeight = 42.dp)
+                                    .clip(RoundedCornerShape(RadiusTag))
                                     .background(if (selected) BgSurface else Color.Transparent)
+                                    .let { base ->
+                                        if (selected) {
+                                            base.border(1.dp, BorderHairline, RoundedCornerShape(RadiusTag))
+                                        } else {
+                                            base
+                                        }
+                                    }
                                     .clickable { sortMode = mode },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -685,16 +707,17 @@ internal fun PartyMapAndPlanStage(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = BrandTint,
+                        shape = RoundedCornerShape(RadiusControl),
+                        color = BgSurface,
+                        border = BorderStroke(1.dp, BorderHairline),
                         modifier = Modifier
                             .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable(onClick = onOpenDecisionWheel),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.Casino,
+                                imageVector = Icons.Outlined.Casino,
                                 contentDescription = "盲盒帮我抽一家",
                                 tint = BrandPrimary,
                                 modifier = Modifier.size(22.dp),
@@ -705,17 +728,17 @@ internal fun PartyMapAndPlanStage(
                     val activeFilterCount = filterState.activeCount
                     Box(modifier = Modifier.size(48.dp)) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (activeFilterCount > 0) BrandTint else BgSubtle,
-                            border = if (activeFilterCount > 0) BorderStroke(1.dp, BrandPrimary) else null,
+                            shape = RoundedCornerShape(RadiusControl),
+                            color = if (activeFilterCount > 0) BrandTint else BgSurface,
+                            border = BorderStroke(1.dp, if (activeFilterCount > 0) BrandPrimary else BorderHairline),
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(RadiusControl))
                                 .clickable { showFilterSheet = true },
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Tune,
+                                    imageVector = Icons.Outlined.Tune,
                                     contentDescription = if (activeFilterCount > 0) "筛选（已启用${activeFilterCount}项）" else "筛选方案",
                                     tint = if (activeFilterCount > 0) BrandPrimary else TextSecondary,
                                     modifier = Modifier.size(22.dp),
@@ -728,13 +751,13 @@ internal fun PartyMapAndPlanStage(
                                     .align(Alignment.TopEnd)
                                     .padding(top = 2.dp, end = 2.dp)
                                     .size(18.dp)
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(RadiusTag))
                                     .background(BrandPrimary),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = "$activeFilterCount",
-                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                    style = MaterialTheme.typography.labelSmall.monoTabularNums(),
                                     color = Color.White,
                                 )
                             }
@@ -872,7 +895,7 @@ private fun PlanFilterBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         dragHandle = { BottomSheetDefaults.DragHandle(color = WarmOutlineVariant) },
         modifier = Modifier.statusBarsPadding(),
     ) {
@@ -893,8 +916,9 @@ private fun PlanFilterBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     color = BgSubtle,
+                    border = BorderStroke(1.dp, BorderHairline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 56.dp),
@@ -912,7 +936,7 @@ private fun PlanFilterBottomSheet(
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Umbrella,
+                                imageVector = Icons.Outlined.Umbrella,
                                 contentDescription = null,
                                 tint = BrandPrimary,
                                 modifier = Modifier.size(20.dp),
@@ -1085,14 +1109,14 @@ private fun CompactPlanCard(
                             WarmPill(
                                 text = "同栋不用淋雨",
                                 tone = WarmPillTone.Safe,
-                                leadingIcon = Icons.Rounded.Umbrella,
+                                leadingIcon = Icons.Outlined.Umbrella,
                             )
                         }
                         validDiningRating(plan)?.let { rating ->
                             WarmPill(
                                 text = String.format(java.util.Locale.US, "%.1f", rating),
                                 tone = WarmPillTone.Warn,
-                                leadingIcon = Icons.Rounded.Star,
+                                leadingIcon = Icons.Outlined.Star,
                             )
                         }
                     }
@@ -1125,7 +1149,7 @@ private fun CompactPlanCard(
                 SecondaryActionButton(
                     text = if (plan.diningSwapRemaining > 0) "换一家（${plan.diningSwapRemaining}）" else "暂无备选",
                     enabled = !isSwapping && plan.diningSwapRemaining > 0,
-                    leadingIcon = Icons.Rounded.SwapHoriz,
+                    leadingIcon = Icons.Outlined.SwapHoriz,
                     onClick = {
                         onSelect()
                         onSwap()
@@ -1150,12 +1174,12 @@ internal fun PoiThumbnail56(
 ) {
     val photoUrl = poi.photoUrls.firstOrNull()?.takeIf { it.isNotBlank() }
     val fallbackIcon = if (poi.categoryGroup == CategoryGroup.DINING) {
-        Icons.Rounded.Restaurant
+        Icons.Outlined.Restaurant
     } else {
-        Icons.Rounded.SportsEsports
+        Icons.Outlined.SportsEsports
     }
     if (photoUrl == null) {
-        MissingPhotoPlaceholder(modifier = modifier, icon = fallbackIcon, size = 56.dp, cornerRadius = 12.dp)
+        MissingPhotoPlaceholder(modifier = modifier, icon = fallbackIcon, size = 56.dp, cornerRadius = RadiusControl)
     } else {
         SubcomposeAsyncImage(
             model = photoUrl,
@@ -1163,9 +1187,10 @@ internal fun PoiThumbnail56(
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .size(56.dp)
-                .clip(RoundedCornerShape(12.dp)),
-            loading = { MissingPhotoPlaceholder(icon = fallbackIcon, size = 56.dp, cornerRadius = 12.dp) },
-            error = { MissingPhotoPlaceholder(icon = fallbackIcon, size = 56.dp, cornerRadius = 12.dp) },
+                .clip(RoundedCornerShape(RadiusControl))
+                .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl)),
+            loading = { MissingPhotoPlaceholder(icon = fallbackIcon, size = 56.dp, cornerRadius = RadiusControl) },
+            error = { MissingPhotoPlaceholder(icon = fallbackIcon, size = 56.dp, cornerRadius = RadiusControl) },
         )
     }
 }
@@ -1199,7 +1224,7 @@ private fun PlanDetailBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         modifier = Modifier.statusBarsPadding(),
     ) {
         Column(
@@ -1221,20 +1246,22 @@ private fun PlanDetailBottomSheet(
                             modifier = Modifier
                                 .width(220.dp)
                                 .height(132.dp)
-                                .clip(RoundedCornerShape(14.dp)),
+                                .clip(RoundedCornerShape(RadiusControl))
+                                .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl)),
                             error = {
                                 Box(
                                     modifier = Modifier
                                         .width(220.dp)
                                         .height(132.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(BrandTint),
+                                        .clip(RoundedCornerShape(RadiusControl))
+                                        .background(BgSubtle)
+                                        .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl)),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Restaurant,
+                                        imageVector = Icons.Outlined.Restaurant,
                                         contentDescription = null,
-                                        tint = BrandPrimary,
+                                        tint = TextSecondary,
                                         modifier = Modifier.size(36.dp),
                                     )
                                 }
@@ -1247,14 +1274,15 @@ private fun PlanDetailBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(112.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(BrandTint),
+                        .clip(RoundedCornerShape(RadiusControl))
+                        .background(BgSubtle)
+                        .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Restaurant,
+                        imageVector = Icons.Outlined.Restaurant,
                         contentDescription = null,
-                        tint = BrandPrimary,
+                        tint = TextSecondary,
                         modifier = Modifier.size(44.dp),
                     )
                 }
@@ -1279,13 +1307,13 @@ private fun PlanDetailBottomSheet(
                         WarmPill(text = realOpenTime, tone = WarmPillTone.Subtle)
                     }
                     validDiningRating(plan)?.let {
-                        WarmPill(text = String.format(java.util.Locale.US, "%.1f★", it), tone = WarmPillTone.Warn, leadingIcon = Icons.Rounded.Star)
+                        WarmPill(text = String.format(java.util.Locale.US, "%.1f★", it), tone = WarmPillTone.Warn, leadingIcon = Icons.Outlined.Star)
                     }
                 }
                 if (!plan.diningPoi.tel.isNullOrBlank()) {
                     SecondaryActionButton(
                         text = "致电商家 ${plan.diningPoi.tel}",
-                        leadingIcon = Icons.Rounded.Call,
+                        leadingIcon = Icons.Outlined.Call,
                         onClick = {
                             runCatching {
                                 val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${plan.diningPoi.tel}"))
@@ -1305,13 +1333,13 @@ private fun PlanDetailBottomSheet(
             ) {
                 val isWish = diningPref == "WISHLIST"
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     color = if (isWish) BrandTint else BgSubtle,
-                    border = if (isWish) BorderStroke(1.5.dp, BrandPrimary) else null,
+                    border = BorderStroke(if (isWish) 1.5.dp else 1.dp, if (isWish) BrandPrimary else BorderHairline),
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(RadiusControl))
                         .clickable {
                             onTogglePreference(plan.diningPoi, "WISHLIST")
                         },
@@ -1322,7 +1350,7 @@ private fun PlanDetailBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = if (isWish) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            imageVector = if (isWish) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
                             contentDescription = null,
                             tint = if (isWish) BrandPrimary else TextPrimary,
                             modifier = Modifier.size(16.dp),
@@ -1339,13 +1367,13 @@ private fun PlanDetailBottomSheet(
 
                 val isFav = diningPref == "WHITELIST"
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     color = if (isFav) ext.safeBg else BgSubtle,
-                    border = if (isFav) BorderStroke(1.5.dp, ext.safeFg) else null,
+                    border = BorderStroke(if (isFav) 1.5.dp else 1.dp, if (isFav) ext.safeFg else BorderHairline),
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(RadiusControl))
                         .clickable {
                             onTogglePreference(plan.diningPoi, "WHITELIST")
                         },
@@ -1356,7 +1384,7 @@ private fun PlanDetailBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            imageVector = if (isFav) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = null,
                             tint = if (isFav) ext.safeFg else TextPrimary,
                             modifier = Modifier.size(16.dp),
@@ -1373,13 +1401,13 @@ private fun PlanDetailBottomSheet(
 
                 val isBlack = diningPref == "BLACKLIST"
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     color = if (isBlack) ext.dangerBg else BgSubtle,
-                    border = if (isBlack) BorderStroke(1.5.dp, ext.dangerFg) else null,
+                    border = BorderStroke(if (isBlack) 1.5.dp else 1.dp, if (isBlack) ext.dangerFg else BorderHairline),
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(RadiusControl))
                         .clickable {
                             onTogglePreference(plan.diningPoi, "BLACKLIST")
                         },
@@ -1390,7 +1418,7 @@ private fun PlanDetailBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Block,
+                            imageVector = Icons.Outlined.Block,
                             contentDescription = null,
                             tint = if (isBlack) ext.dangerFg else TextPrimary,
                             modifier = Modifier.size(16.dp),
@@ -1430,7 +1458,7 @@ private fun PlanDetailBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.DirectionsCar,
+                                Icons.Outlined.DirectionsCar,
                                 contentDescription = null,
                                 tint = GatherPointThemeTokens.extendedColors.safeFg,
                             )
@@ -1475,7 +1503,7 @@ private fun PlanDetailBottomSheet(
                         SecondaryActionButton(
                             text = if (plan.afterSwapRemaining > 0) "换一家去处（${plan.afterSwapRemaining}）" else "暂无更多去处",
                             enabled = !isSwapping && plan.afterSwapRemaining > 0,
-                            leadingIcon = Icons.Rounded.SwapHoriz,
+                            leadingIcon = Icons.Outlined.SwapHoriz,
                             onClick = onSwapAfter,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -1492,7 +1520,7 @@ private fun PlanDetailBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.LocalParking, contentDescription = null, tint = BrandPrimary)
+                            Icon(Icons.Outlined.LocalParking, contentDescription = null, tint = InkPrimary)
                             Text("附近停车场", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                         }
                         SecondaryActionButton(
@@ -1562,7 +1590,7 @@ private fun PlanDetailBottomSheet(
                 }
             }
 
-            HorizontalDivider(color = BgSubtle)
+            ReceiptDashedDivider()
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1570,7 +1598,7 @@ private fun PlanDetailBottomSheet(
             ) {
                 SecondaryActionButton(
                     text = "高德导航",
-                    leadingIcon = Icons.Rounded.Navigation,
+                    leadingIcon = Icons.Outlined.Navigation,
                     onClick = {
                         NativeHelpers.openAmapNavigation(
                             context,
@@ -1582,8 +1610,8 @@ private fun PlanDetailBottomSheet(
                     },
                     modifier = Modifier.weight(1f),
                 )
-                PrimaryActionButton(
-                    text = if (isConfirming) "确定中…" else "确定方案",
+                HeroActionButton(
+                    text = if (isConfirming) "确定中…" else "确定这套方案",
                     enabled = !isConfirming,
                     onClick = onConfirm,
                     modifier = Modifier.weight(1.2f),
@@ -1605,9 +1633,9 @@ private fun PlanDecisionChecklistCard(plan: RecommendationPlan) {
         )
         items.forEach { item ->
             val (icon, tint) = when (item.tone) {
-                ChecklistTone.POSITIVE -> Icons.Rounded.CheckCircle to ext.safeFg
-                ChecklistTone.CAUTION -> Icons.Rounded.WarningAmber to ext.warnFg
-                ChecklistTone.NEUTRAL -> Icons.Rounded.Info to TextSecondary
+                ChecklistTone.POSITIVE -> Icons.Outlined.CheckCircle to ext.safeFg
+                ChecklistTone.CAUTION -> Icons.Outlined.WarningAmber to ext.warnFg
+                ChecklistTone.NEUTRAL -> Icons.Outlined.Info to TextSecondary
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),

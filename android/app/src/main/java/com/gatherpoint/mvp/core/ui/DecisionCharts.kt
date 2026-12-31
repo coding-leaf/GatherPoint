@@ -1,5 +1,6 @@
 package com.gatherpoint.mvp.core.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -163,12 +164,13 @@ fun WeightedScoreStackedBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(14.dp)
-                .clip(RoundedCornerShape(999.dp)),
+                .clip(RoundedCornerShape(RadiusTag)),
         ) {
+            val tagRadius = RadiusTag.toPx()
             drawRoundRect(
                 color = BgSubtle,
                 size = size,
-                cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                cornerRadius = CornerRadius(tagRadius, tagRadius),
             )
             val totalScale = 100f
             var cursorX = 0f
@@ -271,7 +273,8 @@ fun CommuteFairnessChart(
 
                 Surface(
                     color = if (isBottleneck) BrandTint.copy(alpha = 0.65f) else BgSubtle,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(RadiusCard),
+                    border = BorderStroke(1.dp, BorderHairline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -322,7 +325,8 @@ fun CommuteFairnessChart(
                                 .fillMaxWidth()
                                 .height(10.dp),
                         ) {
-                            val trackCorner = CornerRadius(size.height / 2f, size.height / 2f)
+                            val tagRadius = RadiusTag.toPx()
+                            val trackCorner = CornerRadius(tagRadius, tagRadius)
                             drawRoundRect(
                                 color = Color.White.copy(alpha = 0.85f),
                                 size = size,

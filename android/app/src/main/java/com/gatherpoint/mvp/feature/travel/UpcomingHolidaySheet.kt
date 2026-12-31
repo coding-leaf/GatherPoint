@@ -1,5 +1,6 @@
 package com.gatherpoint.mvp.feature.travel
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,9 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,15 +32,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.gatherpoint.mvp.core.network.UpcomingWindowItem
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSurface
-import com.gatherpoint.mvp.core.ui.BrandPrimary
-import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.BorderHairline
+import com.gatherpoint.mvp.core.ui.BorderTintedSubtle
 import com.gatherpoint.mvp.core.ui.GpSheetHeader
+import com.gatherpoint.mvp.core.ui.InkPrimary
+import com.gatherpoint.mvp.core.ui.RadiusCard
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusSheet
+import com.gatherpoint.mvp.core.ui.RadiusTag
 import com.gatherpoint.mvp.core.ui.SafeBg
 import com.gatherpoint.mvp.core.ui.SafeFg
 import com.gatherpoint.mvp.core.ui.TextMuted
@@ -67,7 +74,7 @@ internal fun UpcomingHolidaySheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgCanvas,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         modifier = Modifier.statusBarsPadding(),
     ) {
         Column(
@@ -88,7 +95,10 @@ internal fun UpcomingHolidaySheet(
             if (windows.isEmpty()) {
                 Surface(
                     color = BgSurface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(RadiusCard),
+                    border = BorderStroke(1.dp, BorderHairline),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -97,7 +107,7 @@ internal fun UpcomingHolidaySheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CalendarMonth,
+                            imageVector = Icons.Outlined.CalendarMonth,
                             contentDescription = null,
                             tint = TextMuted,
                         )
@@ -147,7 +157,10 @@ private fun UpcomingWindowRow(
 
     Surface(
         color = if (isMakeup) WarnBg else BgSurface,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(RadiusCard),
+        border = BorderStroke(1.dp, if (isMakeup) BorderTintedSubtle else BorderHairline),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -172,8 +185,14 @@ private fun UpcomingWindowRow(
                         color = if (isMakeup) WarnFg else TextPrimary,
                     )
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(RadiusTag),
                         color = if (isMakeup) BgSurface.copy(alpha = 0.72f) else SafeBg,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isMakeup) WarnFg.copy(alpha = 0.25f) else SafeFg.copy(alpha = 0.25f),
+                        ),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
                     ) {
                         Text(
                             text = dayHint,
@@ -189,7 +208,7 @@ private fun UpcomingWindowRow(
                 ) {
                     if (isMakeup) {
                         Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
+                            imageVector = Icons.Outlined.WarningAmber,
                             contentDescription = null,
                             tint = WarnFg,
                             modifier = Modifier.size(14.dp),
@@ -204,12 +223,15 @@ private fun UpcomingWindowRow(
             }
 
             if (item.isHoliday) {
+                val actionShape = RoundedCornerShape(RadiusControl)
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = BrandTint,
+                    shape = actionShape,
+                    color = InkPrimary,
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(actionShape)
                         .clickable(role = Role.Button, onClick = onPlanClick),
                 ) {
                     Row(
@@ -218,15 +240,15 @@ private fun UpcomingWindowRow(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Groups,
+                            imageVector = Icons.Outlined.Groups,
                             contentDescription = null,
-                            tint = BrandPrimary,
+                            tint = Color.White,
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
                             text = "约这天局",
                             style = MaterialTheme.typography.labelLarge,
-                            color = BrandPrimary,
+                            color = Color.White,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }

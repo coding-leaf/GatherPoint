@@ -2,7 +2,9 @@ package com.gatherpoint.mvp.feature.party
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,10 +25,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +53,7 @@ import com.gatherpoint.mvp.core.network.TimeSlot
 import com.gatherpoint.mvp.core.network.UpdateSessionRequest
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
@@ -59,6 +62,8 @@ import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
 import com.gatherpoint.mvp.core.ui.GpSheetActionBar
 import com.gatherpoint.mvp.core.ui.GpSheetHeader
 import com.gatherpoint.mvp.core.ui.PorcelainCard
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusSheet
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
@@ -155,6 +160,7 @@ internal fun PartyEditSessionSheet(
         onDismissRequest = { if (!isSaving) onDismiss() },
         sheetState = sheetState,
         containerColor = BgCanvas,
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         modifier = Modifier.statusBarsPadding(),
     ) {
         Column(
@@ -193,12 +199,13 @@ internal fun PartyEditSessionSheet(
                                 color = TextPrimary,
                             )
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(RadiusControl),
                                 color = BgSubtle,
+                                border = BorderStroke(1.dp, BorderHairline),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 42.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(RadiusControl))
                                     .clickable { showCityPicker = true },
                             ) {
                                 Row(
@@ -213,7 +220,7 @@ internal fun PartyEditSessionSheet(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.LocationOn,
+                                            imageVector = Icons.Outlined.LocationOn,
                                             contentDescription = null,
                                             tint = BrandPrimary,
                                             modifier = Modifier.size(18.dp),
@@ -234,7 +241,7 @@ internal fun PartyEditSessionSheet(
                                             color = BrandPrimary,
                                         )
                                         Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
+                                            imageVector = Icons.Outlined.ChevronRight,
                                             contentDescription = null,
                                             tint = BrandPrimary,
                                             modifier = Modifier.size(18.dp),
@@ -248,14 +255,19 @@ internal fun PartyEditSessionSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(RadiusControl))
                                     .background(GatherPointThemeTokens.extendedColors.warnBg)
+                                    .border(
+                                        width = 1.dp,
+                                        color = GatherPointThemeTokens.extendedColors.warnFg.copy(alpha = 0.25f),
+                                        shape = RoundedCornerShape(RadiusControl),
+                                    )
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
+                                    imageVector = Icons.Outlined.WarningAmber,
                                     contentDescription = null,
                                     tint = GatherPointThemeTokens.extendedColors.warnFg,
                                     modifier = Modifier.size(16.dp),
@@ -275,12 +287,13 @@ internal fun PartyEditSessionSheet(
                                 color = TextPrimary,
                             )
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(RadiusControl),
                                 color = BgSubtle,
+                                border = BorderStroke(1.dp, BorderHairline),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 42.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(RadiusControl))
                                     .clickable(onClick = ::openDateTimePickers),
                             ) {
                                 Row(
@@ -296,7 +309,7 @@ internal fun PartyEditSessionSheet(
                                         modifier = Modifier.weight(1f),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Schedule,
+                                            imageVector = Icons.Outlined.Schedule,
                                             contentDescription = null,
                                             tint = BrandPrimary,
                                             modifier = Modifier.size(18.dp),

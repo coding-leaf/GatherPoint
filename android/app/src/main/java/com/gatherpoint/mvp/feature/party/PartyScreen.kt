@@ -12,6 +12,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -38,24 +39,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Casino
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Casino
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -140,6 +140,7 @@ import com.gatherpoint.mvp.core.network.TravelMode
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.CityPickerSheet
@@ -147,9 +148,12 @@ import com.gatherpoint.mvp.core.ui.DEFAULT_ORGANIZER_NICKNAME
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
 import com.gatherpoint.mvp.core.ui.GpInputField
+import com.gatherpoint.mvp.core.ui.GpMemberTag
 import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
 import com.gatherpoint.mvp.core.ui.GpSheetActionBar
 import com.gatherpoint.mvp.core.ui.GpSheetHeader
+import com.gatherpoint.mvp.core.ui.HeroAccent
+import com.gatherpoint.mvp.core.ui.HeroActionButton
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.OrganizerAutoJoinResult
 import com.gatherpoint.mvp.core.ui.OrganizerProfile
@@ -157,6 +161,16 @@ import com.gatherpoint.mvp.core.ui.OrganizerProfileStore
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
 import com.gatherpoint.mvp.core.ui.QuickPlacesStore
+import com.gatherpoint.mvp.core.ui.RadiusCard
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusDialog
+import com.gatherpoint.mvp.core.ui.RadiusSheet
+import com.gatherpoint.mvp.core.ui.RadiusTag
+import com.gatherpoint.mvp.core.ui.ReceiptCard
+import com.gatherpoint.mvp.core.ui.ReceiptDashedDivider
+import com.gatherpoint.mvp.core.ui.ReceiptLedgerBox
+import com.gatherpoint.mvp.core.ui.ReceiptLedgerRow
+import com.gatherpoint.mvp.core.ui.ReceiptStampBadge
 import com.gatherpoint.mvp.core.ui.SavedQuickPlace
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
@@ -167,6 +181,7 @@ import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.WarmStone
 import com.gatherpoint.mvp.core.ui.isOrganizerInParticipants
+import com.gatherpoint.mvp.core.ui.monoTabularNums
 import com.gatherpoint.mvp.core.ui.resolveOrganizerOriginForCity
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.core.ui.toDraftParticipantItem
@@ -1603,8 +1618,9 @@ fun PartyScreen(
         val qrBitmap = remember(joinUrl) { NativeHelpers.generateQrBitmap(joinUrl, 512) }
         Dialog(onDismissRequest = { showQrModal = false }) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(RadiusDialog),
                 color = BgSurface,
+                border = BorderStroke(1.dp, BorderHairline),
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -1628,15 +1644,17 @@ fun PartyScreen(
                             contentDescription = "聚会填表二维码",
                             modifier = Modifier
                                 .size(220.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(RadiusControl))
                                 .background(Color.White)
+                                .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl))
                                 .padding(8.dp),
                         )
                     } else {
                         Box(
                             modifier = Modifier
                                 .size(220.dp)
-                                .background(BgSubtle, RoundedCornerShape(12.dp)),
+                                .background(BgSubtle, RoundedCornerShape(RadiusControl))
+                                .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text("暂无法生成二维码", color = TextSecondary)
@@ -1707,12 +1725,13 @@ private fun PartyTopSwitcherBar(
     ) {
         Box(modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)) {
             Surface(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 color = BgSurface,
-                shadowElevation = 2.dp,
+                border = BorderStroke(1.dp, BorderHairline),
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 40.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(RadiusControl))
                     .clickable { onToggleMenu(true) },
             ) {
                 Row(
@@ -1721,7 +1740,7 @@ private fun PartyTopSwitcherBar(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Group,
+                        imageVector = Icons.Outlined.Group,
                         contentDescription = null,
                         tint = BrandPrimary,
                         modifier = Modifier.size(18.dp),
@@ -1735,7 +1754,7 @@ private fun PartyTopSwitcherBar(
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
                         contentDescription = "切换聚会",
                         tint = TextSecondary,
                         modifier = Modifier.size(20.dp),
@@ -1754,7 +1773,7 @@ private fun PartyTopSwitcherBar(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = BrandPrimary)
+                            Icon(Icons.Outlined.Add, contentDescription = null, tint = BrandPrimary)
                             Text("新建聚会", color = BrandPrimary, fontWeight = FontWeight.SemiBold)
                         }
                     },
@@ -1792,11 +1811,13 @@ private fun PartyTopSwitcherBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 color = BrandTint,
+                border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.28f)),
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 40.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(RadiusControl))
                     .clickable(onClick = onOpenDecisionWheel),
             ) {
                 Row(
@@ -1805,7 +1826,7 @@ private fun PartyTopSwitcherBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Casino,
+                        imageVector = Icons.Outlined.Casino,
                         contentDescription = null,
                         tint = BrandPrimary,
                         modifier = Modifier.size(16.dp),
@@ -1826,7 +1847,7 @@ private fun PartyTopSwitcherBar(
                     modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Refresh,
+                        imageVector = Icons.Outlined.Refresh,
                         contentDescription = "刷新",
                         tint = TextSecondary,
                     )
@@ -1928,16 +1949,16 @@ private fun CreateSessionLobbyContent(
                 PARTY_QUICK_TEMPLATES.forEach { tpl ->
                     val isSelected = title == tpl.title && timeSlot == tpl.timeSlot && mode == tpl.mode
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(RadiusCard),
                         color = if (isSelected) BrandTint else BgSurface,
                         border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isSelected) BrandPrimary else Color(0xFFE5DFD5),
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) BrandPrimary else BorderHairline,
                         ),
                         modifier = Modifier
                             .width(152.dp)
                             .defaultMinSize(minHeight = 84.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(RadiusCard))
                             .clickable {
                                 onTitleChange(tpl.title)
                                 onPresetSelect(tpl.presetTimeIndex)
@@ -1990,8 +2011,9 @@ private fun CreateSessionLobbyContent(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(BgSurface),
+                        .clip(RoundedCornerShape(RadiusControl))
+                        .background(BgSurface)
+                        .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl)),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isParsingImage) {
@@ -2002,7 +2024,7 @@ private fun CreateSessionLobbyContent(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.Image,
+                            imageVector = Icons.Outlined.Image,
                             contentDescription = null,
                             tint = BrandPrimary,
                         )
@@ -2040,12 +2062,13 @@ private fun CreateSessionLobbyContent(
                         color = TextPrimary,
                     )
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(RadiusControl),
                         color = BgSubtle,
+                        border = BorderStroke(1.dp, BorderHairline),
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 42.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable { showCityPicker = true },
                     ) {
                         Row(
@@ -2060,7 +2083,7 @@ private fun CreateSessionLobbyContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.LocationOn,
+                                    imageVector = Icons.Outlined.LocationOn,
                                     contentDescription = null,
                                     tint = BrandPrimary,
                                     modifier = Modifier.size(18.dp),
@@ -2081,7 +2104,7 @@ private fun CreateSessionLobbyContent(
                                     color = BrandPrimary,
                                 )
                                 Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
+                                    imageVector = Icons.Outlined.ChevronRight,
                                     contentDescription = null,
                                     tint = BrandPrimary,
                                     modifier = Modifier.size(18.dp),
@@ -2113,12 +2136,13 @@ private fun CreateSessionLobbyContent(
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(RadiusControl),
                         color = BgSubtle,
+                        border = BorderStroke(1.dp, BorderHairline),
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 42.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable(onClick = ::openDateTimePickers),
                     ) {
                         Row(
@@ -2134,7 +2158,7 @@ private fun CreateSessionLobbyContent(
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Schedule,
+                                    imageVector = Icons.Outlined.Schedule,
                                     contentDescription = null,
                                     tint = BrandPrimary,
                                     modifier = Modifier.size(18.dp),
@@ -2292,13 +2316,14 @@ private fun CreateSessionLobbyContent(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                GpMemberTag(text = "我", isSelf = true)
                                 if (isDefaultNickname) {
                                     Text(
                                         text = "改为微信常用昵称 ›",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = BrandPrimary,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .clip(RoundedCornerShape(RadiusTag))
                                             .clickable(onClick = onEditSelfProfile)
                                             .padding(horizontal = 4.dp, vertical = 2.dp),
                                     )
@@ -2309,7 +2334,7 @@ private fun CreateSessionLobbyContent(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = BrandPrimary,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(RadiusControl))
                                     .clickable(onClick = onEditSelfProfile)
                                     .padding(horizontal = 6.dp, vertical = 4.dp),
                             )
@@ -2319,7 +2344,7 @@ private fun CreateSessionLobbyContent(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.LocationOn,
+                                imageVector = Icons.Outlined.LocationOn,
                                 contentDescription = null,
                                 tint = if (resolvedOrigin != null) BrandPrimary else TextMuted,
                                 modifier = Modifier.size(16.dp),
@@ -2389,7 +2414,7 @@ private fun CreateSessionLobbyContent(
                     modifier = Modifier.weight(1f),
                 )
             }
-            PrimaryActionButton(
+            HeroActionButton(
                 text = if (isCreating) "创建中…" else "发起聚会",
                 onClick = onCreate,
                 enabled = !isCreating,
@@ -2470,34 +2495,71 @@ private fun Stage1LobbyContent(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Session overview card
+            // Signature receipt session overview card
             item {
-                PorcelainCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val receiptCode = (session?.shareCode ?: localSession.shareCode)
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { "NO.${it.take(8).uppercase()}" }
+                val modeLabel = if ((session?.mode?.name ?: localSession.mode) == "COMBO") {
+                    "吃完顺便玩"
+                } else {
+                    "只吃顿饭"
+                }
+                val stampText = if (effectiveStatus == SessionStatus.COLLECTING) {
+                    "收集中"
+                } else {
+                    statusLabel(effectiveStatus.name)
+                }
+                val stampTint = when (effectiveStatus) {
+                    SessionStatus.COLLECTING -> HeroAccent
+                    SessionStatus.COMPLETED -> TextMuted
+                    else -> GatherPointThemeTokens.extendedColors.safeFg
+                }
+                val countLabel = if (effectiveExpected != null && effectiveExpected > 0) {
+                    "${participants.size}/$effectiveExpected"
+                } else {
+                    "$activeCount/${participants.size}"
+                }
+
+                ReceiptCard(
+                    showTopTeeth = true,
+                    showBottomTeeth = true,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // Masthead
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "${session?.city ?: localSession.city} · ${NativeHelpers.formatIsoTimeShort(session?.targetTime ?: localSession.targetTime)}",
-                                style = MaterialTheme.typography.titleMedium.tabularNums(),
-                                color = TextPrimary,
+                                text = "聚点 · 聚会清单",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp,
+                                ),
+                                color = TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            WarmPill(
-                                text = if ((session?.mode?.name ?: localSession.mode) == "COMBO") "吃完顺便玩" else "只吃顿饭",
-                                tone = WarmPillTone.Brand,
-                            )
+                            if (receiptCode != null) {
+                                Text(
+                                    text = receiptCode,
+                                    style = MaterialTheme.typography.labelSmall.monoTabularNums(),
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                )
+                            }
                             if (canEditSession) {
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = RoundedCornerShape(RadiusControl),
                                     color = BgSubtle,
+                                    border = BorderStroke(1.dp, BorderHairline),
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 32.dp)
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(RoundedCornerShape(RadiusControl))
                                         .clickable(onClick = onOpenEditSession),
                                 ) {
                                     Row(
@@ -2506,7 +2568,7 @@ private fun Stage1LobbyContent(
                                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Edit,
+                                            imageVector = Icons.Outlined.Edit,
                                             contentDescription = "编辑聚会",
                                             tint = TextSecondary,
                                             modifier = Modifier.size(13.dp),
@@ -2522,13 +2584,77 @@ private fun Stage1LobbyContent(
                                 }
                             }
                         }
-                        if (detail?.weatherSnapshot != null) {
+
+                        ReceiptDashedDivider()
+
+                        // Title + stamp badge
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = session?.title ?: localSession.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            ReceiptStampBadge(
+                                text = stampText,
+                                tint = stampTint,
+                            )
+                        }
+
+                        // Key-value receipt ledger
+                        ReceiptLedgerBox {
+                            ReceiptLedgerRow(
+                                label = "城市",
+                                value = session?.city ?: localSession.city,
+                            )
+                            ReceiptLedgerRow(
+                                label = "时间",
+                                value = NativeHelpers.formatIsoTimeShort(session?.targetTime ?: localSession.targetTime),
+                                showTopDivider = true,
+                            )
+                            ReceiptLedgerRow(
+                                label = "玩法",
+                                value = modeLabel,
+                                valueColor = BrandPrimary,
+                                showTopDivider = true,
+                            )
+                            if (detail?.weatherSnapshot != null) {
+                                val w = detail.weatherSnapshot
+                                ReceiptLedgerRow(
+                                    label = "天气",
+                                    value = "${w.text} ${w.tempC.toInt()}°",
+                                    valueColor = if (w.isRainyOrExtreme) {
+                                        GatherPointThemeTokens.extendedColors.warnFg
+                                    } else {
+                                        GatherPointThemeTokens.extendedColors.safeFg
+                                    },
+                                    showTopDivider = true,
+                                )
+                            }
+                            ReceiptLedgerRow(
+                                label = "当前人数",
+                                value = countLabel,
+                                isMonoValue = true,
+                                showTopDivider = true,
+                            )
+                        }
+
+                        if (detail?.weatherSnapshot != null && detail.weatherSnapshot.advice.isNotBlank()) {
                             val w = detail.weatherSnapshot
                             WarmPill(
-                                text = "${w.text} ${w.tempC.toInt()}° · ${w.advice}",
+                                text = w.advice,
                                 tone = if (w.isRainyOrExtreme) WarmPillTone.Warn else WarmPillTone.Safe,
                             )
                         }
+
+                        ReceiptDashedDivider()
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2536,20 +2662,20 @@ private fun Stage1LobbyContent(
                             SecondaryActionButton(
                                 text = "复制链接",
                                 onClick = onCopyInviteLink,
-                                leadingIcon = Icons.Rounded.ContentCopy,
+                                leadingIcon = Icons.Outlined.ContentCopy,
                                 modifier = Modifier.weight(1f),
                             )
                             SecondaryActionButton(
                                 text = "扫码填表",
                                 onClick = onOpenQrModal,
-                                leadingIcon = Icons.Rounded.QrCode2,
+                                leadingIcon = Icons.Outlined.QrCode2,
                                 modifier = Modifier.weight(1f),
                             )
                         }
                         SecondaryActionButton(
                             text = "复制催填文案",
                             onClick = onCopyInviteCopy,
-                            leadingIcon = Icons.Rounded.Group,
+                            leadingIcon = Icons.Outlined.Group,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -2570,7 +2696,7 @@ private fun Stage1LobbyContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
+                            imageVector = Icons.Outlined.AutoAwesome,
                             contentDescription = null,
                             tint = BrandPrimary,
                         )
@@ -2651,7 +2777,7 @@ private fun Stage1LobbyContent(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
-                                        Icons.Rounded.WarningAmber,
+                                        Icons.Outlined.WarningAmber,
                                         contentDescription = null,
                                         tint = GatherPointThemeTokens.extendedColors.warnFg,
                                     )
@@ -2662,7 +2788,7 @@ private fun Stage1LobbyContent(
                                     )
                                 }
                                 IconButton(onClick = onDismissConflict, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = TextSecondary)
+                                    Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = TextSecondary)
                                 }
                             }
                             Text(
@@ -2736,7 +2862,7 @@ private fun Stage1LobbyContent(
                                 onClick = onOpenAddMember,
                                 modifier = Modifier.defaultMinSize(minHeight = 36.dp),
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("添加同伴", color = BrandPrimary, fontWeight = FontWeight.SemiBold)
                             }
@@ -2746,17 +2872,18 @@ private fun Stage1LobbyContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp)),
+                                .clip(RoundedCornerShape(RadiusTag)),
                             color = BrandPrimary,
                             trackColor = BgSubtle,
                         )
                         if (!isSelfJoined && !(isLoading && participants.isEmpty())) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(RadiusControl),
                                 color = BrandTint.copy(alpha = 0.7f),
+                                border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.25f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(RadiusControl))
                                     .clickable(enabled = !isSelfJoining, onClick = onJoinSelf),
                             ) {
                                 Row(
@@ -2815,20 +2942,23 @@ private fun Stage1LobbyContent(
         Surface(
             modifier = Modifier.align(Alignment.BottomCenter),
             color = BgCanvas.copy(alpha = 0.96f),
-            shadowElevation = 6.dp,
+            shadowElevation = 0.dp,
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                val canGenerate = canStartPlanGeneration(activeCount)
-                PrimaryActionButton(
-                    text = startPlanButtonLabel(activeCount, isGenerating),
-                    onClick = onStartGenerate,
-                    enabled = !isGenerating && canGenerate,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(thickness = 1.dp, color = BorderHairline)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    val canGenerate = canStartPlanGeneration(activeCount)
+                    HeroActionButton(
+                        text = startPlanButtonLabel(activeCount, isGenerating),
+                        onClick = onStartGenerate,
+                        enabled = !isGenerating && canGenerate,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
@@ -2855,7 +2985,7 @@ private fun ParticipantRowCard(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(if (member.isActive) BrandTint else Color(0xFFD6CFC4)),
+                        .background(if (member.isActive) BrandTint else BorderHairline),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -2875,7 +3005,7 @@ private fun ParticipantRowCard(
                             color = if (member.isActive) TextPrimary else TextMuted,
                         )
                         if (isSelf) {
-                            WarmPill(text = "我", tone = WarmPillTone.Brand)
+                            GpMemberTag(text = "我", isSelf = true)
                         }
                         WarmPill(text = sourceLabel(member.source), tone = WarmPillTone.Subtle)
                     }
@@ -2918,10 +3048,10 @@ private fun ParticipantRowCard(
                 }
                 Row {
                     IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.Edit, contentDescription = "编辑", tint = TextSecondary, modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "移除", tint = TextMuted, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "移除", tint = TextMuted, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -2985,7 +3115,7 @@ private fun ChatImportBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         dragHandle = { BottomSheetDefaults.DragHandle(color = WarmOutlineVariant) },
         modifier = Modifier.statusBarsPadding(),
     ) {
@@ -3054,7 +3184,7 @@ private fun ChatImportBottomSheet(
                     PrimaryActionButton(
                         text = if (isParsing) "正在识别截图…" else "选择群聊截图（仅本次识别）",
                         enabled = !isParsing,
-                        leadingIcon = Icons.Rounded.Image,
+                        leadingIcon = Icons.Outlined.Image,
                         onClick = {
                             imagePicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -3065,7 +3195,7 @@ private fun ChatImportBottomSheet(
                 }
 
                 if (!parseError.isNullOrBlank()) {
-                    WarmPill(text = parseError!!, tone = WarmPillTone.Warn, leadingIcon = Icons.Rounded.WarningAmber)
+                    WarmPill(text = parseError!!, tone = WarmPillTone.Warn, leadingIcon = Icons.Outlined.WarningAmber)
                 }
 
                 if (drafts.isNotEmpty()) {
@@ -3084,7 +3214,7 @@ private fun ChatImportBottomSheet(
                     PrimaryActionButton(
                         text = "确认加入名单（${drafts.size}人）",
                         enabled = drafts.isNotEmpty() && drafts.all { it.originLat != null && it.originLng != null },
-                        leadingIcon = Icons.Rounded.CheckCircle,
+                        leadingIcon = Icons.Outlined.CheckCircle,
                         onClick = { onImported(drafts) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -3140,7 +3270,7 @@ private fun PreSessionDraftConfirmDialog(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         dragHandle = { BottomSheetDefaults.DragHandle(color = WarmOutlineVariant) },
         modifier = Modifier.statusBarsPadding(),
     ) {
@@ -3174,12 +3304,13 @@ private fun PreSessionDraftConfirmDialog(
                 )
 
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     color = BgSubtle,
+                    border = BorderStroke(1.dp, BorderHairline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(RadiusControl))
                         .clickable { showCityPicker = true },
                 ) {
                     Row(
@@ -3193,7 +3324,7 @@ private fun PreSessionDraftConfirmDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = BrandPrimary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = BrandPrimary, modifier = Modifier.size(18.dp))
                             Text(city.ifBlank { "选择城市" }, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
                         }
                         Text("切换城市", style = MaterialTheme.typography.labelMedium, color = BrandPrimary)
@@ -3278,9 +3409,11 @@ private fun DraftRowPreviewCard(
     onRemove: () -> Unit,
 ) {
     val needsOrigin = row.originLat == null || row.originLng == null
+    val pillFg = if (needsOrigin) GatherPointThemeTokens.extendedColors.warnFg else GatherPointThemeTokens.extendedColors.safeFg
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(RadiusControl),
         color = BgSubtle,
+        border = BorderStroke(1.dp, BorderHairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -3295,18 +3428,19 @@ private fun DraftRowPreviewCard(
                     color = TextPrimary,
                 )
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(RadiusTag),
                     color = if (needsOrigin) GatherPointThemeTokens.extendedColors.warnBg else GatherPointThemeTokens.extendedColors.safeBg,
+                    border = BorderStroke(1.dp, pillFg.copy(alpha = 0.25f)),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(RadiusTag))
                         .clickable(onClick = onPickOrigin),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = if (needsOrigin) "待确认出发地：${row.originText.ifBlank { "点此搜索" }}" else "出发地：${row.originName}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (needsOrigin) GatherPointThemeTokens.extendedColors.warnFg else GatherPointThemeTokens.extendedColors.safeFg,
+                            color = pillFg,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -3315,7 +3449,7 @@ private fun DraftRowPreviewCard(
                 }
             }
             IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "移除", tint = TextMuted)
+                Icon(Icons.Outlined.Close, contentDescription = "移除", tint = TextMuted)
             }
         }
     }
@@ -3329,7 +3463,7 @@ private fun DismissibleErrorBanner(
 ) {
     val ext = GatherPointThemeTokens.extendedColors
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(RadiusControl),
         color = ext.dangerBg,
         border = BorderStroke(1.dp, ext.dangerFg.copy(alpha = 0.25f)),
         modifier = Modifier.fillMaxWidth(),
@@ -3342,7 +3476,7 @@ private fun DismissibleErrorBanner(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.WarningAmber,
+                imageVector = Icons.Outlined.WarningAmber,
                 contentDescription = null,
                 tint = ext.dangerFg,
                 modifier = Modifier.size(18.dp),
@@ -3367,7 +3501,7 @@ private fun DismissibleErrorBanner(
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
+                    imageVector = Icons.Outlined.Close,
                     contentDescription = "关闭提示",
                     tint = ext.dangerFg,
                     modifier = Modifier.size(16.dp),
@@ -3388,8 +3522,9 @@ internal fun WarmSegmentedTwoWay(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(BgSubtle, RoundedCornerShape(999.dp))
-            .padding(4.dp),
+            .background(BgSubtle, RoundedCornerShape(RadiusControl))
+            .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl))
+            .padding(3.dp),
     ) {
         listOf(false to leftLabel, true to rightLabel).forEach { (isRight, label) ->
             val selected = selectedRight == isRight
@@ -3397,8 +3532,11 @@ internal fun WarmSegmentedTwoWay(
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(RadiusTag))
                     .background(if (selected) BgSurface else Color.Transparent)
+                    .let { base ->
+                        if (selected) base.border(1.dp, BorderHairline, RoundedCornerShape(RadiusTag)) else base
+                    }
                     .clickable { onSelectRight(isRight) },
                 contentAlignment = Alignment.Center,
             ) {

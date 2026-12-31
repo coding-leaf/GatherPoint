@@ -36,3 +36,6 @@
 | 2026-12-30 | ai-md-rich-cards-weather-nav | ai-md-rich-cards-weather-nav | [plan.md](2026-12-30-ai-md-rich-cards-weather-nav/plan.md) |
 | 2026-12-30 | party-update-merge-and-host-edit | party-update-merge-and-host-edit | [plan.md](2026-12-30-party-update-merge-and-host-edit/plan.md) |
 | 2026-12-31 | h5-receipt-ticket-redesign | h5-receipt-ticket-redesign | [plan.md](2026-12-30-h5-receipt-ticket-redesign/plan.md) |
+| 2026-12-31 | android-paper-receipt-foundation | android-paper-receipt-foundation | [plan.md](2026-12-31-android-paper-receipt-foundation/plan.md) |
+| 2026-12-31 | android-party-travel-receipt-ui | android-party-travel-receipt-ui | [plan.md](2026-12-31-android-party-travel-receipt-ui/plan.md) |
+| 2026-12-31 | android-assistant-footprint-receipt-ui | android-assistant-footprint-receipt-ui | [plan.md](2026-12-31-android-assistant-footprint-receipt-ui/plan.md) |

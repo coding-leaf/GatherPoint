@@ -7,6 +7,7 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,10 +31,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -336,9 +336,10 @@ fun MapPickerDialog(
                 .fillMaxWidth()
                 .fillMaxHeight(0.86f)
                 .padding(horizontal = 16.dp),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(RadiusDialog),
             color = BgCanvas,
-            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, BorderHairline),
+            shadowElevation = 2.dp,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header
@@ -370,7 +371,7 @@ fun MapPickerDialog(
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = Icons.Outlined.Close,
                             contentDescription = "关闭",
                             tint = TextSecondary,
                         )
@@ -398,7 +399,7 @@ fun MapPickerDialog(
                             }
                         },
                         placeholder = "输入地标/地铁站/商圈后搜索",
-                        leadingIcon = Icons.Rounded.Search,
+                        leadingIcon = Icons.Outlined.Search,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { runKeywordSearch() }),
                         modifier = Modifier.weight(1f),
@@ -406,10 +407,10 @@ fun MapPickerDialog(
                     Surface(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 58.dp, minHeight = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable(enabled = !isSearching, onClick = runKeywordSearch),
-                        shape = RoundedCornerShape(12.dp),
-                        color = BrandPrimary,
+                        shape = RoundedCornerShape(RadiusControl),
+                        color = InkPrimary,
                     ) {
                         Box(
                             modifier = Modifier.padding(horizontal = 14.dp),
@@ -496,9 +497,9 @@ fun MapPickerDialog(
 
                     // Fixed crosshair pin whose tip touches exact map center
                     Icon(
-                        imageVector = Icons.Rounded.LocationOn,
+                        imageVector = Icons.Outlined.LocationOn,
                         contentDescription = null,
-                        tint = BrandPrimary,
+                        tint = HeroAccent,
                         modifier = Modifier
                             .align(Alignment.Center)
                             .offset(y = if (isMoving) (-26).dp else (-20).dp)
@@ -513,9 +514,10 @@ fun MapPickerDialog(
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                                 .heightIn(max = 220.dp),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(RadiusCard),
                             color = BgSurface,
-                            shadowElevation = 6.dp,
+                            border = BorderStroke(1.dp, BorderHairline),
+                            shadowElevation = 2.dp,
                         ) {
                             when {
                                 isSearching -> {
@@ -529,7 +531,7 @@ fun MapPickerDialog(
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(16.dp),
                                             strokeWidth = 2.dp,
-                                            color = BrandPrimary,
+                                            color = InkPrimary,
                                         )
                                         Text(
                                             text = "正在搜索「$lastSearchedKeyword」…",
@@ -556,7 +558,7 @@ fun MapPickerDialog(
                                             modifier = Modifier.size(36.dp),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Close,
+                                                imageVector = Icons.Outlined.Close,
                                                 contentDescription = "关闭搜索结果",
                                                 tint = TextMuted,
                                                 modifier = Modifier.size(16.dp),
@@ -582,7 +584,7 @@ fun MapPickerDialog(
                                             modifier = Modifier.size(36.dp),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Close,
+                                                imageVector = Icons.Outlined.Close,
                                                 contentDescription = "关闭搜索结果",
                                                 tint = TextMuted,
                                                 modifier = Modifier.size(16.dp),
@@ -609,7 +611,7 @@ fun MapPickerDialog(
                                                 modifier = Modifier.size(32.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Close,
+                                                    imageVector = Icons.Outlined.Close,
                                                     contentDescription = "收起结果",
                                                     tint = TextMuted,
                                                     modifier = Modifier.size(16.dp),
@@ -617,8 +619,8 @@ fun MapPickerDialog(
                                             }
                                         }
                                         HorizontalDivider(
-                                            thickness = 0.5.dp,
-                                            color = GatherPointThemeTokens.extendedColors.dividerSubtle,
+                                            thickness = 1.dp,
+                                            color = BorderHairline,
                                         )
                                         LazyColumn(modifier = Modifier.fillMaxWidth()) {
                                             items(searchResults) { item ->
@@ -664,8 +666,8 @@ fun MapPickerDialog(
                                                 }
                                                 HorizontalDivider(
                                                     modifier = Modifier.padding(horizontal = 12.dp),
-                                                    thickness = 0.5.dp,
-                                                    color = GatherPointThemeTokens.extendedColors.dividerSubtle,
+                                                    thickness = 1.dp,
+                                                    color = BorderHairline,
                                                 )
                                             }
                                         }
@@ -680,10 +682,12 @@ fun MapPickerDialog(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(14.dp)
-                            .size(48.dp)
-                            .shadow(elevation = 4.dp, shape = CircleShape),
-                        shape = CircleShape,
+                            .size(48.dp),
+                        shape = RoundedCornerShape(RadiusControl),
                         color = BgSurface,
+                        border = BorderStroke(1.dp, BorderHairline),
+                        shadowElevation = 1.dp,
+                        tonalElevation = 0.dp,
                     ) {
                         IconButton(
                             onClick = {
@@ -705,13 +709,13 @@ fun MapPickerDialog(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = BrandPrimary,
+                                    color = InkPrimary,
                                 )
                             } else {
                                 Icon(
-                                    imageVector = Icons.Rounded.MyLocation,
+                                    imageVector = Icons.Outlined.MyLocation,
                                     contentDescription = "回到当前位置",
-                                    tint = BrandPrimary,
+                                    tint = InkPrimary,
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -719,88 +723,98 @@ fun MapPickerDialog(
                     }
                 }
 
-                // Bottom confirmation card
+                // Bottom confirmation bar
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = BgSurface,
-                    shadowElevation = 6.dp,
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(BrandTint),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocationOn,
-                                    contentDescription = null,
-                                    tint = BrandPrimary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = displayTitle,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = displaySubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isResolvingName) TextMuted else TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-
-                        PrimaryActionButton(
-                            text = "确认选点",
-                            enabled = !isMoving,
-                            onClick = {
-                                val chosen = selectedCandidate
-                                if (chosen != null) {
-                                    onConfirm(chosen)
-                                } else {
-                                    val finalDistrict = displayCity
-                                    val finalName = resolvedPlaceName ?: "${finalDistrict}地图选点"
-                                    val finalAddress = if (resolvedPlaceName != null) {
-                                        "$finalDistrict · $finalName"
-                                    } else {
-                                        "$finalDistrict · 地图手动选点"
-                                    }
-                                    onConfirm(
-                                        GeoCandidate(
-                                            poiId = null,
-                                            name = finalName,
-                                            address = finalAddress,
-                                            district = finalDistrict,
-                                            gcj02Lat = selectedLat,
-                                            gcj02Lng = selectedLng,
-                                        ),
-                                    )
-                                }
-                            },
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = BorderHairline,
+                        )
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp),
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(36.dp),
+                                    shape = RoundedCornerShape(RadiusControl),
+                                    color = BgSubtle,
+                                    border = BorderStroke(1.dp, BorderHairline),
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 0.dp,
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.LocationOn,
+                                            contentDescription = null,
+                                            tint = InkPrimary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = displayTitle,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = displaySubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isResolvingName) TextMuted else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            PrimaryActionButton(
+                                text = "确认选点",
+                                enabled = !isMoving,
+                                onClick = {
+                                    val chosen = selectedCandidate
+                                    if (chosen != null) {
+                                        onConfirm(chosen)
+                                    } else {
+                                        val finalDistrict = displayCity
+                                        val finalName = resolvedPlaceName ?: "${finalDistrict}地图选点"
+                                        val finalAddress = if (resolvedPlaceName != null) {
+                                            "$finalDistrict · $finalName"
+                                        } else {
+                                            "$finalDistrict · 地图手动选点"
+                                        }
+                                        onConfirm(
+                                            GeoCandidate(
+                                                poiId = null,
+                                                name = finalName,
+                                                address = finalAddress,
+                                                district = finalDistrict,
+                                                gcj02Lat = selectedLat,
+                                                gcj02Lng = selectedLng,
+                                            ),
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp),
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                        }
                     }
                 }
             }

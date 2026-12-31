@@ -15,11 +15,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +48,8 @@ import com.gatherpoint.mvp.core.ui.GpSheetHeader
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.RadiusSheet
+import com.gatherpoint.mvp.core.ui.ReceiptDashedDivider
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
@@ -156,7 +158,7 @@ internal fun FootprintRecapSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgCanvas,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         modifier = Modifier.statusBarsPadding(),
     ) {
         Column(
@@ -199,7 +201,7 @@ internal fun FootprintRecapSheet(
                         WarmPill(
                             text = if (isOfflineFallback) "模板速成" else "智能润色",
                             tone = if (isOfflineFallback) WarmPillTone.Subtle else WarmPillTone.Brand,
-                            leadingIcon = Icons.Rounded.AutoAwesome,
+                            leadingIcon = Icons.Outlined.AutoAwesome,
                         )
                         Text(
                             text = "${footprint.hubName} · ${footprint.diningPoiName}",
@@ -207,6 +209,8 @@ internal fun FootprintRecapSheet(
                             color = TextMuted,
                         )
                     }
+
+                    ReceiptDashedDivider()
 
                     if (isLoading) {
                         Row(
@@ -244,14 +248,14 @@ internal fun FootprintRecapSheet(
             ) {
                 SecondaryActionButton(
                     text = "换一版",
-                    leadingIcon = Icons.Rounded.Refresh,
+                    leadingIcon = Icons.Outlined.Refresh,
                     enabled = !isLoading,
                     onClick = { refreshKey += 1 },
                     modifier = Modifier.weight(0.9f),
                 )
                 SecondaryActionButton(
                     text = "填入备注",
-                    leadingIcon = Icons.Rounded.EditNote,
+                    leadingIcon = Icons.Outlined.EditNote,
                     enabled = !isLoading && recapText.isNotBlank(),
                     onClick = {
                         onApplyToNote(recapText)
@@ -268,7 +272,7 @@ internal fun FootprintRecapSheet(
             ) {
                 SecondaryActionButton(
                     text = "复制文案",
-                    leadingIcon = Icons.Rounded.ContentCopy,
+                    leadingIcon = Icons.Outlined.ContentCopy,
                     enabled = !isLoading && recapText.isNotBlank(),
                     onClick = {
                         NativeHelpers.copyToClipboard(context, "聚会复盘文案", recapText)
@@ -278,7 +282,7 @@ internal fun FootprintRecapSheet(
                 )
                 PrimaryActionButton(
                     text = "分享发群/朋友圈",
-                    leadingIcon = Icons.Rounded.Share,
+                    leadingIcon = Icons.Outlined.Share,
                     enabled = !isLoading && recapText.isNotBlank(),
                     onClick = {
                         NativeHelpers.sharePlainText(

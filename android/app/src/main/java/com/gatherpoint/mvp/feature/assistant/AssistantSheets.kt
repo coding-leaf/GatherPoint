@@ -23,14 +23,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -66,15 +66,19 @@ import com.gatherpoint.mvp.core.network.TravelMode
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.DangerFg
-import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.GpInputField
 import com.gatherpoint.mvp.core.ui.GpSheetActionBar
 import com.gatherpoint.mvp.core.ui.GpSheetHeader
+import com.gatherpoint.mvp.core.ui.InkPrimary
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
+import com.gatherpoint.mvp.core.ui.RadiusCard
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusSheet
 import com.gatherpoint.mvp.core.ui.SafeFg
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
@@ -99,6 +103,7 @@ internal fun ThreadHistorySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         containerColor = BgCanvas,
         modifier = Modifier.statusBarsPadding(),
     ) {
@@ -122,7 +127,7 @@ internal fun ThreadHistorySheet(
             ) {
                 SecondaryActionButton(
                     text = "新对话",
-                    leadingIcon = Icons.Rounded.Add,
+                    leadingIcon = Icons.Outlined.Add,
                     onClick = {
                         onDismiss()
                         onNewThread()
@@ -132,7 +137,7 @@ internal fun ThreadHistorySheet(
                 if (!activeThreadId.isNullOrBlank()) {
                     SecondaryActionButton(
                         text = "刷新当前对话",
-                        leadingIcon = Icons.Rounded.History,
+                        leadingIcon = Icons.Outlined.History,
                         onClick = {
                             onDismiss()
                             onRefreshCurrent()
@@ -167,12 +172,12 @@ internal fun ThreadHistorySheet(
                     items(items = records, key = { it.threadId }) { record ->
                         val isActive = record.threadId == activeThreadId
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(RadiusCard),
                             color = if (isActive) BrandTint else BgSurface,
-                            border = if (isActive) BorderStroke(1.2.dp, BrandPrimary) else null,
+                            border = if (isActive) BorderStroke(1.5.dp, BrandPrimary) else BorderStroke(1.dp, BorderHairline),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(RadiusCard))
                                 .clickable(role = Role.Button) {
                                     onDismiss()
                                     onSelectThread(record.threadId)
@@ -227,7 +232,7 @@ internal fun ThreadHistorySheet(
                                     modifier = Modifier.size(40.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        imageVector = Icons.Outlined.DeleteOutline,
                                         contentDescription = "删除此对话",
                                         tint = TextMuted,
                                         modifier = Modifier.size(18.dp),
@@ -253,6 +258,7 @@ internal fun LinkSessionSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         containerColor = BgCanvas,
         modifier = Modifier.statusBarsPadding(),
     ) {
@@ -277,11 +283,12 @@ internal fun LinkSessionSheet(
                 if (linkedSessionId != null) {
                     item(key = "unlink_row") {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(RadiusCard),
                             color = BgSurface,
+                            border = BorderStroke(1.dp, BorderHairline),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(RadiusCard))
                                 .clickable(role = Role.Button) {
                                     onSelectSession(null)
                                     onDismiss()
@@ -295,7 +302,7 @@ internal fun LinkSessionSheet(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.LinkOff,
+                                    imageVector = Icons.Outlined.LinkOff,
                                     contentDescription = null,
                                     tint = TextSecondary,
                                     modifier = Modifier.size(18.dp),
@@ -318,7 +325,7 @@ internal fun LinkSessionSheet(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Groups,
+                                    imageVector = Icons.Outlined.Groups,
                                     contentDescription = null,
                                     tint = TextMuted,
                                     modifier = Modifier.size(20.dp),
@@ -335,12 +342,12 @@ internal fun LinkSessionSheet(
                     items(items = sessions, key = { it.sessionId }) { session ->
                         val isSelected = session.sessionId == linkedSessionId
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(RadiusCard),
                             color = if (isSelected) BrandTint else BgSurface,
-                            border = if (isSelected) BorderStroke(1.2.dp, BrandPrimary) else null,
+                            border = if (isSelected) BorderStroke(1.5.dp, BrandPrimary) else BorderStroke(1.dp, BorderHairline),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(RadiusCard))
                                 .clickable(role = Role.Button) {
                                     onSelectSession(session.sessionId)
                                     onDismiss()
@@ -443,6 +450,7 @@ internal fun DraftOriginConfirmSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         containerColor = BgCanvas,
         modifier = Modifier.statusBarsPadding(),
     ) {
@@ -544,7 +552,7 @@ internal fun DraftOriginConfirmSheet(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
+                                    imageVector = Icons.Outlined.CheckCircle,
                                     contentDescription = null,
                                     tint = SafeFg,
                                     modifier = Modifier.size(16.dp),
@@ -580,7 +588,7 @@ internal fun DraftOriginConfirmSheet(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.LocationOn,
+                                    imageVector = Icons.Outlined.LocationOn,
                                     contentDescription = null,
                                     tint = BrandPrimary,
                                     modifier = Modifier.size(16.dp),
@@ -600,11 +608,12 @@ internal fun DraftOriginConfirmSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = RoundedCornerShape(RadiusControl),
                                     color = BrandTint,
+                                    border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.45f)),
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 34.dp)
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(RoundedCornerShape(RadiusControl))
                                         .clickable(role = Role.Button) {
                                             editingIndex = if (isEditing) null else idx
                                             searchKeyword = originHint
@@ -618,7 +627,7 @@ internal fun DraftOriginConfirmSheet(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Search,
+                                            imageVector = Icons.Outlined.Search,
                                             contentDescription = null,
                                             tint = BrandPrimary,
                                             modifier = Modifier.size(14.dp),
@@ -632,11 +641,12 @@ internal fun DraftOriginConfirmSheet(
                                     }
                                 }
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = RoundedCornerShape(RadiusControl),
                                     color = BgSubtle,
+                                    border = BorderStroke(1.dp, BorderHairline),
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 34.dp)
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(RoundedCornerShape(RadiusControl))
                                         .clickable(role = Role.Button) {
                                             skippedIndices = skippedIndices + idx
                                             if (editingIndex == idx) editingIndex = null
@@ -669,11 +679,12 @@ internal fun DraftOriginConfirmSheet(
                                     modifier = Modifier.weight(1f),
                                 )
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (searchKeyword.isNotBlank() && !isSearching) BrandPrimary else BgSubtle,
+                                    shape = RoundedCornerShape(RadiusControl),
+                                    color = if (searchKeyword.isNotBlank() && !isSearching) InkPrimary else BgSubtle,
+                                    border = if (searchKeyword.isNotBlank() && !isSearching) null else BorderStroke(1.dp, BorderHairline),
                                     modifier = Modifier
                                         .defaultMinSize(minWidth = 56.dp, minHeight = 44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(RadiusControl))
                                         .clickable(
                                             enabled = searchKeyword.isNotBlank() && !isSearching,
                                             role = Role.Button,
@@ -712,16 +723,17 @@ internal fun DraftOriginConfirmSheet(
                             if (searchResults.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(RadiusCard),
                                     color = BgCanvas,
+                                    border = BorderStroke(1.dp, BorderHairline),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         searchResults.take(5).forEachIndexed { rIdx, candidate ->
                                             if (rIdx > 0) {
                                                 HorizontalDivider(
-                                                    thickness = 0.5.dp,
-                                                    color = GatherPointThemeTokens.extendedColors.dividerSubtle,
+                                                    thickness = 1.dp,
+                                                    color = BorderHairline,
                                                 )
                                             }
                                             Column(

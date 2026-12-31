@@ -30,8 +30,9 @@ import com.gatherpoint.mvp.core.network.JobStage
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.PorcelainCard
+import com.gatherpoint.mvp.core.ui.RadiusTag
 import com.gatherpoint.mvp.core.ui.TextPrimary
-import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.core.ui.monoTabularNums
 import kotlinx.coroutines.delay
 import kotlin.math.exp
 import kotlin.math.roundToInt
@@ -189,7 +190,7 @@ internal fun PartyGenerationProgressCard(
                 )
                 Text(
                     text = "$displayPercent%",
-                    style = MaterialTheme.typography.titleMedium.tabularNums(),
+                    style = MaterialTheme.typography.titleMedium.monoTabularNums(),
                     color = BrandPrimary,
                 )
             }
@@ -198,7 +199,7 @@ internal fun PartyGenerationProgressCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(8.dp)
-                    .clip(RoundedCornerShape(999.dp)),
+                    .clip(RoundedCornerShape(RadiusTag)),
                 color = BrandPrimary,
                 trackColor = BgSubtle,
             )

@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -42,37 +43,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Restaurant
-import androidx.compose.material.icons.rounded.RestaurantMenu
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Umbrella
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.RestaurantMenu
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Umbrella
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -128,6 +127,8 @@ import com.gatherpoint.mvp.core.network.UpdateSessionRequest
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BorderHairline
+import com.gatherpoint.mvp.core.ui.BorderTintedSubtle
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.DangerBg
@@ -136,6 +137,8 @@ import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
 import com.gatherpoint.mvp.core.ui.GpInputField
 import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
+import com.gatherpoint.mvp.core.ui.HeroActionButton
+import com.gatherpoint.mvp.core.ui.InkPrimary
 import com.gatherpoint.mvp.core.ui.MapNavigationHelper
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.NativeHelpers
@@ -147,6 +150,12 @@ import com.gatherpoint.mvp.core.ui.resolveOrganizerOriginForCity
 import com.gatherpoint.mvp.core.ui.tryAutoJoinOrganizer
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.RadiusCard
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusDialog
+import com.gatherpoint.mvp.core.ui.RadiusSheet
+import com.gatherpoint.mvp.core.ui.RadiusTag
+import com.gatherpoint.mvp.core.ui.ReceiptDashedDivider
 import com.gatherpoint.mvp.core.ui.SafeBg
 import com.gatherpoint.mvp.core.ui.SafeFg
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
@@ -1222,11 +1231,11 @@ private fun LifeChatSubTab(
                 val currentLinked = linkedSession
                 if (currentLinked != null) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(RadiusTag),
                         color = BrandTint,
                         border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.55f)),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(RadiusTag))
                             .clickable(role = Role.Button) { showLinkSessionSheet = true },
                     ) {
                         Row(
@@ -1242,12 +1251,12 @@ private fun LifeChatSubTab(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = Icons.Outlined.Close,
                                 contentDescription = "取消关联聚会",
                                 tint = BrandPrimary,
                                 modifier = Modifier
                                     .size(16.dp)
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(RadiusTag))
                                     .clickable(role = Role.Button) {
                                         linkedSessionId = null
                                         historyNotice = "已取消关联聚会"
@@ -1258,11 +1267,11 @@ private fun LifeChatSubTab(
                     }
                 } else {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(RadiusControl),
                         color = BgSurface,
-                        border = BorderStroke(0.8.dp, Color(0xFFE2DBD0)),
+                        border = BorderStroke(1.dp, BorderHairline),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable(role = Role.Button) { showLinkSessionSheet = true },
                     ) {
                         Row(
@@ -1271,7 +1280,7 @@ private fun LifeChatSubTab(
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Link,
+                                imageVector = Icons.Outlined.Link,
                                 contentDescription = null,
                                 tint = TextSecondary,
                                 modifier = Modifier.size(13.dp),
@@ -1292,11 +1301,11 @@ private fun LifeChatSubTab(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     color = BgSurface,
-                    border = BorderStroke(0.8.dp, Color(0xFFE2DBD0)),
+                    border = BorderStroke(1.dp, BorderHairline),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(RadiusControl))
                         .clickable(role = Role.Button) { startNewConversation() },
                 ) {
                     Row(
@@ -1305,7 +1314,7 @@ private fun LifeChatSubTab(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = Icons.Outlined.Add,
                             contentDescription = "新对话",
                             tint = TextPrimary,
                             modifier = Modifier.size(14.dp),
@@ -1323,7 +1332,7 @@ private fun LifeChatSubTab(
                     modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.History,
+                        imageVector = Icons.Outlined.History,
                         contentDescription = "最近对话",
                         tint = TextSecondary,
                         modifier = Modifier.size(19.dp),
@@ -1334,7 +1343,7 @@ private fun LifeChatSubTab(
                     modifier = Modifier.size(34.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
+                        imageVector = Icons.Outlined.DeleteOutline,
                         contentDescription = "清空对话记忆",
                         tint = TextSecondary,
                         modifier = Modifier.size(19.dp),
@@ -1494,7 +1503,8 @@ private fun LifeChatSubTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(BrandTint, RoundedCornerShape(12.dp))
+                        .background(BrandTint, RoundedCornerShape(RadiusControl))
+                        .border(1.dp, BorderTintedSubtle, RoundedCornerShape(RadiusControl))
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1519,13 +1529,13 @@ private fun LifeChatSubTab(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .clip(RoundedCornerShape(8.dp)),
+                                    .clip(RoundedCornerShape(RadiusControl)),
                             )
                         } else {
                             MissingPhotoPlaceholder(
-                                icon = Icons.Rounded.Image,
+                                icon = Icons.Outlined.Image,
                                 size = 40.dp,
-                                cornerRadius = 8.dp,
+                                cornerRadius = RadiusControl,
                                 iconSize = 20.dp,
                             )
                         }
@@ -1542,7 +1552,7 @@ private fun LifeChatSubTab(
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = Icons.Outlined.Close,
                                 contentDescription = "移除图片",
                                 tint = TextSecondary,
                                 modifier = Modifier.size(18.dp),
@@ -1561,14 +1571,15 @@ private fun LifeChatSubTab(
                 Surface(
                     modifier = Modifier
                         .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(RadiusControl))
                         .clickable(role = Role.Button) { showAttachSheet = true },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     color = BgSubtle,
+                    border = BorderStroke(1.dp, BorderHairline),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            imageVector = Icons.Outlined.AddPhotoAlternate,
                             contentDescription = "拍照、选图或拍菜单",
                             tint = TextPrimary,
                             modifier = Modifier.size(20.dp),
@@ -1599,13 +1610,14 @@ private fun LifeChatSubTab(
                     Surface(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 54.dp, minHeight = 42.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable(
                                 enabled = !isStreaming && !isEncodingImage,
                                 role = Role.Button,
                             ) { sendChatMessage() },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (!isStreaming && !isEncodingImage) BrandPrimary else BgSubtle,
+                        shape = RoundedCornerShape(RadiusControl),
+                        color = if (!isStreaming && !isEncodingImage) InkPrimary else BgSubtle,
+                        border = if (!isStreaming && !isEncodingImage) null else BorderStroke(1.dp, BorderHairline),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
@@ -1613,7 +1625,7 @@ private fun LifeChatSubTab(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Send,
+                                imageVector = Icons.Outlined.Send,
                                 contentDescription = "发送",
                                 tint = if (!isStreaming && !isEncodingImage) Color.White else TextMuted,
                                 modifier = Modifier.size(16.dp),
@@ -1629,10 +1641,11 @@ private fun LifeChatSubTab(
                     Surface(
                         modifier = Modifier
                             .defaultMinSize(minWidth = 54.dp, minHeight = 42.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable(role = Role.Button) { launchSystemSpeech() },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(RadiusControl),
                         color = BgSubtle,
+                        border = BorderStroke(1.dp, BorderHairline),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
@@ -1640,7 +1653,7 @@ private fun LifeChatSubTab(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Mic,
+                                imageVector = Icons.Outlined.Mic,
                                 contentDescription = "语音输入",
                                 tint = TextPrimary,
                                 modifier = Modifier.size(16.dp),
@@ -1662,6 +1675,7 @@ private fun LifeChatSubTab(
         ModalBottomSheet(
             onDismissRequest = { showAttachSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
             containerColor = BgCanvas,
         ) {
             Column(
@@ -1692,11 +1706,12 @@ private fun LifeChatSubTab(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .background(BrandTint, RoundedCornerShape(12.dp)),
+                                .background(BrandTint, RoundedCornerShape(RadiusControl))
+                                .border(1.dp, BorderTintedSubtle, RoundedCornerShape(RadiusControl)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.PhotoCamera,
+                                imageVector = Icons.Outlined.PhotoCamera,
                                 contentDescription = null,
                                 tint = BrandPrimary,
                                 modifier = Modifier.size(22.dp),
@@ -1716,7 +1731,7 @@ private fun LifeChatSubTab(
                             )
                         }
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowRight,
+                            imageVector = Icons.Outlined.KeyboardArrowRight,
                             contentDescription = null,
                             tint = TextMuted,
                         )
@@ -1738,7 +1753,7 @@ private fun LifeChatSubTab(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         MissingPhotoPlaceholder(
-                            icon = Icons.Rounded.Image,
+                            icon = Icons.Outlined.Image,
                             size = 48.dp,
                             iconSize = 22.dp,
                         )
@@ -1756,7 +1771,7 @@ private fun LifeChatSubTab(
                             )
                         }
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowRight,
+                            imageVector = Icons.Outlined.KeyboardArrowRight,
                             contentDescription = null,
                             tint = TextMuted,
                         )
@@ -1777,11 +1792,12 @@ private fun LifeChatSubTab(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .background(SafeBg, RoundedCornerShape(12.dp)),
+                                .background(SafeBg, RoundedCornerShape(RadiusControl))
+                                .border(1.dp, BorderTintedSubtle, RoundedCornerShape(RadiusControl)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CameraAlt,
+                                imageVector = Icons.Outlined.CameraAlt,
                                 contentDescription = null,
                                 tint = SafeFg,
                                 modifier = Modifier.size(22.dp),
@@ -1801,7 +1817,7 @@ private fun LifeChatSubTab(
                             )
                         }
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowRight,
+                            imageVector = Icons.Outlined.KeyboardArrowRight,
                             contentDescription = null,
                             tint = TextMuted,
                         )
@@ -1814,6 +1830,7 @@ private fun LifeChatSubTab(
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
+            shape = RoundedCornerShape(RadiusDialog),
             containerColor = BgSurface,
             title = {
                 Text(
@@ -1930,7 +1947,7 @@ private fun EmptyChatCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MissingPhotoPlaceholder(
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = Icons.Outlined.AutoAwesome,
                     size = 36.dp,
                     iconSize = 18.dp,
                 )
@@ -1958,7 +1975,7 @@ private fun EmptyChatCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 AssistantToolGridCard(
-                    icon = Icons.Rounded.Restaurant,
+                    icon = Icons.Outlined.Restaurant,
                     title = "今天去哪吃",
                     subtitle = "查天气与高口碑好店",
                     onClick = {
@@ -1969,7 +1986,7 @@ private fun EmptyChatCard(
                         .fillMaxHeight(),
                 )
                 AssistantToolGridCard(
-                    icon = Icons.Rounded.RestaurantMenu,
+                    icon = Icons.Outlined.RestaurantMenu,
                     title = "预算配菜参谋",
                     subtitle = "按人数预算给搭配",
                     onClick = {
@@ -1987,7 +2004,7 @@ private fun EmptyChatCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 AssistantToolGridCard(
-                    icon = Icons.Rounded.AddPhotoAlternate,
+                    icon = Icons.Outlined.AddPhotoAlternate,
                     title = "截图发起聚会",
                     subtitle = "选微信截图出提议",
                     onClick = onPickChatScreenshot,
@@ -1997,7 +2014,7 @@ private fun EmptyChatCard(
                         .fillMaxHeight(),
                 )
                 AssistantToolGridCard(
-                    icon = Icons.Rounded.Umbrella,
+                    icon = Icons.Outlined.Umbrella,
                     title = "雨天室内去处",
                     subtitle = "避雨餐厅与玩乐去处",
                     onClick = {
@@ -2024,15 +2041,15 @@ private fun AssistantToolGridCard(
     Surface(
         modifier = modifier
             .defaultMinSize(minHeight = 88.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(RadiusCard))
             .clickable(role = Role.Button, onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(RadiusCard),
         color = if (highlight) BrandTint else BgSurface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (highlight) BrandPrimary.copy(alpha = 0.35f) else Color(0xFFEAE4DA),
+            color = if (highlight) BrandPrimary.copy(alpha = 0.45f) else BorderHairline,
         ),
-        shadowElevation = if (highlight) 0.dp else 1.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
@@ -2041,8 +2058,9 @@ private fun AssistantToolGridCard(
             Box(
                 modifier = Modifier
                     .size(32.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (highlight) BgSurface else BrandTint),
+                    .clip(RoundedCornerShape(RadiusControl))
+                    .background(if (highlight) BgSurface else BrandTint)
+                    .border(1.dp, BorderTintedSubtle, RoundedCornerShape(RadiusControl)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -2091,20 +2109,17 @@ private fun QuickPromptsRow(
             selected = false,
             onClick = { onSendQuickPrompt("今天在${activeCity}去哪吃？帮我查实时天气并推荐真实高口碑聚餐好店") },
             unselectedContainerColor = BgSurface,
-            cornerRadius = 999.dp,
         )
         GpChoiceChip(
             text = "截图发起聚会",
             selected = true,
             onClick = onPickChatScreenshot,
-            cornerRadius = 999.dp,
         )
         GpChoiceChip(
             text = "雨天室内去处",
             selected = false,
             onClick = { onSendQuickPrompt("${activeCity}雨天适合聚会的室内去处，推荐避雨餐厅和吃完顺便玩的桌游或咖啡") },
             unselectedContainerColor = BgSurface,
-            cornerRadius = 999.dp,
         )
     }
 }
@@ -2116,13 +2131,8 @@ private fun UserChatBubble(msg: ChatBubbleState) {
         horizontalArrangement = Arrangement.End,
     ) {
         Surface(
-            shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 6.dp,
-                bottomStart = 16.dp,
-                bottomEnd = 16.dp,
-            ),
-            color = BrandTint,
+            shape = RoundedCornerShape(RadiusCard),
+            color = InkPrimary,
             modifier = Modifier.widthIn(max = 260.dp),
         ) {
             Column(
@@ -2133,13 +2143,13 @@ private fun UserChatBubble(msg: ChatBubbleState) {
                     WarmPill(
                         text = "已附图片",
                         tone = WarmPillTone.Brand,
-                        leadingIcon = Icons.Rounded.Image,
+                        leadingIcon = Icons.Outlined.Image,
                     )
                 }
                 Text(
                     text = msg.content,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextPrimary,
+                    color = Color.White,
                 )
             }
         }
@@ -2173,7 +2183,8 @@ private fun AssistantChatCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(BgSubtle, RoundedCornerShape(999.dp))
+                    .background(BgSubtle, RoundedCornerShape(RadiusTag))
+                    .border(1.dp, BorderHairline, RoundedCornerShape(RadiusTag))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2204,8 +2215,9 @@ private fun AssistantChatCard(
             Row(
                 modifier = Modifier
                     .heightIn(min = 40.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(RadiusTag))
                     .background(BgSubtle)
+                    .border(1.dp, BorderHairline, RoundedCornerShape(RadiusTag))
                     .clickable(enabled = msg.steps.isNotEmpty(), role = Role.Button) {
                         onToggleSteps()
                     }
@@ -2214,7 +2226,7 @@ private fun AssistantChatCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
+                    imageVector = Icons.Outlined.CheckCircle,
                     contentDescription = null,
                     tint = SafeFg,
                     modifier = Modifier.size(14.dp),
@@ -2226,7 +2238,7 @@ private fun AssistantChatCard(
                 )
                 if (msg.steps.isNotEmpty()) {
                     Icon(
-                        imageVector = if (msg.stepsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        imageVector = if (msg.stepsExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                         contentDescription = null,
                         tint = TextMuted,
                         modifier = Modifier.size(16.dp),
@@ -2239,7 +2251,8 @@ private fun AssistantChatCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp)
-                        .background(BgCanvas, RoundedCornerShape(12.dp))
+                        .background(BgCanvas, RoundedCornerShape(RadiusControl))
+                        .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -2332,13 +2345,14 @@ private fun AssistantChatCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(DangerBg, RoundedCornerShape(12.dp))
+                    .background(DangerBg, RoundedCornerShape(RadiusControl))
+                    .border(1.dp, BorderTintedSubtle, RoundedCornerShape(RadiusControl))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
+                    imageVector = Icons.Outlined.ErrorOutline,
                     contentDescription = null,
                     tint = DangerFg,
                     modifier = Modifier.size(18.dp),
@@ -2353,10 +2367,11 @@ private fun AssistantChatCard(
                     Surface(
                         modifier = Modifier
                             .defaultMinSize(minHeight = 40.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable(role = Role.Button, onClick = onRetry),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(RadiusControl),
                         color = BgSurface,
+                        border = BorderStroke(1.dp, DangerFg.copy(alpha = 0.35f)),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -2364,7 +2379,7 @@ private fun AssistantChatCard(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
+                                imageVector = Icons.Outlined.Refresh,
                                 contentDescription = null,
                                 tint = DangerFg,
                                 modifier = Modifier.size(14.dp),
@@ -2384,16 +2399,15 @@ private fun AssistantChatCard(
         if (msg.poiCards.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(RadiusCard),
                 color = BgCanvas,
+                border = BorderStroke(1.dp, BorderHairline),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     msg.poiCards.forEachIndexed { index, poi ->
                         if (index > 0) {
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = GatherPointThemeTokens.extendedColors.dividerSubtle,
+                            ReceiptDashedDivider(
                                 modifier = Modifier.padding(horizontal = 12.dp),
                             )
                         }
@@ -2457,29 +2471,29 @@ private fun AssistantPoiRow(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp)),
+                        .clip(RoundedCornerShape(RadiusControl)),
                     loading = {
                         MissingPhotoPlaceholder(
-                            icon = Icons.Rounded.Restaurant,
+                            icon = Icons.Outlined.Restaurant,
                             size = 40.dp,
-                            cornerRadius = 10.dp,
+                            cornerRadius = RadiusControl,
                             iconSize = 18.dp,
                         )
                     },
                     error = {
                         MissingPhotoPlaceholder(
-                            icon = Icons.Rounded.Restaurant,
+                            icon = Icons.Outlined.Restaurant,
                             size = 40.dp,
-                            cornerRadius = 10.dp,
+                            cornerRadius = RadiusControl,
                             iconSize = 18.dp,
                         )
                     },
                 )
             } else {
                 MissingPhotoPlaceholder(
-                    icon = Icons.Rounded.Restaurant,
+                    icon = Icons.Outlined.Restaurant,
                     size = 40.dp,
-                    cornerRadius = 10.dp,
+                    cornerRadius = RadiusControl,
                     iconSize = 18.dp,
                 )
             }
@@ -2524,12 +2538,12 @@ private fun AssistantPoiRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 color = if (isWishlisted) BrandTint else BgSurface,
-                border = if (isWishlisted) BorderStroke(1.dp, BrandPrimary) else BorderStroke(0.8.dp, Color(0xFFE2DBD0)),
+                border = if (isWishlisted) BorderStroke(1.dp, BrandPrimary) else BorderStroke(1.dp, BorderHairline),
                 modifier = Modifier
                     .defaultMinSize(minHeight = 32.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(RadiusControl))
                     .clickable(role = Role.Button, onClick = onToggleWishlist),
             ) {
                 Row(
@@ -2538,7 +2552,7 @@ private fun AssistantPoiRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = if (isWishlisted) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        imageVector = if (isWishlisted) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
                         contentDescription = null,
                         tint = if (isWishlisted) BrandPrimary else TextSecondary,
                         modifier = Modifier.size(13.dp),
@@ -2553,12 +2567,12 @@ private fun AssistantPoiRow(
             }
 
             Surface(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 color = BgSurface,
-                border = BorderStroke(0.8.dp, Color(0xFFE2DBD0)),
+                border = BorderStroke(1.dp, BorderHairline),
                 modifier = Modifier
                     .defaultMinSize(minHeight = 32.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(RadiusControl))
                     .clickable(role = Role.Button, onClick = onNavigate),
             ) {
                 Row(
@@ -2567,7 +2581,7 @@ private fun AssistantPoiRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Navigation,
+                        imageVector = Icons.Outlined.Navigation,
                         contentDescription = null,
                         tint = TextSecondary,
                         modifier = Modifier.size(13.dp),
@@ -2582,11 +2596,12 @@ private fun AssistantPoiRow(
             }
 
             Surface(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 color = BrandTint,
+                border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .defaultMinSize(minHeight = 32.dp)
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(RadiusControl))
                     .clickable(enabled = !isCreatingParty, role = Role.Button, onClick = onStartParty),
             ) {
                 Row(
@@ -2595,7 +2610,7 @@ private fun AssistantPoiRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Groups,
+                        imageVector = Icons.Outlined.Groups,
                         contentDescription = null,
                         tint = BrandPrimary,
                         modifier = Modifier.size(13.dp),
@@ -2625,7 +2640,7 @@ private fun SessionDraftConfirmCard(
     var mergeMode by remember(draft.draftId) { mutableStateOf(DraftUpdateMergeMode.SMART_MERGE) }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(RadiusCard),
         color = BrandTint,
         border = BorderStroke(1.5.dp, BrandPrimary),
         modifier = Modifier.fillMaxWidth(),
@@ -2732,7 +2747,7 @@ private fun SessionDraftConfirmCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
-                PrimaryActionButton(
+                HeroActionButton(
                     text = draftActionButtonLabel(draft, isSubmitting),
                     enabled = !isSubmitting,
                     onClick = { onConfirm(mergeMode) },
@@ -2754,8 +2769,9 @@ private fun DraftParticipantRow(participant: ParticipantDraft) {
     val avoidText = participant.hardAvoidTags.map(::hardAvoidLabel).joinToString(" / ")
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(RadiusControl),
         color = BgSurface,
+        border = BorderStroke(1.dp, BorderHairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(

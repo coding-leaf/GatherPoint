@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,39 +39,38 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DirectionsBike
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.DirectionsTransit
-import androidx.compose.material.icons.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.ElectricBike
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.EvStation
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.LocalParking
-import androidx.compose.material.icons.rounded.LocalPharmacy
-import androidx.compose.material.icons.rounded.LocalTaxi
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.Wc
-import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material.icons.outlined.Air
+import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DirectionsBike
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.DirectionsTransit
+import androidx.compose.material.icons.outlined.DirectionsWalk
+import androidx.compose.material.icons.outlined.ElectricBike
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.EvStation
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.LocalParking
+import androidx.compose.material.icons.outlined.LocalPharmacy
+import androidx.compose.material.icons.outlined.LocalTaxi
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.Wc
+import androidx.compose.material.icons.outlined.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -131,7 +131,7 @@ import com.gatherpoint.mvp.core.network.WeatherAlertItem
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
-import com.gatherpoint.mvp.core.ui.BrandPressed
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.CityPickerSheet
@@ -140,6 +140,8 @@ import com.gatherpoint.mvp.core.ui.DangerFg
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
 import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
+import com.gatherpoint.mvp.core.ui.HeroAccent
+import com.gatherpoint.mvp.core.ui.InkPrimary
 import com.gatherpoint.mvp.core.ui.MapPickerDialog
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
@@ -151,6 +153,11 @@ import com.gatherpoint.mvp.core.ui.QUICK_SLOT_SCHOOL
 import com.gatherpoint.mvp.core.ui.QUICK_SLOT_WORK
 import com.gatherpoint.mvp.core.ui.QuickPlaceSlot
 import com.gatherpoint.mvp.core.ui.QuickPlacesStore
+import com.gatherpoint.mvp.core.ui.RadiusCard
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusDialog
+import com.gatherpoint.mvp.core.ui.RadiusTag
+import com.gatherpoint.mvp.core.ui.ReceiptDashedDivider
 import com.gatherpoint.mvp.core.ui.SafeBg
 import com.gatherpoint.mvp.core.ui.SafeFg
 import com.gatherpoint.mvp.core.ui.SavedQuickPlace
@@ -164,6 +171,7 @@ import com.gatherpoint.mvp.core.widget.refreshGatherPointWidgets
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.WarnFg
+import com.gatherpoint.mvp.core.ui.monoTabularNums
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.core.ui.toSavedQuickPlace
 import com.gatherpoint.mvp.di.AppContainer
@@ -200,10 +208,10 @@ private data class NearbyCategoryMeta(
 )
 
 private val NEARBY_CATEGORIES = listOf(
-    NearbyCategoryMeta(NearbyCategory.PARKING, "停车场", Icons.Rounded.LocalParking),
-    NearbyCategoryMeta(NearbyCategory.PHARMACY_24H, "24h药店", Icons.Rounded.LocalPharmacy),
-    NearbyCategoryMeta(NearbyCategory.EV_CHARGER, "充电桩", Icons.Rounded.EvStation),
-    NearbyCategoryMeta(NearbyCategory.RESTROOM, "公厕", Icons.Rounded.Wc),
+    NearbyCategoryMeta(NearbyCategory.PARKING, "停车场", Icons.Outlined.LocalParking),
+    NearbyCategoryMeta(NearbyCategory.PHARMACY_24H, "24h药店", Icons.Outlined.LocalPharmacy),
+    NearbyCategoryMeta(NearbyCategory.EV_CHARGER, "充电桩", Icons.Outlined.EvStation),
+    NearbyCategoryMeta(NearbyCategory.RESTROOM, "公厕", Icons.Outlined.Wc),
 )
 
 @Composable
@@ -1094,10 +1102,13 @@ fun TravelScreen(
 
     // Manage saved quick place dialog
     manageQuickPlaceDialog?.let { (slot, saved) ->
+        val dialogShape = RoundedCornerShape(RadiusDialog)
         AlertDialog(
             onDismissRequest = { manageQuickPlaceDialog = null },
+            modifier = Modifier.border(1.dp, BorderHairline, dialogShape),
             containerColor = BgSurface,
-            shape = RoundedCornerShape(16.dp),
+            shape = dialogShape,
+            tonalElevation = 0.dp,
             title = {
                 Text(
                     text = "管理「${slot.label}」",
@@ -1127,7 +1138,7 @@ fun TravelScreen(
                             applySavedQuickPlaceAsDestination(saved)
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        leadingIcon = Icons.Rounded.LocationOn,
+                        leadingIcon = Icons.Outlined.LocationOn,
                     )
                     SecondaryActionButton(
                         text = "搜索更换位置",
@@ -1136,7 +1147,7 @@ fun TravelScreen(
                             quickPlaceSearchSlot = slot
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        leadingIcon = Icons.Rounded.Search,
+                        leadingIcon = Icons.Outlined.Search,
                     )
                     SecondaryActionButton(
                         text = "地图重选位置",
@@ -1145,7 +1156,7 @@ fun TravelScreen(
                             quickPlaceMapSlot = slot
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        leadingIcon = Icons.Rounded.Map,
+                        leadingIcon = Icons.Outlined.Map,
                     )
                 }
             },
@@ -1173,17 +1184,20 @@ fun TravelScreen(
 
     // Weather Alert Detail Dialog
     activeAlertDialog?.let { alert ->
+        val dialogShape = RoundedCornerShape(RadiusDialog)
         AlertDialog(
             onDismissRequest = { activeAlertDialog = null },
+            modifier = Modifier.border(1.dp, BorderHairline, dialogShape),
             containerColor = BgSurface,
-            shape = RoundedCornerShape(16.dp),
+            shape = dialogShape,
+            tonalElevation = 0.dp,
             title = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
+                        imageVector = Icons.Outlined.WarningAmber,
                         contentDescription = null,
                         tint = DangerFg,
                         modifier = Modifier.size(22.dp),
@@ -1239,14 +1253,17 @@ private fun TravelTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
+        val cityShape = RoundedCornerShape(RadiusControl)
         Surface(
             modifier = Modifier
                 .defaultMinSize(minHeight = 44.dp)
-                .clip(RoundedCornerShape(999.dp))
+                .clip(cityShape)
                 .clickable(onClick = onCityClick),
             color = BgSurface,
-            shadowElevation = 1.dp,
-            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, BorderHairline),
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+            shape = cityShape,
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1254,7 +1271,7 @@ private fun TravelTopBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.LocationOn,
+                    imageVector = Icons.Outlined.LocationOn,
                     contentDescription = null,
                     tint = BrandPrimary,
                     modifier = Modifier.size(18.dp),
@@ -1267,7 +1284,7 @@ private fun TravelTopBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
                     contentDescription = "切换城市",
                     tint = TextSecondary,
                     modifier = Modifier.size(18.dp),
@@ -1286,13 +1303,17 @@ private fun TravelTopBar(
                 else -> null
             }
             if (holidayChipText != null) {
+                val holidayShape = RoundedCornerShape(RadiusTag)
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = holidayShape,
                     color = BgSubtle,
+                    border = BorderStroke(1.dp, BorderHairline),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
                     modifier = Modifier
                         .padding(start = 8.dp)
                         .defaultMinSize(minHeight = 40.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(holidayShape)
                         .clickable(onClick = onHolidayClick),
                 ) {
                     Box(
@@ -1322,7 +1343,7 @@ private fun TravelTopBar(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.Refresh,
+                        imageVector = Icons.Outlined.Refresh,
                         contentDescription = "刷新天气",
                         tint = TextSecondary,
                         modifier = Modifier.size(20.dp),
@@ -1344,8 +1365,6 @@ private fun OutingDecisionCard(
     onAlertClick: (WeatherAlertItem) -> Unit,
     onRetry: () -> Unit,
 ) {
-    val ext = GatherPointThemeTokens.extendedColors
-
     PorcelainCard(
         contentPadding = PaddingValues(0.dp),
     ) {
@@ -1367,7 +1386,7 @@ private fun OutingDecisionCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
+                        imageVector = Icons.Outlined.ErrorOutline,
                         contentDescription = null,
                         tint = TextMuted,
                         modifier = Modifier.size(20.dp),
@@ -1381,7 +1400,7 @@ private fun OutingDecisionCard(
                 SecondaryActionButton(
                     text = "重新加载",
                     onClick = onRetry,
-                    leadingIcon = Icons.Rounded.Refresh,
+                    leadingIcon = Icons.Outlined.Refresh,
                 )
             }
             return@PorcelainCard
@@ -1406,7 +1425,7 @@ private fun OutingDecisionCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
+                    imageVector = Icons.Outlined.WarningAmber,
                     contentDescription = null,
                     tint = DangerFg,
                     modifier = Modifier.size(16.dp),
@@ -1480,7 +1499,7 @@ private fun OutingDecisionCard(
                 val tempDisplay = briefing.current?.tempC?.let { "${it.roundToInt()}°" } ?: "--"
                 Text(
                     text = tempDisplay,
-                    style = MaterialTheme.typography.displayLarge.tabularNums(),
+                    style = MaterialTheme.typography.displayLarge.monoTabularNums(),
                     color = TextPrimary,
                     maxLines = 1,
                 )
@@ -1509,7 +1528,7 @@ private fun OutingDecisionCard(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
+                                imageVector = Icons.Outlined.CheckCircle,
                                 contentDescription = null,
                                 tint = SafeFg,
                                 modifier = Modifier.size(14.dp),
@@ -1547,12 +1566,13 @@ private fun OutingDecisionCard(
         }
 
         // Real-data outing/packing advice chips (never depends on hardcoded-null aqi)
+        ReceiptDashedDivider(modifier = Modifier.padding(horizontal = 14.dp))
         PackingAdviceBar(briefing = briefing)
 
         // Collapsible single-line footer: living indices & sunset
         val hasFooterData = briefing.indices.isNotEmpty() || !briefing.sunsetTime.isNullOrBlank()
         if (hasFooterData) {
-            HorizontalDivider(color = ext.dividerSubtle, thickness = 1.dp)
+            ReceiptDashedDivider(modifier = Modifier.padding(horizontal = 14.dp))
             val collapsedSummary = buildList {
                 briefing.indices.take(2).forEach { idx ->
                     add("${idx.name}${idx.category}")
@@ -1591,9 +1611,9 @@ private fun OutingDecisionCard(
                     )
                     Icon(
                         imageVector = if (isIndicesExpanded) {
-                            Icons.Rounded.KeyboardArrowUp
+                            Icons.Outlined.KeyboardArrowUp
                         } else {
-                            Icons.Rounded.KeyboardArrowDown
+                            Icons.Outlined.KeyboardArrowDown
                         },
                         contentDescription = null,
                         tint = BrandPrimary,
@@ -1633,7 +1653,7 @@ private fun WeatherLoadingSkeleton() {
         Box(
             modifier = Modifier
                 .size(width = 64.dp, height = 40.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(RadiusControl))
                 .background(BgSubtle),
         )
         Column(
@@ -1644,14 +1664,14 @@ private fun WeatherLoadingSkeleton() {
                 modifier = Modifier
                     .fillMaxWidth(0.75f)
                     .height(16.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(RadiusTag))
                     .background(BgSubtle),
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.45f)
                     .height(12.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(RadiusTag))
                     .background(BgSubtle),
             )
         }
@@ -1661,21 +1681,23 @@ private fun WeatherLoadingSkeleton() {
 @Composable
 private fun AqiCompactPill(aqi: AirQualitySummary) {
     val ext = GatherPointThemeTokens.extendedColors
-    val (bg, fg) = when {
-        aqi.aqi <= 50 -> SafeBg to SafeFg
-        aqi.aqi <= 100 -> BgSubtle to TextSecondary
-        aqi.aqi <= 150 -> ext.warnBg to ext.warnFg
-        else -> DangerBg to DangerFg
+    val (bg, fg, borderColor) = when {
+        aqi.aqi <= 50 -> Triple(SafeBg, SafeFg, SafeFg.copy(alpha = 0.25f))
+        aqi.aqi <= 100 -> Triple(BgSubtle, TextSecondary, BorderHairline)
+        aqi.aqi <= 150 -> Triple(ext.warnBg, ext.warnFg, ext.warnFg.copy(alpha = 0.25f))
+        else -> Triple(DangerBg, DangerFg, DangerFg.copy(alpha = 0.25f))
     }
+    val shape = RoundedCornerShape(RadiusTag)
     Row(
         modifier = Modifier
-            .background(color = bg, shape = RoundedCornerShape(999.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .background(color = bg, shape = shape)
+            .border(width = 1.dp, color = borderColor, shape = shape)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.Air,
+            imageVector = Icons.Outlined.Air,
             contentDescription = null,
             tint = fg,
             modifier = Modifier.size(12.dp),
@@ -1819,13 +1841,16 @@ private fun InvitePartyPillButton(
     hasDestination: Boolean,
     onClick: () -> Unit,
 ) {
+    val shape = RoundedCornerShape(RadiusControl)
     Surface(
         modifier = Modifier
             .defaultMinSize(minHeight = 36.dp)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(shape)
             .clickable(onClick = onClick),
-        color = BrandTint,
-        shape = RoundedCornerShape(999.dp),
+        color = HeroAccent,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        shape = shape,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1835,12 +1860,12 @@ private fun InvitePartyPillButton(
             Text(
                 text = if (hasDestination) "约人去这" else "发起多人聚会",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = BrandPrimary,
+                color = Color.White,
             )
             Icon(
-                imageVector = Icons.Rounded.ArrowForward,
+                imageVector = Icons.Outlined.ArrowForward,
                 contentDescription = null,
-                tint = BrandPrimary,
+                tint = Color.White,
                 modifier = Modifier.size(14.dp),
             )
         }
@@ -1865,7 +1890,6 @@ private fun CommuteInputCard(
     onSwap: () -> Unit,
     onCompare: () -> Unit,
 ) {
-    val ext = GatherPointThemeTokens.extendedColors
     val canSwap = originPlace != null || destinationPlace != null
 
     PorcelainCard(
@@ -1882,11 +1906,13 @@ private fun CommuteInputCard(
         Spacer(modifier = Modifier.height(10.dp))
 
         // Compact Didi/Amap-style 2-row route card with fixed swap button on right
+        val routeCardShape = RoundedCornerShape(RadiusCard)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(BgSubtle.copy(alpha = 0.65f))
+                .clip(routeCardShape)
+                .background(BgCanvas)
+                .border(1.dp, BorderHairline, routeCardShape)
                 .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1902,15 +1928,13 @@ private fun CommuteInputCard(
                     },
                     placeholderTint = if (locationFailed && !isLocating) WarnFg else TextMuted,
                     onRowClick = onPickOrigin,
-                    trailingIcon = Icons.Rounded.MyLocation,
+                    trailingIcon = Icons.Outlined.MyLocation,
                     trailingLabel = if (isLocating) "定位中" else "定位",
                     trailingLoading = isLocating,
                     trailingContentDescription = "定位当前位置",
                     onTrailingClick = onLocateOrigin,
                 )
-                HorizontalDivider(
-                    color = ext.dividerSubtle,
-                    thickness = 1.dp,
+                ReceiptDashedDivider(
                     modifier = Modifier.padding(start = 22.dp, end = 8.dp),
                 )
                 RouteEndpointRow(
@@ -1919,7 +1943,7 @@ private fun CommuteInputCard(
                     placeholder = "输入目的地/商圈",
                     placeholderTint = TextMuted,
                     onRowClick = onPickDestination,
-                    trailingIcon = Icons.Rounded.Map,
+                    trailingIcon = Icons.Outlined.Map,
                     trailingLabel = "地图选",
                     trailingLoading = false,
                     trailingContentDescription = "地图选目的地",
@@ -1928,16 +1952,20 @@ private fun CommuteInputCard(
             }
 
             // Always reserved fixed slot so layout never jumps
+            val swapShape = RoundedCornerShape(RadiusControl)
             IconButton(
                 onClick = onSwap,
                 enabled = canSwap,
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (canSwap) BgSurface else Color.Transparent),
+                    .clip(swapShape)
+                    .background(if (canSwap) BgSurface else Color.Transparent)
+                    .let { base ->
+                        if (canSwap) base.border(1.dp, BorderHairline, swapShape) else base
+                    },
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.SwapVert,
+                    imageVector = Icons.Outlined.SwapVert,
                     contentDescription = "互换起终点",
                     tint = if (canSwap) TextSecondary else TextMuted.copy(alpha = 0.45f),
                     modifier = Modifier.size(19.dp),
@@ -1952,7 +1980,7 @@ private fun CommuteInputCard(
             onClick = onCompare,
             enabled = originPlace != null && destinationPlace != null && !isComparing,
             modifier = Modifier.fillMaxWidth(),
-            leadingIcon = if (isComparing) null else Icons.Rounded.Search,
+            leadingIcon = if (isComparing) null else Icons.Outlined.Search,
         )
     }
 }
@@ -1981,7 +2009,7 @@ private fun RouteEndpointRow(
             modifier = Modifier
                 .weight(1f)
                 .defaultMinSize(minHeight = 42.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(RadiusControl))
                 .clickable(onClick = onRowClick)
                 .padding(vertical = 8.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2007,20 +2035,24 @@ private fun RouteEndpointRow(
             )
             if (value == null) {
                 Icon(
-                    imageVector = Icons.Rounded.Search,
+                    imageVector = Icons.Outlined.Search,
                     contentDescription = "点击输入搜索",
                     tint = TextMuted.copy(alpha = 0.7f),
                     modifier = Modifier.size(16.dp),
                 )
             }
         }
+        val trailingShape = RoundedCornerShape(RadiusControl)
         Surface(
             modifier = Modifier
                 .defaultMinSize(minHeight = 32.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(trailingShape)
                 .clickable(enabled = !trailingLoading, onClick = onTrailingClick),
-            color = BrandTint,
-            shape = RoundedCornerShape(8.dp),
+            color = BgSurface,
+            border = BorderStroke(1.dp, BorderHairline),
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+            shape = trailingShape,
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -2031,20 +2063,20 @@ private fun RouteEndpointRow(
                     CircularProgressIndicator(
                         modifier = Modifier.size(13.dp),
                         strokeWidth = 1.8.dp,
-                        color = BrandPrimary,
+                        color = InkPrimary,
                     )
                 } else {
                     Icon(
                         imageVector = trailingIcon,
                         contentDescription = trailingContentDescription,
-                        tint = BrandPrimary,
+                        tint = TextPrimary,
                         modifier = Modifier.size(14.dp),
                     )
                 }
                 Text(
                     text = trailingLabel,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = BrandPrimary,
+                    color = TextPrimary,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -2076,10 +2108,10 @@ private fun QuickPlacesBar(
             QUICK_PLACE_SLOTS.forEach { slot ->
                 val saved = pinnedPlaces.firstOrNull { it.slotId == slot.slotId }
                 val slotIcon = when (slot.slotId) {
-                    QUICK_SLOT_HOME -> Icons.Rounded.Home
-                    QUICK_SLOT_WORK -> Icons.Rounded.Work
-                    QUICK_SLOT_SCHOOL -> Icons.Rounded.School
-                    else -> Icons.Rounded.LocationOn
+                    QUICK_SLOT_HOME -> Icons.Outlined.Home
+                    QUICK_SLOT_WORK -> Icons.Outlined.Work
+                    QUICK_SLOT_SCHOOL -> Icons.Outlined.School
+                    else -> Icons.Outlined.LocationOn
                 }
                 val isOtherCity = saved != null &&
                     saved.city.isNotBlank() &&
@@ -2089,19 +2121,23 @@ private fun QuickPlacesBar(
                     isOtherCity -> "${slot.label}(${normalizeCityKey(saved.city)})"
                     else -> "${slot.label}·${compactQuickPlaceName(saved.name, currentCity)}"
                 }
+                val slotShape = RoundedCornerShape(RadiusControl)
                 Surface(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 36.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(slotShape)
                         .combinedClickable(
                             onClick = { onQuickPlaceClick(slot, saved) },
                             onLongClick = {
                                 if (saved != null) onQuickPlaceManage(slot, saved)
                             },
                         ),
-                    shape = RoundedCornerShape(10.dp),
-                    color = BgSubtle,
+                    shape = slotShape,
+                    color = BgCanvas,
+                    border = BorderStroke(1.dp, BorderHairline),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -2159,11 +2195,13 @@ private fun RecommendedCommuteCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f),
             ) {
+                val iconBoxShape = RoundedCornerShape(RadiusControl)
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(BrandTint),
+                        .clip(iconBoxShape)
+                        .background(BrandTint)
+                        .border(1.dp, BrandPrimary.copy(alpha = 0.25f), iconBoxShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -2184,15 +2222,16 @@ private fun RecommendedCommuteCard(
             }
 
             Column(horizontalAlignment = Alignment.End) {
+                val durationLabel = formatDuration(option.durationMinutes)
                 Text(
-                    text = formatDuration(option.durationMinutes),
-                    style = MaterialTheme.typography.titleMedium.tabularNums(),
+                    text = durationLabel,
+                    style = MaterialTheme.typography.titleMedium.metricNums(durationLabel),
                     color = BrandPrimary,
                 )
                 cleanCostDisplay(option.costDisplay)?.let { cost ->
                     Text(
                         text = cost,
-                        style = MaterialTheme.typography.bodySmall.tabularNums(),
+                        style = MaterialTheme.typography.bodySmall.metricNums(cost),
                         color = TextSecondary,
                     )
                 }
@@ -2251,7 +2290,7 @@ private fun RecommendedCommuteCard(
             text = "高德导航",
             onClick = onNavigate,
             modifier = Modifier.fillMaxWidth(),
-            leadingIcon = Icons.Rounded.Navigation,
+            leadingIcon = Icons.Outlined.Navigation,
         )
     }
 }
@@ -2269,11 +2308,13 @@ private fun CompactAlternativeRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val iconBoxShape = RoundedCornerShape(RadiusControl)
             Box(
                 modifier = Modifier
                     .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(BgSubtle),
+                    .clip(iconBoxShape)
+                    .background(BgSubtle)
+                    .border(1.dp, BorderHairline, iconBoxShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -2298,15 +2339,16 @@ private fun CompactAlternativeRow(
                         color = TextPrimary,
                         maxLines = 1,
                     )
+                    val durationLabel = formatDuration(option.durationMinutes)
                     Text(
-                        text = formatDuration(option.durationMinutes),
-                        style = MaterialTheme.typography.bodyMedium.tabularNums(),
+                        text = durationLabel,
+                        style = MaterialTheme.typography.bodyMedium.metricNums(durationLabel),
                         color = TextPrimary,
                     )
                     cleanCostDisplay(option.costDisplay)?.let { cost ->
                         Text(
                             text = cost,
-                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                            style = MaterialTheme.typography.bodySmall.metricNums(cost),
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -2322,13 +2364,17 @@ private fun CompactAlternativeRow(
                 )
             }
 
+            val navShape = RoundedCornerShape(RadiusControl)
             Surface(
                 modifier = Modifier
                     .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(navShape)
                     .clickable(onClick = onNavigate),
-                color = BgSubtle,
-                shape = RoundedCornerShape(10.dp),
+                color = BgSurface,
+                border = BorderStroke(1.dp, BorderHairline),
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+                shape = navShape,
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -2409,9 +2455,9 @@ private fun NearbyAmenitiesSection(
             ) {
                 Icon(
                     imageVector = if (effectiveAnchor == NearbyAnchorType.DESTINATION) {
-                        Icons.Rounded.LocationOn
+                        Icons.Outlined.LocationOn
                     } else {
-                        Icons.Rounded.MyLocation
+                        Icons.Outlined.MyLocation
                     },
                     contentDescription = null,
                     tint = TextMuted,
@@ -2436,15 +2482,18 @@ private fun NearbyAmenitiesSection(
         ) {
             NEARBY_CATEGORIES.forEach { meta ->
                 val isSelected = selectedCategory == meta.category
+                val tileShape = RoundedCornerShape(RadiusControl)
                 Surface(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 56.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(tileShape)
                         .clickable { onSelectCategory(meta.category) },
-                    color = if (isSelected) BrandTint else BgSubtle,
-                    shape = RoundedCornerShape(12.dp),
-                    border = if (isSelected) BorderStroke(1.5.dp, BrandPrimary) else null,
+                    color = if (isSelected) InkPrimary else BgSurface,
+                    shape = tileShape,
+                    border = BorderStroke(1.dp, if (isSelected) InkPrimary else BorderHairline),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
                 ) {
                     Column(
                         modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
@@ -2454,7 +2503,7 @@ private fun NearbyAmenitiesSection(
                         Icon(
                             imageVector = meta.icon,
                             contentDescription = null,
-                            tint = if (isSelected) BrandPrimary else TextSecondary,
+                            tint = if (isSelected) Color.White else TextSecondary,
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
@@ -2462,7 +2511,7 @@ private fun NearbyAmenitiesSection(
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             ),
-                            color = if (isSelected) BrandPressed else TextPrimary,
+                            color = if (isSelected) Color.White else TextPrimary,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -2541,10 +2590,7 @@ private fun NearbyAmenitiesSection(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsToShow.forEachIndexed { idx, item ->
                         if (idx > 0) {
-                            HorizontalDivider(
-                                color = GatherPointThemeTokens.extendedColors.dividerSubtle,
-                                thickness = 1.dp,
-                            )
+                            ReceiptDashedDivider()
                         }
                         NearbyFacilityRow(
                             item = item,
@@ -2619,7 +2665,7 @@ private fun NearbyFacilityRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Schedule,
+                        imageVector = Icons.Outlined.Schedule,
                         contentDescription = null,
                         tint = TextMuted,
                         modifier = Modifier.size(13.dp),
@@ -2635,13 +2681,17 @@ private fun NearbyFacilityRow(
             }
         }
 
+        val navShape = RoundedCornerShape(RadiusControl)
         Surface(
             modifier = Modifier
                 .defaultMinSize(minWidth = 52.dp, minHeight = 40.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(navShape)
                 .clickable(onClick = onNavigate),
-            color = BrandTint,
-            shape = RoundedCornerShape(10.dp),
+            color = BgSurface,
+            border = BorderStroke(1.dp, BorderHairline),
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+            shape = navShape,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -2649,15 +2699,15 @@ private fun NearbyFacilityRow(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Navigation,
+                    imageVector = Icons.Outlined.Navigation,
                     contentDescription = null,
-                    tint = BrandPrimary,
+                    tint = TextPrimary,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
                     text = "导航",
                     style = MaterialTheme.typography.labelLarge,
-                    color = BrandPrimary,
+                    color = TextPrimary,
                 )
             }
         }
@@ -2670,23 +2720,25 @@ private fun InlineNoticeCard(
     tone: WarmPillTone,
 ) {
     val ext = GatherPointThemeTokens.extendedColors
-    val (bg, fg) = when (tone) {
-        WarmPillTone.Danger -> DangerBg to DangerFg
-        WarmPillTone.Warn -> ext.warnBg to ext.warnFg
-        WarmPillTone.Safe -> SafeBg to SafeFg
-        else -> BgSubtle to TextSecondary
+    val (bg, fg, borderColor) = when (tone) {
+        WarmPillTone.Danger -> Triple(DangerBg, DangerFg, DangerFg.copy(alpha = 0.25f))
+        WarmPillTone.Warn -> Triple(ext.warnBg, ext.warnFg, ext.warnFg.copy(alpha = 0.25f))
+        WarmPillTone.Safe -> Triple(SafeBg, SafeFg, SafeFg.copy(alpha = 0.25f))
+        else -> Triple(BgSubtle, TextSecondary, BorderHairline)
     }
+    val shape = RoundedCornerShape(RadiusControl)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
             .background(bg)
+            .border(1.dp, borderColor, shape)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.ErrorOutline,
+            imageVector = Icons.Outlined.ErrorOutline,
             contentDescription = null,
             tint = fg,
             modifier = Modifier.size(16.dp),
@@ -2762,9 +2814,11 @@ private fun LandmarkSearchDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .heightIn(max = 520.dp),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(RadiusDialog),
             color = BgSurface,
-            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, BorderHairline),
+            shadowElevation = 2.dp,
+            tonalElevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -2785,7 +2839,7 @@ private fun LandmarkSearchDialog(
                         modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = Icons.Outlined.Close,
                             contentDescription = "关闭",
                             tint = TextSecondary,
                         )
@@ -2798,14 +2852,19 @@ private fun LandmarkSearchDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val inputShape = RoundedCornerShape(RadiusControl)
                     Surface(
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                        shape = RoundedCornerShape(12.dp),
+                            .clip(inputShape),
+                        shape = inputShape,
                         color = BgSubtle,
-                        border = if (isInputFocused) BorderStroke(1.5.dp, BrandPrimary) else null,
+                        border = if (isInputFocused) {
+                            BorderStroke(1.5.dp, BrandPrimary)
+                        } else {
+                            BorderStroke(1.dp, BorderHairline)
+                        },
                         tonalElevation = 0.dp,
                         shadowElevation = 0.dp,
                     ) {
@@ -2817,7 +2876,7 @@ private fun LandmarkSearchDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Search,
+                                imageVector = Icons.Outlined.Search,
                                 contentDescription = null,
                                 tint = if (isInputFocused) BrandPrimary else TextSecondary,
                                 modifier = Modifier.size(18.dp),
@@ -2869,7 +2928,7 @@ private fun LandmarkSearchDialog(
                                     modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Close,
+                                        imageVector = Icons.Outlined.Close,
                                         contentDescription = "清除",
                                         tint = TextMuted,
                                         modifier = Modifier.size(16.dp),
@@ -2894,7 +2953,7 @@ private fun LandmarkSearchDialog(
                         GpChoiceChip(
                             text = "用当前定位",
                             selected = false,
-                            leadingIcon = Icons.Rounded.MyLocation,
+                            leadingIcon = Icons.Outlined.MyLocation,
                             onClick = onUseCurrentLocation,
                             modifier = Modifier.weight(1f),
                         )
@@ -2902,7 +2961,7 @@ private fun LandmarkSearchDialog(
                     GpChoiceChip(
                         text = "地图选点",
                         selected = false,
-                        leadingIcon = Icons.Rounded.Map,
+                        leadingIcon = Icons.Outlined.Map,
                         onClick = onOpenMapPicker,
                         modifier = Modifier.weight(1f),
                     )
@@ -2960,7 +3019,7 @@ private fun LandmarkSearchDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .defaultMinSize(minHeight = 52.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(RadiusControl))
                                         .clickable { onSelect(candidate) }
                                         .padding(horizontal = 8.dp, vertical = 10.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -2988,10 +3047,7 @@ private fun LandmarkSearchDialog(
                                         )
                                     }
                                 }
-                                HorizontalDivider(
-                                    color = GatherPointThemeTokens.extendedColors.dividerSubtle,
-                                    thickness = 1.dp,
-                                )
+                                ReceiptDashedDivider()
                             }
                         }
                     }
@@ -3018,14 +3074,14 @@ private fun LandmarkSearchDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .defaultMinSize(minHeight = 46.dp)
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(RoundedCornerShape(RadiusControl))
                                             .clickable { onSelect(recent.toGeoCandidate()) }
                                             .padding(horizontal = 8.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.History,
+                                            imageVector = Icons.Outlined.History,
                                             contentDescription = null,
                                             tint = TextMuted,
                                             modifier = Modifier.size(18.dp),
@@ -3086,13 +3142,18 @@ private fun LandmarkSearchDialog(
     }
 }
 
+private fun androidx.compose.ui.text.TextStyle.metricNums(text: String): androidx.compose.ui.text.TextStyle {
+    val hasCjk = text.any { it.code > 0x7F && it != '°' && it != '¥' && it != '·' && it != '—' }
+    return if (hasCjk) tabularNums() else monoTabularNums()
+}
+
 private fun commuteModeIcon(mode: CommuteMode): ImageVector = when (mode) {
-    CommuteMode.TRANSIT -> Icons.Rounded.DirectionsTransit
-    CommuteMode.TAXI -> Icons.Rounded.LocalTaxi
-    CommuteMode.DRIVING -> Icons.Rounded.DirectionsCar
-    CommuteMode.BICYCLING -> Icons.Rounded.DirectionsBike
-    CommuteMode.EBIKE -> Icons.Rounded.ElectricBike
-    CommuteMode.WALKING -> Icons.Rounded.DirectionsWalk
+    CommuteMode.TRANSIT -> Icons.Outlined.DirectionsTransit
+    CommuteMode.TAXI -> Icons.Outlined.LocalTaxi
+    CommuteMode.DRIVING -> Icons.Outlined.DirectionsCar
+    CommuteMode.BICYCLING -> Icons.Outlined.DirectionsBike
+    CommuteMode.EBIKE -> Icons.Outlined.ElectricBike
+    CommuteMode.WALKING -> Icons.Outlined.DirectionsWalk
 }
 
 private fun formatDuration(minutes: Int): String {

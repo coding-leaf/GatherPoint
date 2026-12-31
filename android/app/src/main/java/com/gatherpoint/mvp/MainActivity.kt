@@ -27,12 +27,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -52,8 +53,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
@@ -75,9 +74,9 @@ import com.gatherpoint.mvp.core.network.SessionStatus
 import com.gatherpoint.mvp.core.network.TimeSlot
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSurface
-import com.gatherpoint.mvp.core.ui.BrandPrimary
-import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.GatherPointTheme
+import com.gatherpoint.mvp.core.ui.InkPrimary
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.widget.refreshGatherPointWidgets
@@ -112,10 +111,10 @@ private enum class MainTab(
     val labelRes: Int,
     val icon: ImageVector,
 ) {
-    TRAVEL("travel", R.string.tab_travel, Icons.Rounded.Explore),
-    PARTY("party", R.string.tab_party, Icons.Rounded.Groups),
-    ASSISTANT("assistant", R.string.tab_assistant, Icons.Rounded.AutoAwesome),
-    FOOTPRINT("footprint", R.string.tab_footprint, Icons.Rounded.Map),
+    TRAVEL("travel", R.string.tab_travel, Icons.Outlined.Explore),
+    PARTY("party", R.string.tab_party, Icons.Outlined.Groups),
+    ASSISTANT("assistant", R.string.tab_assistant, Icons.Outlined.AutoAwesome),
+    FOOTPRINT("footprint", R.string.tab_footprint, Icons.Outlined.Map),
 }
 
 class MainActivity : ComponentActivity() {
@@ -364,52 +363,65 @@ private fun GatherPointShell(
         bottomBar = {
             Surface(
                 color = BgSurface,
-                shadowElevation = 8.dp,
+                shadowElevation = 0.dp,
                 tonalElevation = 0.dp,
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .height(58.dp)
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .navigationBarsPadding(),
                 ) {
-                    MainTab.entries.forEach { tab ->
-                        val isSelected = selectedTab == tab
-                        val contentColor = if (isSelected) BrandPrimary else TextMuted
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(role = Role.Tab) { selectedTab = tab },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                        ) {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = BorderHairline,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val isSelected = selectedTab == tab
+                            val contentColor = if (isSelected) InkPrimary else TextMuted
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (isSelected) BrandTint else Color.Transparent)
-                                    .padding(horizontal = 14.dp, vertical = 3.dp),
-                                contentAlignment = Alignment.Center,
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clickable(role = Role.Tab) { selectedTab = tab },
                             ) {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = stringResource(tab.labelRes),
-                                    tint = contentColor,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .width(24.dp)
+                                            .height(2.dp)
+                                            .background(InkPrimary),
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.align(Alignment.Center),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                                ) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = stringResource(tab.labelRes),
+                                        tint = contentColor,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(tab.labelRes),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        color = contentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                            Text(
-                                text = stringResource(tab.labelRes),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                ),
-                                color = contentColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
                 }

@@ -2,34 +2,43 @@ package com.gatherpoint.mvp.feature.footprint
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.gatherpoint.mvp.core.database.PartyFootprintEntity
 import com.gatherpoint.mvp.core.network.GatherPointJson
-import com.gatherpoint.mvp.core.ui.BgSubtle
-import com.gatherpoint.mvp.core.ui.BrandPrimary
-import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.HeroAccent
+import com.gatherpoint.mvp.core.ui.InkPrimary
+import com.gatherpoint.mvp.core.ui.PorcelainCard
+import com.gatherpoint.mvp.core.ui.RadiusControl
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
-import com.gatherpoint.mvp.core.ui.tabularNums
+import com.gatherpoint.mvp.core.ui.monoTabularNums
 
 data class FootprintExplorationSummary(
     val cityCount: Int,
@@ -93,6 +102,8 @@ private fun decodeStringListSafe(rawJson: String): List<String> {
     }.getOrDefault(emptyList())
 }
 
+private val StampPaperTint = Color(0xFFFFFBF7)
+
 @Composable
 internal fun CityBadgeStrip(
     footprints: List<PartyFootprintEntity>,
@@ -101,14 +112,12 @@ internal fun CityBadgeStrip(
     if (footprints.isEmpty()) return
     val summary = remember(footprints) { buildFootprintExplorationSummary(footprints) }
 
-    Surface(
-        color = BrandTint.copy(alpha = 0.55f),
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier.fillMaxWidth(),
+    PorcelainCard(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -120,9 +129,9 @@ internal fun CityBadgeStrip(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Explore,
+                        imageVector = Icons.Outlined.Explore,
                         contentDescription = null,
-                        tint = BrandPrimary,
+                        tint = HeroAccent,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
@@ -136,11 +145,35 @@ internal fun CityBadgeStrip(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ExplorationMetricChip("点亮商圈", "${summary.hubCount} 个", Modifier.weight(1f))
-                ExplorationMetricChip("覆盖城市", "${summary.cityCount} 城", Modifier.weight(1f))
-                ExplorationMetricChip("累计同行", "${summary.totalAttendances} 人次", Modifier.weight(1f))
+                ExplorationMetricChip(
+                    label = "点亮商圈",
+                    count = "${summary.hubCount}",
+                    unit = "个",
+                    accentColor = HeroAccent,
+                    fillColor = StampPaperTint,
+                    rotationDegrees = -1.8f,
+                    modifier = Modifier.weight(1f),
+                )
+                ExplorationMetricChip(
+                    label = "覆盖城市",
+                    count = "${summary.cityCount}",
+                    unit = "城",
+                    accentColor = InkPrimary,
+                    fillColor = BgSurface,
+                    rotationDegrees = 1.4f,
+                    modifier = Modifier.weight(1f),
+                )
+                ExplorationMetricChip(
+                    label = "累计同行",
+                    count = "${summary.totalAttendances}",
+                    unit = "人次",
+                    accentColor = HeroAccent,
+                    fillColor = StampPaperTint,
+                    rotationDegrees = -1.2f,
+                    modifier = Modifier.weight(1f),
+                )
             }
 
             Text(
@@ -155,29 +188,65 @@ internal fun CityBadgeStrip(
 @Composable
 private fun ExplorationMetricChip(
     label: String,
-    value: String,
+    count: String,
+    unit: String,
+    accentColor: Color,
+    fillColor: Color,
+    rotationDegrees: Float,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        color = BgSubtle.copy(alpha = 0.85f),
-        shape = RoundedCornerShape(10.dp),
-        modifier = modifier,
+    Column(
+        modifier = modifier
+            .graphicsLayer { rotationZ = rotationDegrees }
+            .drawBehind {
+                val strokePx = 1.2.dp.toPx()
+                val hs = strokePx * 0.5f
+                val cornerPx = RadiusControl.toPx()
+                drawRoundRect(
+                    color = fillColor,
+                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                )
+                drawRoundRect(
+                    color = accentColor.copy(alpha = 0.72f),
+                    topLeft = Offset(hs, hs),
+                    size = Size(size.width - strokePx, size.height - strokePx),
+                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    style = Stroke(
+                        width = strokePx,
+                        pathEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(4.dp.toPx(), 2.5.dp.toPx()),
+                            0f,
+                        ),
+                    ),
+                )
+            }
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall.tabularNums(),
+                text = count,
+                style = MaterialTheme.typography.titleSmall.monoTabularNums(),
                 fontWeight = FontWeight.Bold,
-                color = TextPrimary,
+                color = accentColor,
+                maxLines = 1,
             )
             Text(
-                text = label,
+                text = unit,
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
+                color = TextSecondary,
+                maxLines = 1,
+                modifier = Modifier.padding(bottom = 1.dp),
             )
         }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+            maxLines = 1,
+        )
     }
 }

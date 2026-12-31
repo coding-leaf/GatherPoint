@@ -1,6 +1,7 @@
 ---
 covers:
   - android/app/src/main/java/com/gatherpoint/mvp/**/*.kt
+  - android/app/build.gradle.kts
 watch:
   - android/app/src/main/java/com/gatherpoint/mvp/core/ui/GpComponents.kt
   - android/app/src/main/java/com/gatherpoint/mvp/di/AppContainer.kt
@@ -17,7 +18,7 @@ watch:
 - **上下文清晰的交互控件**：仅在已选目的地时显示「出发地附近 / 目的地附近」切换与「约人去这」指向文案；周边锚点直接展示可读地标名（如「人民广场附近」）。
 
 ## 统一组件与 Compose 排版
-- **复用基础组件库**：所有输入框、选项胶囊、分段切换与抽屉顶底栏统一复用 `core/ui/GpComponents.kt`（`GpInputField` / `GpChoiceChip` / `GpSegmentedSwitch` / `GpSheetHeader` / `GpSheetActionBar`），保持外置清晰标签、选中态品牌橙高亮、未选中态柔和无框的视觉层级一致。
+- **复用基础组件库**：所有输入框、印刷标签、分段切换、票根组件与抽屉顶底栏统一复用 `core/ui/GpComponents.kt`、`Theme.kt` 与 `ReceiptComponents.kt`，保持暖纸细框（5/4/3dp 小圆角 + 1dp 细线）、炭墨主控 + 每屏唯一赤陶橙主 CTA、`Outlined` 线性图标与纯数字 `monoTabularNums()` 的视觉层级一致。
 - **轻量高密列表**：多条商家或方案推荐统一收拢在单张圆角卡片内以细分隔线串联，单行右侧使用轻巧小胶囊（「导航」「约这里」），保持一屏良好浏览密度。
 - **安全区表单抽屉**：承载表单的 `ModalBottomSheet` 统一配合 `Modifier.statusBarsPadding()`、合理高度上限（如 `fillMaxHeight(0.88f)`）与内部可滚 `weight(1f)`，确保顶部圆角清晰位于状态栏下方、底部操作栏始终稳固可见。
 
@@ -30,6 +31,7 @@ watch:
 - **发起人默认资料与同城定位缓存**：`AppContainer.lastKnownLocation` 仅缓存在内存中的真实 GPS 坐标；发起人自动入列优先匹配同城定位/默认资料/常去地点，严禁跨城混用或伪造市中心坐标，对外昵称默认 `团长` 并引导自定义（本机大厅列表附加品牌橙 `我` 标）。
 
 ## 运行态隔离与本地持久化红线
+- **高德 3DMap ABI 与隐私合规红线**：`com.amap.api:3dmap:10.0.600` 仅含 `arm64-v8a` / `armeabi-v7a` 原生库（无 `x86_64`），`abiFilters` 严禁包含 `x86_64`，否则 ARM 转译模拟器会按 `x86_64` 启动报 `libAMapSDK_MAP_v10_0_600.so not found`（地图黑屏）；创建 `MapView` 前必须先调用 `MapsInitializer.updatePrivacyShow/Agree`。
 - **原生 MapView 切页隔离**：置于 `KeepAliveTabSlot` 内的原生高德 `MapView` 须透传 `isTabActive`，失活时执行 `onPause() + View.GONE` 且在 `ON_RESUME` 时门控恢复，防止 `GLSurfaceView` 切页残影。
 - **本地持久化与多局通知隔离**：Room 结构演进仅允许显式无损 `Migration`，服务端摘要回写本地会话时须保留本机专属列（如 `myNickname`）；赴约通知按 `sessionId` 派生独立通知 ID 与 `PendingIntent` requestCode，即时提醒不入队 `WorkManager` 防双弹。
 - **跨 Tab 与外部入口一次性路由防回弹**：从 App Shortcuts、桌面微件或跨 Tab 回调触发一次性跳转（如切到「拍菜单」或定位某聚会护航页）时，一次性状态须用独立哨兵（`null` 或递增 `seq`）而非合法业务态（如 `0`）表示已消费，且须显式复位目标保活页的临时态（如 `isCreatingNew = false`），防止 `LaunchedEffect` 重组回弹或同 `sessionId` 重入失效；桌面微件坚持纯事件驱动与绝对时刻展示（`updatePeriodMillis="0"`、禁相对倒计时与后台轮询）。

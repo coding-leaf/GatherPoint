@@ -1,15 +1,15 @@
 {
   ".trellis/spec/android-client-ux.md": {
-    "specHash": "274161b9a587c6f26bd82bc0255258d4",
+    "specHash": "2c59aaa6884569bc2d1352f7d9d95a28",
     "files": {
       "android/app/src/main/java/com/gatherpoint/mvp/core/location/LocationHelper.kt": "2b25dc3c2148a5deffc968425f486075",
-      "android/app/src/main/java/com/gatherpoint/mvp/core/ui/GpComponents.kt": "0bc324b19b7eba7d4dabb468e7080f96",
+      "android/app/src/main/java/com/gatherpoint/mvp/core/ui/GpComponents.kt": "69d04a77c8d9b9f5eb9413833b176395",
       "android/app/src/main/java/com/gatherpoint/mvp/core/ui/NativeHelpers.kt": "8ce288b2432047c6fc4ac39bd7376f9d",
       "android/app/src/main/java/com/gatherpoint/mvp/di/AppContainer.kt": "a0df8112b41556e3d349310a6782aee4"
     }
   },
   ".trellis/spec/server-contracts.md": {
-    "specHash": "481076df3ae091ab010daa58ece25c0a",
+    "specHash": "4a5eda15061580b946b0515e232c1394",
     "files": {
       "server/app/gateways/qweather.py": "d79b27e0dab7faa1149ba5ef670d687c",
       "server/app/main.py": "0f061647da3a22123e69144024523433",

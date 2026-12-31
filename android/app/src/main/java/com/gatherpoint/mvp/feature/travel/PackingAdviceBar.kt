@@ -1,5 +1,6 @@
 package com.gatherpoint.mvp.feature.travel
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,11 +12,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Checkroom
-import androidx.compose.material.icons.rounded.Umbrella
-import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.outlined.Air
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Checkroom
+import androidx.compose.material.icons.outlined.Umbrella
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -34,8 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.gatherpoint.mvp.core.network.TravelBriefingResponse
 import com.gatherpoint.mvp.core.ui.BgSubtle
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
+import com.gatherpoint.mvp.core.ui.RadiusTag
 import com.gatherpoint.mvp.core.ui.SafeBg
 import com.gatherpoint.mvp.core.ui.SafeFg
 import com.gatherpoint.mvp.core.ui.TextSecondary
@@ -224,11 +227,21 @@ internal fun PackingAdviceBar(
                     chip.kind == PackingChipKind.LIGHT -> SafeFg
                     else -> TextSecondary
                 }
+                val borderColor = when {
+                    isSelected -> BrandPrimary.copy(alpha = 0.40f)
+                    chip.isWarning -> WarnFg.copy(alpha = 0.25f)
+                    chip.kind == PackingChipKind.LIGHT -> SafeFg.copy(alpha = 0.25f)
+                    else -> BorderHairline
+                }
+                val chipShape = RoundedCornerShape(RadiusTag)
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = chipShape,
                     color = bg,
+                    border = BorderStroke(1.dp, borderColor),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(chipShape)
                         .clickable(role = Role.Button) {
                             selectedId = if (isSelected) null else chip.id
                         },
@@ -268,9 +281,9 @@ internal fun PackingAdviceBar(
 }
 
 private fun chipIcon(kind: PackingChipKind): ImageVector = when (kind) {
-    PackingChipKind.UMBRELLA -> Icons.Rounded.Umbrella
-    PackingChipKind.COAT -> Icons.Rounded.Checkroom
-    PackingChipKind.WIND -> Icons.Rounded.Air
-    PackingChipKind.SUNSCREEN -> Icons.Rounded.WbSunny
-    PackingChipKind.LIGHT -> Icons.Rounded.CheckCircle
+    PackingChipKind.UMBRELLA -> Icons.Outlined.Umbrella
+    PackingChipKind.COAT -> Icons.Outlined.Checkroom
+    PackingChipKind.WIND -> Icons.Outlined.Air
+    PackingChipKind.SUNSCREEN -> Icons.Outlined.WbSunny
+    PackingChipKind.LIGHT -> Icons.Outlined.CheckCircle
 }

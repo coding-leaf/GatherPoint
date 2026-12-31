@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +26,10 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,21 +39,20 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RestaurantMenu
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RestaurantMenu
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -68,7 +70,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -77,6 +78,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,6 +97,7 @@ import com.gatherpoint.mvp.core.network.WaiterCardSummary
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.CustomAvoidNotesStore
@@ -102,19 +105,22 @@ import com.gatherpoint.mvp.core.ui.DangerBg
 import com.gatherpoint.mvp.core.ui.DangerFg
 import com.gatherpoint.mvp.core.ui.GpChoiceChip
 import com.gatherpoint.mvp.core.ui.GpInputField
+import com.gatherpoint.mvp.core.ui.GpMemberTag
+import com.gatherpoint.mvp.core.ui.HeroAccent
+import com.gatherpoint.mvp.core.ui.HeroActionButton
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusTag
+import com.gatherpoint.mvp.core.ui.ReceiptCard
+import com.gatherpoint.mvp.core.ui.ReceiptDashedDivider
 import com.gatherpoint.mvp.core.ui.SafeBg
 import com.gatherpoint.mvp.core.ui.SafeFg
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
-import com.gatherpoint.mvp.core.ui.WaiterAlert
-import com.gatherpoint.mvp.core.ui.WaiterAlertBg
-import com.gatherpoint.mvp.core.ui.WaiterBg
-import com.gatherpoint.mvp.core.ui.WaiterFg
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
 import com.gatherpoint.mvp.core.ui.WarnBg
@@ -122,6 +128,7 @@ import com.gatherpoint.mvp.core.ui.WarnFg
 import com.gatherpoint.mvp.core.ui.createCameraCaptureTarget
 import com.gatherpoint.mvp.core.ui.decodeDownsampledPreviewBitmap
 import com.gatherpoint.mvp.core.ui.encodeCapturedPhotoAndPurge
+import com.gatherpoint.mvp.core.ui.monoTabularNums
 import com.gatherpoint.mvp.core.ui.purgeTempFile
 import com.gatherpoint.mvp.core.ui.resolveDefaultMenuMode
 import com.gatherpoint.mvp.core.ui.tabularNums
@@ -132,6 +139,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.io.IOException
+
+internal fun formatKitchenNoteGuestBadge(guestCount: Int): String =
+    "本桌 ${guestCount.coerceAtLeast(1)} 位"
+
+internal fun formatKitchenNoteHeadline(rawHeadline: String): String =
+    rawHeadline.trim().ifBlank { "您好，烦请后厨特别留意" }
+
+internal fun formatKitchenAvoidIndex(index: Int): String =
+    (index + 1).coerceAtLeast(1).toString().padStart(2, '0')
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -428,7 +444,7 @@ fun MenuScannerTab(container: AppContainer) {
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             MissingPhotoPlaceholder(
-                                icon = Icons.Rounded.Groups,
+                                icon = Icons.Outlined.Groups,
                                 size = 48.dp,
                                 iconSize = 24.dp,
                             )
@@ -496,9 +512,10 @@ fun MenuScannerTab(container: AppContainer) {
                             if (!sessionLoadError.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(RadiusControl),
                                     color = DangerBg,
-                                    border = BorderStroke(1.dp, DangerFg.copy(alpha = 0.45f)),
+                                    border = BorderStroke(1.dp, DangerFg.copy(alpha = 0.4f)),
+                                    shadowElevation = 0.dp,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
@@ -507,7 +524,7 @@ fun MenuScannerTab(container: AppContainer) {
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.ErrorOutline,
+                                            imageVector = Icons.Outlined.ErrorOutline,
                                             contentDescription = null,
                                             tint = DangerFg,
                                             modifier = Modifier.size(18.dp),
@@ -521,10 +538,12 @@ fun MenuScannerTab(container: AppContainer) {
                                         Surface(
                                             modifier = Modifier
                                                 .defaultMinSize(minHeight = 36.dp)
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .clip(RoundedCornerShape(RadiusControl))
                                                 .clickable(role = Role.Button) { sessionRetryKey++ },
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = RoundedCornerShape(RadiusControl),
                                             color = BgSurface,
+                                            border = BorderStroke(1.dp, DangerFg.copy(alpha = 0.35f)),
+                                            shadowElevation = 0.dp,
                                         ) {
                                             Text(
                                                 text = "重试",
@@ -580,7 +599,6 @@ fun MenuScannerTab(container: AppContainer) {
                                                 soloAvoidTags + tag
                                             }
                                         },
-                                        cornerRadius = 999.dp,
                                     )
                                 }
                             }
@@ -604,7 +622,7 @@ fun MenuScannerTab(container: AppContainer) {
                                 color = BrandPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(RadiusTag))
                                     .clickable(role = Role.Button) {
                                         showCustomNoteInput = !showCustomNoteInput
                                     }
@@ -613,7 +631,7 @@ fun MenuScannerTab(container: AppContainer) {
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "仅显示在服务员大字卡，AI 筛菜按上方 6 项标准忌口执行",
+                            text = "仅显示在用餐忌口备注单，AI 筛菜按上方 6 项标准忌口执行",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextMuted,
                         )
@@ -632,7 +650,6 @@ fun MenuScannerTab(container: AppContainer) {
                                         selectedContentColor = DangerFg,
                                         onClick = { customAvoidStore.removeNote(note) },
                                         minHeight = 36.dp,
-                                        cornerRadius = 999.dp,
                                     )
                                 }
                             }
@@ -656,7 +673,7 @@ fun MenuScannerTab(container: AppContainer) {
                                 SecondaryActionButton(
                                     text = "添加",
                                     enabled = customNoteInput.isNotBlank(),
-                                    leadingIcon = Icons.Rounded.Add,
+                                    leadingIcon = Icons.Outlined.Add,
                                     onClick = ::submitCustomNote,
                                 )
                             }
@@ -670,13 +687,15 @@ fun MenuScannerTab(container: AppContainer) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
+                                val thumbShape = RoundedCornerShape(RadiusControl)
                                 Image(
                                     bitmap = menuPreviewBitmap!!,
                                     contentDescription = "已选菜单预览",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(48.dp)
-                                        .clip(RoundedCornerShape(10.dp)),
+                                        .clip(thumbShape)
+                                        .border(1.dp, BorderHairline, thumbShape),
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -706,14 +725,14 @@ fun MenuScannerTab(container: AppContainer) {
                                     else -> "拍照识别"
                                 },
                                 enabled = !isAnalyzing,
-                                leadingIcon = Icons.Rounded.CameraAlt,
+                                leadingIcon = Icons.Outlined.CameraAlt,
                                 onClick = ::launchCameraCapture,
                                 modifier = Modifier.weight(1f),
                             )
                             SecondaryActionButton(
                                 text = "从相册选图",
                                 enabled = !isAnalyzing,
-                                leadingIcon = Icons.Rounded.PhotoLibrary,
+                                leadingIcon = Icons.Outlined.PhotoLibrary,
                                 onClick = {
                                     menuPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -749,8 +768,10 @@ fun MenuScannerTab(container: AppContainer) {
             if (!analyzeError.isNullOrBlank()) {
                 item {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(RadiusControl),
                         color = DangerBg,
+                        border = BorderStroke(1.dp, DangerFg.copy(alpha = 0.4f)),
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -759,7 +780,7 @@ fun MenuScannerTab(container: AppContainer) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
+                                imageVector = Icons.Outlined.ErrorOutline,
                                 contentDescription = null,
                                 tint = DangerFg,
                                 modifier = Modifier.size(18.dp),
@@ -775,10 +796,12 @@ fun MenuScannerTab(container: AppContainer) {
                                 Surface(
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 40.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(RadiusControl))
                                         .clickable(role = Role.Button) { runMenuAnalysis(retryBytes) },
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(RadiusControl),
                                     color = BgSurface,
+                                    border = BorderStroke(1.dp, DangerFg.copy(alpha = 0.35f)),
+                                    shadowElevation = 0.dp,
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -786,7 +809,7 @@ fun MenuScannerTab(container: AppContainer) {
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Refresh,
+                                            imageVector = Icons.Outlined.Refresh,
                                             contentDescription = null,
                                             tint = DangerFg,
                                             modifier = Modifier.size(14.dp),
@@ -832,8 +855,10 @@ fun MenuScannerTab(container: AppContainer) {
 
                 item {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(RadiusControl),
                         color = WarnBg,
+                        border = BorderStroke(1.dp, WarnFg.copy(alpha = 0.28f)),
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -842,7 +867,7 @@ fun MenuScannerTab(container: AppContainer) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
+                                imageVector = Icons.Outlined.ErrorOutline,
                                 contentDescription = null,
                                 tint = WarnFg,
                                 modifier = Modifier.size(16.dp),
@@ -870,7 +895,7 @@ fun MenuScannerTab(container: AppContainer) {
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.RestaurantMenu,
+                                    imageVector = Icons.Outlined.RestaurantMenu,
                                     contentDescription = null,
                                     tint = TextMuted,
                                     modifier = Modifier.size(20.dp),
@@ -891,37 +916,43 @@ fun MenuScannerTab(container: AppContainer) {
             }
         }
 
-        // Sticky bottom CTA with soft canvas gradient fade
+        // Sticky bottom CTA bar with crisp hairline top divider (single Hero CTA on screen)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        0f to BgCanvas.copy(alpha = 0f),
-                        0.32f to BgCanvas,
-                        1f to BgCanvas,
-                    ),
-                )
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .background(BgCanvas),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            PrimaryActionButton(
-                text = "全屏大字 · 服务员忌口卡",
-                leadingIcon = Icons.Rounded.Visibility,
-                enabled = effectiveWaiterCard != null,
-                onClick = { showWaiterCard = true },
-                modifier = Modifier.fillMaxWidth(),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(BorderHairline),
             )
-            if (effectiveWaiterCard == null) {
-                Text(
-                    text = "先选择或添加忌口，或拍菜单后即可生成大字卡",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                HeroActionButton(
+                    text = "出示用餐忌口备注单",
+                    leadingIcon = Icons.Outlined.Visibility,
+                    enabled = effectiveWaiterCard != null,
+                    onClick = { showWaiterCard = true },
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                if (effectiveWaiterCard == null) {
+                    Text(
+                        text = "先选择或添加忌口，或拍菜单后即可生成忌口备注单",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -950,14 +981,12 @@ private fun MenuModeToggle(
             selected = selectedMode == MenuAnalyzeMode.SESSION,
             onClick = { onSelectMode(MenuAnalyzeMode.SESSION) },
             minHeight = 36.dp,
-            cornerRadius = 999.dp,
         )
         GpChoiceChip(
             text = "单人点菜",
             selected = selectedMode == MenuAnalyzeMode.SOLO,
             onClick = { onSelectMode(MenuAnalyzeMode.SOLO) },
             minHeight = 36.dp,
-            cornerRadius = 999.dp,
         )
     }
 }
@@ -1014,15 +1043,16 @@ private fun BucketTabChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val chipShape = RoundedCornerShape(RadiusControl)
     Surface(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(chipShape)
             .clickable(role = Role.Tab, onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = chipShape,
         color = if (selected) activeBg else BgSurface,
-        border = if (selected) BorderStroke(1.5.dp, activeFg) else null,
-        shadowElevation = if (selected) 0.dp else 1.dp,
+        border = if (selected) BorderStroke(1.5.dp, activeFg) else BorderStroke(1.dp, BorderHairline),
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -1048,9 +1078,9 @@ private fun BucketTabChip(
 @Composable
 private fun MenuDishCard(dish: MenuDishItem) {
     val (accentIcon, accentColor, noteBg) = when (dish.bucket) {
-        MenuBucket.AVOID -> Triple(Icons.Rounded.Block, DangerFg, DangerBg)
-        MenuBucket.ADJUST -> Triple(Icons.Rounded.Tune, WarnFg, WarnBg)
-        MenuBucket.SAFE -> Triple(Icons.Rounded.CheckCircle, SafeFg, SafeBg)
+        MenuBucket.AVOID -> Triple(Icons.Outlined.Block, DangerFg, DangerBg)
+        MenuBucket.ADJUST -> Triple(Icons.Outlined.Tune, WarnFg, WarnBg)
+        MenuBucket.SAFE -> Triple(Icons.Outlined.CheckCircle, SafeFg, SafeBg)
     }
     val trimmedPrice = dish.priceDisplay.trim()
     val isPendingVerify = trimmedPrice.contains("待核实")
@@ -1087,20 +1117,24 @@ private fun MenuDishCard(dish: MenuDishItem) {
             )
             if (validPrice != null) {
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(RadiusTag),
                     color = BrandTint,
+                    border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.25f)),
+                    shadowElevation = 0.dp,
                 ) {
                     Text(
                         text = validPrice,
-                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        style = MaterialTheme.typography.labelMedium.monoTabularNums(),
                         color = BrandPrimary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
             } else if (isPendingVerify) {
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = RoundedCornerShape(RadiusTag),
                     color = BgSubtle,
+                    border = BorderStroke(1.dp, BorderHairline),
+                    shadowElevation = 0.dp,
                 ) {
                     Text(
                         text = trimmedPrice,
@@ -1136,11 +1170,13 @@ private fun MenuDishCard(dish: MenuDishItem) {
 
         // Optional waiter instruction note
         if (!dish.waiterInstruction.isNullOrBlank()) {
+            val noteShape = RoundedCornerShape(RadiusControl)
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(noteBg, RoundedCornerShape(10.dp))
+                    .background(noteBg, noteShape)
+                    .border(1.dp, accentColor.copy(alpha = 0.28f), noteShape)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1158,10 +1194,11 @@ private fun MenuDishCard(dish: MenuDishItem) {
 }
 
 /**
- * Full-screen high-contrast Obsidian Waiter Dietary Card:
- * Locked to `#111111` background, `#FFFFFF` large `32.sp` bold dietary text,
- * `#EF4444` alert borders on `#2A1215` cards, auto-boosting screen brightness
- * to `0.9f` on open and strictly restoring original brightness in `onDispose`.
+ * Full-screen warm-paper Kitchen Waiter Dietary Note ("用餐忌口备注单"):
+ * Renders high-legibility charcoal ink on warm thermal-receipt paper with crisp
+ * `#B91C1C`-bordered allergy cards so staff can read it clearly across a dim table
+ * without harsh black/neon styling. Auto-boosts Activity & Dialog screen brightness
+ * to `0.9f` on open and strictly restores original brightness in `onDispose`.
  */
 @Composable
 private fun WaiterDietaryCardDialog(
@@ -1221,185 +1258,248 @@ private fun WaiterDietaryCardDialog(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(WaiterBg)
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .background(BgCanvas)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
         ) {
-            // Top bar: guest count + close
+            // Calm top utility row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = WaiterAlertBg,
-                    border = BorderStroke(1.5.dp, WaiterAlert),
-                ) {
-                    Text(
-                        text = "${card.guestCount} 人用餐",
-                        style = MaterialTheme.typography.titleMedium.tabularNums(),
-                        color = WaiterFg,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
+                Text(
+                    text = "已调亮屏幕，直接给服务员看即可",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
 
-                IconButton(
-                    onClick = onDismiss,
+                val closeShape = RoundedCornerShape(RadiusControl)
+                Surface(
                     modifier = Modifier
-                        .size(48.dp)
-                        .background(Color(0xFF262626), RoundedCornerShape(999.dp)),
+                        .defaultMinSize(minHeight = 36.dp)
+                        .clip(closeShape)
+                        .clickable(role = Role.Button, onClick = onDismiss),
+                    shape = closeShape,
+                    color = BgSurface,
+                    border = BorderStroke(1.dp, BorderHairline),
+                    shadowElevation = 0.dp,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭服务员忌口卡",
-                        tint = WaiterFg,
-                        modifier = Modifier.size(24.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "关闭用餐忌口备注单",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "关闭",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
+            // Scrollable warm-paper receipt card
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text(
-                    text = card.headline.ifBlank { "请特别注意忌口" },
-                    fontSize = 32.sp,
-                    lineHeight = 40.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = WaiterFg,
-                )
+                ReceiptCard(
+                    showTopTeeth = true,
+                    showBottomTeeth = true,
+                    contentPadding = PaddingValues(18.dp),
+                ) {
+                    // Masthead row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "用餐忌口备注单",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = TextSecondary,
+                        )
+                        GpMemberTag(
+                            text = formatKitchenNoteGuestBadge(card.guestCount),
+                            isSelf = true,
+                        )
+                    }
 
-                // Hard avoid alert cards (#2A1215 fill + #EF4444 border)
-                if (card.hardAvoidLabels.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        card.hardAvoidLabels.forEach { label ->
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = WaiterAlertBg,
-                                border = BorderStroke(2.dp, WaiterAlert),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Spacer(modifier = Modifier.height(12.dp))
+                    ReceiptDashedDivider()
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Polite large readable header
+                    Text(
+                        text = formatKitchenNoteHeadline(card.headline),
+                        fontSize = 22.sp,
+                        lineHeight = 30.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TextPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "麻烦师傅与服务员帮忙确认以下饮食禁忌，谢谢！",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+
+                    // Hard avoids / Allergies
+                    if (card.hardAvoidLabels.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            card.hardAvoidLabels.forEachIndexed { index, label ->
+                                Surface(
+                                    shape = RoundedCornerShape(RadiusControl),
+                                    color = Color(0xFFFFF8F6),
+                                    border = BorderStroke(2.dp, DangerFg),
+                                    shadowElevation = 0.dp,
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Block,
-                                        contentDescription = null,
-                                        tint = WaiterAlert,
-                                        modifier = Modifier.size(30.dp),
-                                    )
-                                    Text(
-                                        text = label,
-                                        fontSize = 32.sp,
-                                        lineHeight = 38.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = WaiterFg,
-                                    )
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Block,
+                                                    contentDescription = null,
+                                                    tint = DangerFg,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                                Text(
+                                                    text = "过敏 · 严禁",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                    ),
+                                                    color = DangerFg,
+                                                )
+                                            }
+                                            Text(
+                                                text = formatKitchenAvoidIndex(index),
+                                                style = MaterialTheme.typography.labelMedium
+                                                    .monoTabularNums()
+                                                    .copy(fontWeight = FontWeight.Bold),
+                                                color = DangerFg,
+                                            )
+                                        }
+                                        Text(
+                                            text = label,
+                                            fontSize = 24.sp,
+                                            lineHeight = 30.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = TextPrimary,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                // Dishes to avoid
-                if (card.avoidDishNames.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = WaiterAlertBg,
-                        border = BorderStroke(1.5.dp, WaiterAlert),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                    // Dishes to avoid
+                    if (card.avoidDishNames.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        ReceiptDashedDivider()
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "以下菜品含忌口请避开",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = HeroAccent,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(RadiusControl),
+                            color = BgCanvas,
+                            border = BorderStroke(1.dp, BorderHairline),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = "请避开以下菜品",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = WaiterAlert,
-                            )
-                            Text(
                                 text = card.avoidDishNames.joinToString("、"),
-                                fontSize = 24.sp,
-                                lineHeight = 32.sp,
+                                fontSize = 18.sp,
+                                lineHeight = 26.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = WaiterFg,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(12.dp),
                             )
                         }
                     }
-                }
 
-                // Kitchen adjustment instructions
-                if (card.adjustNotes.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF1F1F1F),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = "请后厨协助调整",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFCD34D),
-                            )
+                    // Kitchen adjustment instructions
+                    if (card.adjustNotes.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        ReceiptDashedDivider()
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "烦请后厨协助调整",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = TextSecondary,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             card.adjustNotes.forEach { note ->
                                 Text(
                                     text = "• $note",
-                                    fontSize = 22.sp,
-                                    lineHeight = 30.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = WaiterFg,
+                                    fontSize = 17.sp,
+                                    lineHeight = 25.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary,
                                 )
                             }
                         }
                     }
-                }
-            }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = "以上识别仅供参考，重度过敏请务必向后厨人工复核",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFD4D4D8),
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Prominent close & restore brightness button
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 56.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(role = Role.Button, onClick = onDismiss),
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF262626),
-            ) {
-                Box(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+                    // Receipt footer
+                    Spacer(modifier = Modifier.height(16.dp))
+                    ReceiptDashedDivider()
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "关闭并返回",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = WaiterFg,
+                        text = "以上识别仅供参考，重度过敏请务必向后厨人工复核",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = TextMuted,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "— 感谢照顾 · 聚点 —",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Prominent bottom close & restore brightness action (Charcoal Primary)
+            PrimaryActionButton(
+                text = "关闭并返回",
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

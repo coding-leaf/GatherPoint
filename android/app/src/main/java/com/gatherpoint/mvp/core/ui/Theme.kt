@@ -2,6 +2,7 @@ package com.gatherpoint.mvp.core.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -78,6 +79,25 @@ val WaiterFg = Color(0xFFFFFFFF)
 val WaiterAlert = Color(0xFFEF4444)
 val WaiterAlertBg = Color(0xFF2A1215)
 
+// Paper-receipt print semantics & radius hierarchy
+val BorderHairline = WarmStone
+val BorderTintedSubtle = Color(0x221C1917)
+val InkPrimary = TextPrimary
+val HeroAccent = BrandPrimary
+val PaperReceiptBg = BgSurface
+
+val RadiusCard = 5.dp
+val RadiusControl = 4.dp
+val RadiusTag = 3.dp
+val RadiusSheet = 10.dp
+val RadiusDialog = 6.dp
+
+/**
+ * Pure helper mapping button emphasis to its container fill.
+ * Default actions use Charcoal Ink; only the screen's single Hero CTA uses Terracotta.
+ */
+fun actionButtonContainerColor(isHero: Boolean): Color = if (isHero) HeroAccent else InkPrimary
+
 @Immutable
 data class ExtendedColors(
     val bgCanvas: Color = BgCanvas,
@@ -112,6 +132,16 @@ val TnumStyle = TextStyle(
 )
 
 fun TextStyle.tabularNums(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+/**
+ * Monospace tabular numeral style.
+ * Use ONLY for pure numbers, prices, clocks, and order/receipt codes;
+ * keep Chinese prose on SansSerif with [tabularNums] to avoid blurry ROM CJK fallbacks.
+ */
+fun TextStyle.monoTabularNums(): TextStyle = copy(
+    fontFamily = FontFamily.Monospace,
+    fontFeatureSettings = "tnum",
+)
 
 const val MIN_FONT_SCALE = 0.85f
 const val MAX_FONT_SCALE = 1.08f
@@ -252,8 +282,9 @@ fun GatherPointTheme(
 }
 
 /**
- * Pure porcelain borderless card (`#FFFFFF`, `14.dp` radius, soft warm shadow).
- * Adds `1.5.dp #C2410C` outline strictly when [selected] is true.
+ * Flat paper-print card (`5.dp` radius, `0.dp` shadow, `1.dp` hairline border).
+ * Uses [BorderHairline] on white/canvas paper and [BorderTintedSubtle] on semantic tinted fills.
+ * Highlights with `1.5.dp #C2410C` outline strictly when [selected] is true.
  */
 @Composable
 fun PorcelainCard(
@@ -264,8 +295,12 @@ fun PorcelainCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    val border = if (selected) BorderStroke(1.5.dp, BrandPrimary) else null
+    val shape = RoundedCornerShape(RadiusCard)
+    val border = when {
+        selected -> BorderStroke(1.5.dp, BrandPrimary)
+        backgroundColor == BgSurface || backgroundColor == BgCanvas -> BorderStroke(1.dp, BorderHairline)
+        else -> BorderStroke(1.dp, BorderTintedSubtle)
+    }
 
     Surface(
         modifier = modifier
@@ -283,7 +318,7 @@ fun PorcelainCard(
             },
         shape = shape,
         color = backgroundColor,
-        shadowElevation = if (selected) 4.dp else 2.dp,
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         border = border,
     ) {
@@ -301,14 +336,15 @@ fun PrimaryActionButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
+    isHero: Boolean = false,
 ) {
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.defaultMinSize(minHeight = 44.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(RadiusControl),
         colors = ButtonDefaults.buttonColors(
-            containerColor = BrandPrimary,
+            containerColor = actionButtonContainerColor(isHero),
             contentColor = Color.White,
             disabledContainerColor = WarmStone,
             disabledContentColor = TextSecondary,
@@ -336,6 +372,27 @@ fun PrimaryActionButton(
     }
 }
 
+/**
+ * Convenience wrapper for the single highest-priority Hero CTA on a screen (Terracotta `#C2410C`).
+ */
+@Composable
+fun HeroActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
+) {
+    PrimaryActionButton(
+        text = text,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        leadingIcon = leadingIcon,
+        isHero = true,
+    )
+}
+
 @Composable
 fun SecondaryActionButton(
     text: String,
@@ -348,11 +405,12 @@ fun SecondaryActionButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.defaultMinSize(minHeight = 44.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(RadiusControl),
+        border = BorderStroke(1.dp, if (enabled) BorderHairline else WarmStone.copy(alpha = 0.55f)),
         colors = ButtonDefaults.buttonColors(
-            containerColor = BgSubtle,
+            containerColor = BgSurface,
             contentColor = TextPrimary,
-            disabledContainerColor = BgSubtle.copy(alpha = 0.6f),
+            disabledContainerColor = BgSubtle,
             disabledContentColor = TextMuted,
         ),
         elevation = ButtonDefaults.buttonElevation(
@@ -394,18 +452,20 @@ fun WarmPill(
     leadingIcon: ImageVector? = null,
 ) {
     val ext = GatherPointThemeTokens.extendedColors
-    val (bg, fg) = when (tone) {
-        WarmPillTone.Safe -> ext.safeBg to ext.safeFg
-        WarmPillTone.Warn -> ext.warnBg to ext.warnFg
-        WarmPillTone.Danger -> ext.dangerBg to ext.dangerFg
-        WarmPillTone.Subtle -> ext.bgSubtle to ext.textSecondary
-        WarmPillTone.Brand -> ext.brandTint to ext.brandPrimary
+    val (bg, fg, borderColor) = when (tone) {
+        WarmPillTone.Safe -> Triple(ext.safeBg, ext.safeFg, ext.safeFg.copy(alpha = 0.25f))
+        WarmPillTone.Warn -> Triple(ext.warnBg, ext.warnFg, ext.warnFg.copy(alpha = 0.25f))
+        WarmPillTone.Danger -> Triple(ext.dangerBg, ext.dangerFg, ext.dangerFg.copy(alpha = 0.25f))
+        WarmPillTone.Subtle -> Triple(ext.bgSubtle, ext.textSecondary, BorderHairline)
+        WarmPillTone.Brand -> Triple(ext.brandTint, ext.brandPrimary, ext.brandPrimary.copy(alpha = 0.25f))
     }
+    val shape = RoundedCornerShape(RadiusTag)
 
     Row(
         modifier = modifier
-            .background(color = bg, shape = RoundedCornerShape(999.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .background(color = bg, shape = shape)
+            .border(width = 1.dp, color = borderColor, shape = shape)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -428,28 +488,30 @@ fun WarmPill(
 }
 
 /**
- * Warm apricot placeholder tile for venues without live Amap photos (~45% of POIs).
+ * Quiet paper-toned placeholder tile for venues without live Amap photos (~45% of POIs).
  */
 @Composable
 fun MissingPhotoPlaceholder(
     modifier: Modifier = Modifier,
-    icon: ImageVector = Icons.Rounded.Restaurant,
+    icon: ImageVector = Icons.Outlined.Restaurant,
     size: Dp = 56.dp,
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = RadiusControl,
     iconSize: Dp = 24.dp,
     contentDescription: String? = null,
 ) {
+    val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(BrandTint),
+            .clip(shape)
+            .background(BgSubtle)
+            .border(width = 1.dp, color = BorderHairline, shape = shape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = BrandPrimary,
+            tint = TextSecondary,
             modifier = Modifier.size(iconSize),
         )
     }

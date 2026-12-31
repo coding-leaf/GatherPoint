@@ -24,11 +24,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Casino
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Casino
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -64,9 +64,11 @@ import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
 import com.gatherpoint.mvp.core.ui.GpSheetHeader
+import com.gatherpoint.mvp.core.ui.HeroActionButton
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.RadiusSheet
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
@@ -258,7 +260,7 @@ internal fun DecisionWheelSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgCanvas,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         modifier = Modifier.statusBarsPadding(),
     ) {
         Column(
@@ -385,9 +387,9 @@ internal fun DecisionWheelSheet(
                 }
             }
 
-            PrimaryActionButton(
+            HeroActionButton(
                 text = if (isSpinning) "抽签旋转中…" else "开始抽签",
-                leadingIcon = Icons.Rounded.Casino,
+                leadingIcon = Icons.Outlined.Casino,
                 enabled = !isSpinning,
                 onClick = {
                     scope.launch {
@@ -453,7 +455,7 @@ internal fun DecisionWheelSheet(
                                 WheelPoolSource.SESSION_PLANS -> {
                                     SecondaryActionButton(
                                         text = "复制结果发群",
-                                        leadingIcon = Icons.Rounded.ContentCopy,
+                                        leadingIcon = Icons.Outlined.ContentCopy,
                                         onClick = {
                                             NativeHelpers.copyToClipboard(
                                                 context,
@@ -479,7 +481,7 @@ internal fun DecisionWheelSheet(
                                     if (winner.hasValidCoords && wLat != null && wLng != null) {
                                         SecondaryActionButton(
                                             text = "高德导航",
-                                            leadingIcon = Icons.Rounded.Navigation,
+                                            leadingIcon = Icons.Outlined.Navigation,
                                             onClick = {
                                                 NativeHelpers.openAmapNavigation(
                                                     context = context,
@@ -494,7 +496,7 @@ internal fun DecisionWheelSheet(
                                     }
                                     PrimaryActionButton(
                                         text = "约人去这",
-                                        leadingIcon = Icons.Rounded.Groups,
+                                        leadingIcon = Icons.Outlined.Groups,
                                         onClick = {
                                             onDismiss()
                                             onCreatePartyWithTopic(winner.city ?: defaultCity, winner.label)
@@ -505,7 +507,7 @@ internal fun DecisionWheelSheet(
                                 WheelPoolSource.CUISINE_PRESETS -> {
                                     SecondaryActionButton(
                                         text = "约这品类局",
-                                        leadingIcon = Icons.Rounded.Groups,
+                                        leadingIcon = Icons.Outlined.Groups,
                                         onClick = {
                                             onDismiss()
                                             onCreatePartyWithTopic(defaultCity, winner.label)
@@ -514,7 +516,7 @@ internal fun DecisionWheelSheet(
                                     )
                                     PrimaryActionButton(
                                         text = "问 AI 找真店",
-                                        leadingIcon = Icons.Rounded.AutoAwesome,
+                                        leadingIcon = Icons.Outlined.AutoAwesome,
                                         onClick = {
                                             onDismiss()
                                             onAskAiForCuisine(winner.categoryPrompt ?: "推荐附近好吃的${winner.label}")

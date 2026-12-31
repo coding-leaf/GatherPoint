@@ -15,7 +15,9 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -45,40 +47,37 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Book
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkAdd
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.LocalTaxi
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.People
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Subway
-import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.rounded.Wallet
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.DirectionsWalk
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.LocalTaxi
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Subway
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -148,6 +147,7 @@ import com.gatherpoint.mvp.core.network.TravelMode
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.CityPickerSheet
@@ -160,12 +160,22 @@ import com.gatherpoint.mvp.core.ui.GpInputField
 import com.gatherpoint.mvp.core.ui.GpSegmentedSwitch
 import com.gatherpoint.mvp.core.ui.GpSheetActionBar
 import com.gatherpoint.mvp.core.ui.GpSheetHeader
+import com.gatherpoint.mvp.core.ui.HeroAccent
+import com.gatherpoint.mvp.core.ui.HeroActionButton
+import com.gatherpoint.mvp.core.ui.InkPrimary
 import com.gatherpoint.mvp.core.ui.LocalFootprintPhotoStore
 import com.gatherpoint.mvp.core.ui.MapPickerDialog
 import com.gatherpoint.mvp.core.ui.MissingPhotoPlaceholder
 import com.gatherpoint.mvp.core.ui.NativeHelpers
 import com.gatherpoint.mvp.core.ui.PorcelainCard
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusDialog
+import com.gatherpoint.mvp.core.ui.RadiusSheet
+import com.gatherpoint.mvp.core.ui.ReceiptCard
+import com.gatherpoint.mvp.core.ui.ReceiptLedgerBox
+import com.gatherpoint.mvp.core.ui.ReceiptLedgerRow
+import com.gatherpoint.mvp.core.ui.ReceiptStampBadge
 import com.gatherpoint.mvp.core.ui.SafeBg
 import com.gatherpoint.mvp.core.ui.SafeFg
 import com.gatherpoint.mvp.core.ui.SecondaryActionButton
@@ -174,6 +184,7 @@ import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.monoTabularNums
 import com.gatherpoint.mvp.core.ui.tabularNums
 import com.gatherpoint.mvp.di.AppContainer
 import com.gatherpoint.mvp.feature.party.LandmarkSearchDialog
@@ -220,10 +231,10 @@ private val TravelModeOptions: List<Pair<String, String>> = listOf(
 )
 
 private fun travelModeIcon(code: String) = when (code) {
-    "TAXI" -> Icons.Rounded.LocalTaxi
-    "DRIVING" -> Icons.Rounded.DirectionsCar
-    "WALKING" -> Icons.Rounded.DirectionsWalk
-    else -> Icons.Rounded.Subway
+    "TAXI" -> Icons.Outlined.LocalTaxi
+    "DRIVING" -> Icons.Outlined.DirectionsCar
+    "WALKING" -> Icons.Outlined.DirectionsWalk
+    else -> Icons.Outlined.Subway
 }
 
 private val RatingOptions: List<Triple<String, String, WarmPillTone>> = listOf(
@@ -600,6 +611,7 @@ fun FootprintScreen(
         AlertDialog(
             onDismissRequest = { deleteSquadTarget = null },
             containerColor = BgSurface,
+            shape = RoundedCornerShape(RadiusDialog),
             title = {
                 Text(
                     text = "删除常聚搭子",
@@ -671,17 +683,19 @@ private fun FootprintHistoryContent(
         // Offline badge when device has no internet
         if (!isOnline) {
             item(key = "offline_banner") {
+                val bannerShape = RoundedCornerShape(RadiusControl)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(bannerShape)
                         .background(BgSubtle)
+                        .border(1.dp, BorderHairline, bannerShape)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CloudOff,
+                        imageVector = Icons.Outlined.CloudOff,
                         contentDescription = null,
                         tint = TextSecondary,
                         modifier = Modifier.size(18.dp),
@@ -704,7 +718,8 @@ private fun FootprintHistoryContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     SummaryStatCell(
-                        value = "${footprints.size} 局",
+                        number = "${footprints.size}",
+                        unit = "局",
                         label = "累计聚会",
                     )
                     Box(
@@ -714,7 +729,8 @@ private fun FootprintHistoryContent(
                             .background(GatherPointThemeTokens.extendedColors.dividerSubtle),
                     )
                     SummaryStatCell(
-                        value = "${merchantSummary.wishlistCount + merchantSummary.whitelistCount} 店",
+                        number = "${merchantSummary.wishlistCount + merchantSummary.whitelistCount}",
+                        unit = "店",
                         label = "想去 / 常去",
                     )
                     Box(
@@ -724,7 +740,8 @@ private fun FootprintHistoryContent(
                             .background(GatherPointThemeTokens.extendedColors.dividerSubtle),
                     )
                     SummaryStatCell(
-                        value = "${merchantSummary.blacklistCount} 店",
+                        number = "${merchantSummary.blacklistCount}",
+                        unit = "店",
                         label = "避雷",
                     )
                 }
@@ -743,15 +760,15 @@ private fun FootprintHistoryContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                PrimaryActionButton(
+                HeroActionButton(
                     text = "记一笔足迹",
-                    leadingIcon = Icons.Rounded.Add,
+                    leadingIcon = Icons.Outlined.Add,
                     onClick = onOpenManualFootprint,
                     modifier = Modifier.weight(1f),
                 )
                 SecondaryActionButton(
                     text = "添加门店",
-                    leadingIcon = Icons.Rounded.BookmarkAdd,
+                    leadingIcon = Icons.Outlined.BookmarkAdd,
                     onClick = { onOpenAddPreference(selectedVerdictFilter) },
                     modifier = Modifier.weight(1f),
                 )
@@ -783,14 +800,14 @@ private fun FootprintHistoryContent(
                 ) {
                     ModeChip(
                         text = "聚会手账",
-                        icon = Icons.Rounded.Book,
+                        icon = Icons.Outlined.Book,
                         selected = viewMode == 0,
                         onClick = { onViewModeChange(0) },
                         modifier = Modifier.weight(1f),
                     )
                     ModeChip(
                         text = "点亮地图",
-                        icon = Icons.Rounded.Map,
+                        icon = Icons.Outlined.Map,
                         selected = viewMode == 1,
                         onClick = { onViewModeChange(1) },
                         modifier = Modifier.weight(1f),
@@ -819,7 +836,7 @@ private fun FootprintHistoryContent(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             MissingPhotoPlaceholder(
-                                icon = Icons.Rounded.LocationOn,
+                                icon = Icons.Outlined.LocationOn,
                                 size = 48.dp,
                                 iconSize = 22.dp,
                             )
@@ -893,7 +910,7 @@ private fun HiddenVersionFooter(
             style = MaterialTheme.typography.labelMedium,
             color = TextMuted,
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(RadiusControl))
                 .clickable(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                     indication = null,
@@ -917,21 +934,34 @@ private fun HiddenVersionFooter(
 
 @Composable
 private fun SummaryStatCell(
-    value: String,
+    number: String,
+    unit: String,
     label: String,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.widthIn(min = 76.dp, max = 112.dp),
     ) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.tabularNums(),
-            color = TextPrimary,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = number,
+                style = MaterialTheme.typography.titleMedium.monoTabularNums(),
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = unit,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                maxLines = 1,
+                modifier = Modifier.padding(bottom = 1.dp),
+            )
+        }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
@@ -950,31 +980,37 @@ private fun ModeChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val shape = RoundedCornerShape(RadiusControl)
     Surface(
         modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .defaultMinSize(minHeight = 46.dp)
+            .clip(shape)
             .clickable(role = Role.Button, onClick = onClick),
-        color = if (selected) BrandTint else BgSurface,
-        shape = RoundedCornerShape(12.dp),
-        shadowElevation = if (selected) 0.dp else 1.dp,
+        color = if (selected) BgSubtle else BgSurface,
+        shape = shape,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) InkPrimary else BorderHairline,
+        ),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) BrandPrimary else TextSecondary,
+                tint = if (selected) InkPrimary else TextSecondary,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) BrandPrimary else TextSecondary,
+                color = if (selected) InkPrimary else TextSecondary,
                 maxLines = 1,
             )
         }
@@ -1016,348 +1052,339 @@ private fun FootprintJournalCard(
             .filter { it.isNotBlank() }
             .joinToString(" · ")
     }
-    val costLine = remember(footprint.budgetPerPerson, footprint.actualCostPerPerson) {
-        buildList {
-            footprint.budgetPerPerson?.let { add("预算 ¥${it.roundToInt()}/人") }
-            footprint.actualCostPerPerson?.let { add("实付 ¥${it.roundToInt()}/人") }
-        }.joinToString(" · ")
-    }
+    val peopleCount = if (attended.isNotEmpty()) attended.size else participants.size
+    val peopleCountText = if (peopleCount > 0) "$peopleCount 人" else ""
+    val actualCostText = footprint.actualCostPerPerson?.takeIf { it >= 0.0 }?.let { "¥${it.roundToInt()}" }.orEmpty()
+    val budgetCostText = footprint.budgetPerPerson?.takeIf { it >= 0.0 }?.let { "¥${it.roundToInt()}" }.orEmpty()
+    val hasLedgerRows = timeText.isNotBlank() ||
+        locationText.isNotBlank() ||
+        peopleCountText.isNotBlank() ||
+        actualCostText.isNotBlank() ||
+        budgetCostText.isNotBlank()
+
     val ratingDisplay = RatingOptions.firstOrNull { it.first == footprint.ratingLevel }
     val verdictCode = preference?.verdict?.uppercase()
-    val hasPills = ratingDisplay != null || verdictCode in setOf(VERDICT_WISHLIST, VERDICT_WHITELIST, VERDICT_BLACKLIST)
+    val stampSpec: Pair<String, Color> = when {
+        ratingDisplay?.first == "RECOMMEND" -> "值得二刷" to SafeFg
+        ratingDisplay?.first == "AVOID" -> "踩雷避坑" to DangerFg
+        verdictCode == VERDICT_WHITELIST -> "常去门店" to SafeFg
+        verdictCode == VERDICT_BLACKLIST -> "已避雷" to DangerFg
+        verdictCode == VERDICT_WISHLIST -> "想去打卡" to HeroAccent
+        ratingDisplay?.first == "NORMAL" -> "中规中矩" to TextSecondary
+        else -> "已成行" to InkPrimary
+    }
+    val hasSecondaryVerdictPill = ratingDisplay != null &&
+        verdictCode in setOf(VERDICT_WISHLIST, VERDICT_WHITELIST, VERDICT_BLACKLIST)
+    val allPhotosSynced = photoUris.isNotEmpty() && photoUris.all { isSharedCloudPhotoUri(it) }
+    val photoShape = RoundedCornerShape(RadiusControl)
+    val stubBtnShape = RoundedCornerShape(RadiusControl)
 
-    PorcelainCard(onClick = onEdit) {
-        // Header: Title + edit button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
+    ReceiptCard(
+        showTopTeeth = true,
+        showBottomTeeth = true,
+        tearLabel = "聚会备忘",
+        contentPadding = PaddingValues(14.dp),
+        stubContent = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (canSyncSharedAlbum && photoUris.isNotEmpty()) {
+                    Surface(
+                        shape = stubBtnShape,
+                        color = if (allPhotosSynced) SafeBg else BgSurface,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (allPhotosSynced) SafeFg.copy(alpha = 0.4f) else BorderHairline,
+                        ),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 36.dp)
+                            .clip(stubBtnShape)
+                            .clickable(
+                                enabled = !isSyncingSharedAlbum,
+                                role = Role.Button,
+                                onClick = {
+                                    if (allPhotosSynced) {
+                                        Toast.makeText(
+                                            context,
+                                            "合照已同步，同伴打开聚会链接即可查看",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    } else {
+                                        onSyncSharedAlbum()
+                                    }
+                                },
+                            ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            if (isSyncingSharedAlbum) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = BrandPrimary,
+                                )
+                                Text(
+                                    text = "同步中…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (allPhotosSynced) Icons.Outlined.CloudDone else Icons.Outlined.CloudUpload,
+                                    contentDescription = null,
+                                    tint = if (allPhotosSynced) SafeFg else TextPrimary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (allPhotosSynced) "已同步云相册" else "同步共享相册",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (allPhotosSynced) SafeFg else TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    shape = stubBtnShape,
+                    color = BgSurface,
+                    border = BorderStroke(1.dp, BorderHairline),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 36.dp)
+                        .clip(stubBtnShape)
+                        .clickable(role = Role.Button, onClick = onOpenRecap),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = HeroAccent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "AI 复盘文案",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button, onClick = onEdit),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = footprint.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                // 1. Plan summary
-                Text(
-                    text = planSummaryText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = BrandPrimary,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            IconButton(
-                onClick = onEdit,
-                modifier = Modifier.size(44.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = "编辑手账",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-
-        // 2. Time & location (render only populated fields)
-        if (timeText.isNotBlank() || locationText.isNotBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            // Header: Title + plan summary + rubber stamp + edit button
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
             ) {
-                if (timeText.isNotBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            tint = TextMuted,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = timeText,
-                            style = MaterialTheme.typography.bodySmall.tabularNums(),
-                            color = TextSecondary,
-                        )
-                    }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = footprint.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = planSummaryText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = HeroAccent,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                if (locationText.isNotBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f),
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    ReceiptStampBadge(
+                        text = stampSpec.first,
+                        tint = stampSpec.second,
+                        rotationDegrees = -6f,
+                    )
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.LocationOn,
-                            contentDescription = null,
-                            tint = TextMuted,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = locationText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "编辑手账",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
             }
-        }
 
-        // 3. Participants & attendance (hidden when unrecorded)
-        if (participants.isNotEmpty() || attended.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.People,
-                    contentDescription = null,
-                    tint = TextMuted,
-                    modifier = Modifier.size(14.dp),
-                )
-                val peopleLine = buildList {
-                    if (participants.isNotEmpty()) add("参与：${participants.joinToString("、")}")
-                    if (attended.isNotEmpty()) add("实到 ${attended.size} 人")
-                }.joinToString(" · ")
+            // Receipt ledger box (时间、地点、同行人数、实际花费)
+            if (hasLedgerRows) {
+                Spacer(modifier = Modifier.height(10.dp))
+                ReceiptLedgerBox {
+                    if (timeText.isNotBlank()) {
+                        ReceiptLedgerRow(
+                            label = "时间",
+                            value = timeText,
+                            isMonoValue = true,
+                        )
+                    }
+                    if (locationText.isNotBlank()) {
+                        ReceiptLedgerRow(
+                            label = "地点",
+                            value = locationText,
+                            isMonoValue = false,
+                        )
+                    }
+                    if (peopleCountText.isNotBlank()) {
+                        ReceiptLedgerRow(
+                            label = "同行人数",
+                            value = peopleCountText,
+                            isMonoValue = false,
+                        )
+                    }
+                    if (actualCostText.isNotBlank()) {
+                        ReceiptLedgerRow(
+                            label = "实际花费/人",
+                            value = actualCostText,
+                            isMonoValue = true,
+                            showTopDivider = budgetCostText.isNotBlank() || timeText.isNotBlank() || locationText.isNotBlank() || peopleCountText.isNotBlank(),
+                        )
+                    } else if (budgetCostText.isNotBlank()) {
+                        ReceiptLedgerRow(
+                            label = "预算人均",
+                            value = budgetCostText,
+                            isMonoValue = true,
+                            showTopDivider = timeText.isNotBlank() || locationText.isNotBlank() || peopleCountText.isNotBlank(),
+                        )
+                    }
+                }
+            }
+
+            if (participants.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = peopleLine,
-                    style = MaterialTheme.typography.bodySmall.tabularNums(),
+                    text = "同行：${participants.joinToString("、")}",
+                    style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
 
-        // 4. Budget / Actual cost per person (hidden when neither exists)
-        if (costLine.isNotBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Wallet,
-                    contentDescription = null,
-                    tint = TextMuted,
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    text = costLine,
-                    style = MaterialTheme.typography.bodySmall.tabularNums(),
-                    color = TextPrimary,
-                )
-            }
-        }
-
-        // 5. Local sandbox photo collage (EXIF-normalized, compatible with legacy content:// URIs)
-        if (photoUris.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                photoUris.forEach { rawUri ->
-                    val resolvedPhoto = remember(rawUri, serverBaseUrl) {
-                        resolveFootprintPhotoUrl(rawUri, serverBaseUrl)
-                    }
-                    val coilModel: Any = remember(resolvedPhoto) {
-                        if (resolvedPhoto.startsWith("http://", true) || resolvedPhoto.startsWith("https://", true)) {
-                            resolvedPhoto
-                        } else {
-                            Uri.parse(resolvedPhoto)
+            // Local sandbox photo strip (crisp 4.dp bordered tiles)
+            if (photoUris.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    photoUris.forEach { rawUri ->
+                        val resolvedPhoto = remember(rawUri, serverBaseUrl) {
+                            resolveFootprintPhotoUrl(rawUri, serverBaseUrl)
+                        }
+                        val coilModel: Any = remember(resolvedPhoto) {
+                            if (resolvedPhoto.startsWith("http://", true) || resolvedPhoto.startsWith("https://", true)) {
+                                resolvedPhoto
+                            } else {
+                                Uri.parse(resolvedPhoto)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(photoShape)
+                                .background(BgSubtle)
+                                .border(1.dp, BorderHairline, photoShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SubcomposeAsyncImage(
+                                model = coilModel,
+                                contentDescription = "本机聚会合照",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                                error = {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(BgSubtle),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Image,
+                                            contentDescription = "合照暂不可读",
+                                            tint = TextMuted,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                },
+                            )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(BrandTint),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        SubcomposeAsyncImage(
-                            model = coilModel,
-                            contentDescription = "本机聚会合照",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                            error = {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(BgSubtle),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Image,
-                                        contentDescription = "合照暂不可读",
-                                        tint = TextMuted,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
-                            },
+                }
+            }
+
+            if (hasSecondaryVerdictPill) {
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    when (verdictCode) {
+                        VERDICT_WISHLIST -> WarmPill(
+                            text = "想去",
+                            tone = WarmPillTone.Brand,
+                            leadingIcon = Icons.Outlined.Bookmark,
+                        )
+                        VERDICT_WHITELIST -> WarmPill(
+                            text = "常去",
+                            tone = WarmPillTone.Safe,
+                            leadingIcon = Icons.Outlined.ThumbUp,
+                        )
+                        VERDICT_BLACKLIST -> WarmPill(
+                            text = "避雷",
+                            tone = WarmPillTone.Danger,
+                            leadingIcon = Icons.Outlined.Block,
                         )
                     }
                 }
             }
-        }
 
-        // 6. Rating & list verdict pills (render only when set)
-        if (hasPills) {
-            Spacer(modifier = Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (ratingDisplay != null) {
-                    WarmPill(
-                        text = ratingDisplay.second,
-                        tone = ratingDisplay.third,
-                        leadingIcon = Icons.Rounded.Star,
-                    )
-                }
-
-                when (verdictCode) {
-                    VERDICT_WISHLIST -> WarmPill(
-                        text = "想去",
-                        tone = WarmPillTone.Brand,
-                        leadingIcon = Icons.Rounded.Bookmark,
-                    )
-                    VERDICT_WHITELIST -> WarmPill(
-                        text = "常去",
-                        tone = WarmPillTone.Safe,
-                        leadingIcon = Icons.Rounded.ThumbUp,
-                    )
-                    VERDICT_BLACKLIST -> WarmPill(
-                        text = "避雷",
-                        tone = WarmPillTone.Danger,
-                        leadingIcon = Icons.Rounded.Block,
-                    )
-                }
-            }
-        }
-
-        val noteText = footprint.summaryNote?.trim().orEmpty()
-        val highlight = summaryMap["highlight"]?.trim().orEmpty()
-        val displayNote = noteText.ifBlank { highlight }
-        if (displayNote.isNotBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = displayNote,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        val allPhotosSynced = photoUris.isNotEmpty() && photoUris.all { isSharedCloudPhotoUri(it) }
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (canSyncSharedAlbum && photoUris.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (allPhotosSynced) SafeBg else BgSubtle,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 36.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(
-                            enabled = !isSyncingSharedAlbum,
-                            role = Role.Button,
-                            onClick = {
-                                if (allPhotosSynced) {
-                                    Toast.makeText(
-                                        context,
-                                        "合照已同步，同伴打开聚会链接即可查看",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                } else {
-                                    onSyncSharedAlbum()
-                                }
-                            },
-                        ),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (isSyncingSharedAlbum) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(13.dp),
-                                strokeWidth = 1.8.dp,
-                                color = BrandPrimary,
-                            )
-                            Text(
-                                text = "同步中…",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = if (allPhotosSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
-                                contentDescription = null,
-                                tint = if (allPhotosSynced) SafeFg else TextPrimary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = if (allPhotosSynced) "已同步云相册" else "同步共享相册",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (allPhotosSynced) SafeFg else TextPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-            }
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = BrandTint,
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 36.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(role = Role.Button, onClick = onOpenRecap),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = BrandPrimary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = "AI 复盘文案",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = BrandPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+            val noteText = footprint.summaryNote?.trim().orEmpty()
+            val highlight = summaryMap["highlight"]?.trim().orEmpty()
+            val displayNote = noteText.ifBlank { highlight }
+            if (displayNote.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = displayNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -1428,12 +1455,14 @@ private fun FootprintMapCard(
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
+        val mapShape = RoundedCornerShape(RadiusControl)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(300.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(BgSubtle),
+                .clip(mapShape)
+                .background(BgSubtle)
+                .border(1.dp, BorderHairline, mapShape),
         ) {
             AndroidView(
                 factory = {
@@ -1570,7 +1599,6 @@ private fun MerchantListArchiveCard(
                     selectedBorderColor = colors.second,
                     selectedContentColor = colors.third,
                     minHeight = 38.dp,
-                    cornerRadius = 999.dp,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1629,7 +1657,7 @@ private fun MerchantListArchiveCard(
                             modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Close,
+                                imageVector = Icons.Outlined.Close,
                                 contentDescription = "移除门店",
                                 tint = TextMuted,
                                 modifier = Modifier.size(18.dp),
@@ -1647,14 +1675,18 @@ private fun MerchantListArchiveCard(
                             pref.gcj02Lat.isFinite() &&
                             pref.gcj02Lng.isFinite() &&
                             (pref.gcj02Lat != 0.0 || pref.gcj02Lng != 0.0)
+                        val actionShape = RoundedCornerShape(RadiusControl)
                         if (!pref.verdict.equals(VERDICT_BLACKLIST, ignoreCase = true) && hasCoords) {
                             val navContext = LocalContext.current
                             Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = BgSubtle,
+                                shape = actionShape,
+                                color = BgSurface,
+                                border = BorderStroke(1.dp, BorderHairline),
+                                shadowElevation = 0.dp,
+                                tonalElevation = 0.dp,
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .clip(actionShape)
                                     .clickable(role = Role.Button) {
                                         NativeHelpers.openAmapNavigation(
                                             context = navContext,
@@ -1671,7 +1703,7 @@ private fun MerchantListArchiveCard(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Navigation,
+                                        imageVector = Icons.Outlined.Navigation,
                                         contentDescription = null,
                                         tint = TextPrimary,
                                         modifier = Modifier.size(14.dp),
@@ -1687,11 +1719,14 @@ private fun MerchantListArchiveCard(
                         }
                         if (!pref.verdict.equals(VERDICT_BLACKLIST, ignoreCase = true)) {
                             Surface(
-                                shape = RoundedCornerShape(999.dp),
+                                shape = actionShape,
                                 color = BrandTint,
+                                border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.35f)),
+                                shadowElevation = 0.dp,
+                                tonalElevation = 0.dp,
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 36.dp)
-                                    .clip(RoundedCornerShape(999.dp))
+                                    .clip(actionShape)
                                     .clickable(role = Role.Button) { onInvitePlaceToParty(pref) },
                             ) {
                                 Row(
@@ -1700,7 +1735,7 @@ private fun MerchantListArchiveCard(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Groups,
+                                        imageVector = Icons.Outlined.Groups,
                                         contentDescription = null,
                                         tint = BrandPrimary,
                                         modifier = Modifier.size(14.dp),
@@ -1723,11 +1758,14 @@ private fun MerchantListArchiveCard(
                                     else -> "转避雷"
                                 }
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = BgSubtle,
+                                    shape = actionShape,
+                                    color = BgSurface,
+                                    border = BorderStroke(1.dp, BorderHairline),
+                                    shadowElevation = 0.dp,
+                                    tonalElevation = 0.dp,
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 36.dp)
-                                        .clip(RoundedCornerShape(999.dp))
+                                        .clip(actionShape)
                                         .clickable(role = Role.Button) {
                                             onChangeVerdict(pref, targetCode)
                                         },
@@ -1781,7 +1819,7 @@ private fun SquadProfilesContent(
                     SecondaryActionButton(
                         text = "新建搭子",
                         onClick = onCreateSquad,
-                        leadingIcon = Icons.Rounded.Add,
+                        leadingIcon = Icons.Outlined.Add,
                     )
                 }
             }
@@ -1796,7 +1834,7 @@ private fun SquadProfilesContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         MissingPhotoPlaceholder(
-                            icon = Icons.Rounded.Groups,
+                            icon = Icons.Outlined.Groups,
                             size = 56.dp,
                             iconSize = 26.dp,
                         )
@@ -1818,7 +1856,7 @@ private fun SquadProfilesContent(
                     PrimaryActionButton(
                         text = "创建第一组搭子",
                         onClick = onCreateSquad,
-                        leadingIcon = Icons.Rounded.Add,
+                        leadingIcon = Icons.Outlined.Add,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1883,7 +1921,7 @@ private fun SquadCard(
             Row {
                 IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                     Icon(
-                        imageVector = Icons.Rounded.Edit,
+                        imageVector = Icons.Outlined.Edit,
                         contentDescription = "编辑搭子",
                         tint = TextSecondary,
                         modifier = Modifier.size(20.dp),
@@ -1891,7 +1929,7 @@ private fun SquadCard(
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
+                        imageVector = Icons.Outlined.DeleteOutline,
                         contentDescription = "删除搭子",
                         tint = TextMuted,
                         modifier = Modifier.size(20.dp),
@@ -1933,7 +1971,7 @@ private fun SquadCard(
                         leadingIcon = if (member.isActive) {
                             {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    imageVector = Icons.Outlined.Check,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -1941,15 +1979,23 @@ private fun SquadCard(
                         } else {
                             null
                         },
+                        shape = RoundedCornerShape(RadiusControl),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = BrandTint,
-                            selectedLabelColor = BrandPrimary,
-                            selectedLeadingIconColor = BrandPrimary,
-                            containerColor = BgSubtle,
+                            selectedContainerColor = BgSubtle,
+                            selectedLabelColor = InkPrimary,
+                            selectedLeadingIconColor = InkPrimary,
+                            containerColor = BgSurface,
                             labelColor = TextMuted,
                         ),
-                        border = null,
-                        modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = member.isActive,
+                            borderColor = BorderHairline,
+                            selectedBorderColor = InkPrimary,
+                            borderWidth = 1.dp,
+                            selectedBorderWidth = 1.2.dp,
+                        ),
+                        modifier = Modifier.defaultMinSize(minHeight = 38.dp),
                     )
                 }
             }
@@ -1960,7 +2006,7 @@ private fun SquadCard(
             WarmPill(
                 text = "有 $missingCoordCount 位参与成员待确认真实出发地，点右上角编辑",
                 tone = WarmPillTone.Danger,
-                leadingIcon = Icons.Rounded.LocationOn,
+                leadingIcon = Icons.Outlined.LocationOn,
             )
         }
 
@@ -1969,7 +2015,7 @@ private fun SquadCard(
             text = if (activeCount > 0) "一键发起聚会（$activeCount 人）" else "一键发起聚会",
             onClick = onQuickStart,
             enabled = activeCount > 0,
-            leadingIcon = Icons.Rounded.FlashOn,
+            leadingIcon = Icons.Outlined.FlashOn,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -2038,6 +2084,7 @@ private fun EditFootprintSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
     ) {
         Column(
             modifier = Modifier
@@ -2061,6 +2108,7 @@ private fun EditFootprintSheet(
                 style = MaterialTheme.typography.labelLarge,
                 color = TextPrimary,
             )
+            val editPhotoShape = RoundedCornerShape(RadiusControl)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2071,21 +2119,22 @@ private fun EditFootprintSheet(
                 Surface(
                     modifier = Modifier
                         .size(72.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(editPhotoShape)
                         .clickable {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                             )
                         },
                     color = BrandTint,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = editPhotoShape,
+                    border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.35f)),
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            imageVector = Icons.Outlined.AddPhotoAlternate,
                             contentDescription = "添加合照",
                             tint = BrandPrimary,
                             modifier = Modifier.size(22.dp),
@@ -2112,8 +2161,9 @@ private fun EditFootprintSheet(
                     Box(
                         modifier = Modifier
                             .size(72.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(BgSubtle),
+                            .clip(editPhotoShape)
+                            .background(BgSubtle)
+                            .border(1.dp, BorderHairline, editPhotoShape),
                     ) {
                         AsyncImage(
                             model = editModel,
@@ -2137,7 +2187,7 @@ private fun EditFootprintSheet(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    imageVector = Icons.Outlined.Close,
                                     contentDescription = "移除照片",
                                     tint = Color.White,
                                     modifier = Modifier.size(14.dp),
@@ -2171,13 +2221,21 @@ private fun EditFootprintSheet(
                                 }
                             },
                             label = { Text(name, style = MaterialTheme.typography.labelMedium) },
+                            shape = RoundedCornerShape(RadiusControl),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = SafeBg,
                                 selectedLabelColor = SafeFg,
-                                containerColor = BgSubtle,
+                                containerColor = BgSurface,
                                 labelColor = TextSecondary,
                             ),
-                            border = null,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = checked,
+                                borderColor = BorderHairline,
+                                selectedBorderColor = SafeFg,
+                                borderWidth = 1.dp,
+                                selectedBorderWidth = 1.2.dp,
+                            ),
                         )
                     }
                 }
@@ -2192,7 +2250,7 @@ private fun EditFootprintSheet(
                     onValueChange = { newAttendeeName = it },
                     placeholder = { Text("补录实到成员昵称") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     colors = warmFieldColors(),
                     modifier = Modifier.weight(1f),
                 )
@@ -2216,7 +2274,7 @@ private fun EditFootprintSheet(
                 label = { Text("实付人均（元，可留空）") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 colors = warmFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -2244,13 +2302,21 @@ private fun EditFootprintSheet(
                             selectedRating = if (isSelected) null else code
                         },
                         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(RadiusControl),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = selectedBg,
                             selectedLabelColor = selectedFg,
-                            containerColor = BgSubtle,
+                            containerColor = BgSurface,
                             labelColor = TextSecondary,
                         ),
-                        border = null,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = BorderHairline,
+                            selectedBorderColor = selectedFg,
+                            borderWidth = 1.dp,
+                            selectedBorderWidth = 1.2.dp,
+                        ),
                     )
                 }
             }
@@ -2273,16 +2339,24 @@ private fun EditFootprintSheet(
                         },
                         label = { Text("想去", style = MaterialTheme.typography.labelMedium) },
                         leadingIcon = {
-                            Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
+                        shape = RoundedCornerShape(RadiusControl),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = BrandTint,
                             selectedLabelColor = BrandPrimary,
                             selectedLeadingIconColor = BrandPrimary,
-                            containerColor = BgSubtle,
+                            containerColor = BgSurface,
                             labelColor = TextSecondary,
                         ),
-                        border = null,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selectedVerdict == VERDICT_WISHLIST,
+                            borderColor = BorderHairline,
+                            selectedBorderColor = BrandPrimary,
+                            borderWidth = 1.dp,
+                            selectedBorderWidth = 1.2.dp,
+                        ),
                     )
                     FilterChip(
                         selected = selectedVerdict == VERDICT_WHITELIST,
@@ -2291,16 +2365,24 @@ private fun EditFootprintSheet(
                         },
                         label = { Text("常去", style = MaterialTheme.typography.labelMedium) },
                         leadingIcon = {
-                            Icon(Icons.Rounded.ThumbUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.ThumbUp, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
+                        shape = RoundedCornerShape(RadiusControl),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = SafeBg,
                             selectedLabelColor = SafeFg,
                             selectedLeadingIconColor = SafeFg,
-                            containerColor = BgSubtle,
+                            containerColor = BgSurface,
                             labelColor = TextSecondary,
                         ),
-                        border = null,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selectedVerdict == VERDICT_WHITELIST,
+                            borderColor = BorderHairline,
+                            selectedBorderColor = SafeFg,
+                            borderWidth = 1.dp,
+                            selectedBorderWidth = 1.2.dp,
+                        ),
                     )
                     FilterChip(
                         selected = selectedVerdict == VERDICT_BLACKLIST,
@@ -2309,16 +2391,24 @@ private fun EditFootprintSheet(
                         },
                         label = { Text("避雷", style = MaterialTheme.typography.labelMedium) },
                         leadingIcon = {
-                            Icon(Icons.Rounded.ThumbDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.ThumbDown, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
+                        shape = RoundedCornerShape(RadiusControl),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = DangerBg,
                             selectedLabelColor = DangerFg,
                             selectedLeadingIconColor = DangerFg,
-                            containerColor = BgSubtle,
+                            containerColor = BgSurface,
                             labelColor = TextSecondary,
                         ),
-                        border = null,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selectedVerdict == VERDICT_BLACKLIST,
+                            borderColor = BorderHairline,
+                            selectedBorderColor = DangerFg,
+                            borderWidth = 1.dp,
+                            selectedBorderWidth = 1.2.dp,
+                        ),
                     )
                 }
             }
@@ -2330,7 +2420,7 @@ private fun EditFootprintSheet(
                 label = { Text("一句话备注（推荐菜、包厢体验或避坑点）") },
                 minLines = 2,
                 maxLines = 4,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 colors = warmFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -2417,6 +2507,7 @@ private fun ManualFootprintSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
     ) {
         Column(
             modifier = Modifier
@@ -2441,7 +2532,7 @@ private fun ManualFootprintSheet(
                 label = { Text("聚会名称") },
                 placeholder = { Text("如：周五火锅局") },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 colors = warmFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -2452,10 +2543,10 @@ private fun ManualFootprintSheet(
                 label = "所在城市",
                 readOnly = true,
                 showClearButton = false,
-                leadingIcon = Icons.Rounded.LocationOn,
+                leadingIcon = Icons.Outlined.LocationOn,
                 trailingIcon = {
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowRight,
+                        imageVector = Icons.Outlined.KeyboardArrowRight,
                         contentDescription = null,
                         tint = TextMuted,
                     )
@@ -2464,8 +2555,11 @@ private fun ManualFootprintSheet(
             )
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 color = if (hasValidCoords) SafeBg else BgSubtle,
+                border = BorderStroke(1.dp, if (hasValidCoords) SafeFg.copy(alpha = 0.35f) else BorderHairline),
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -2491,7 +2585,7 @@ private fun ManualFootprintSheet(
                             WarmPill(
                                 text = "已确认坐标",
                                 tone = WarmPillTone.Safe,
-                                leadingIcon = Icons.Rounded.CheckCircle,
+                                leadingIcon = Icons.Outlined.CheckCircle,
                             )
                         }
                         Text(
@@ -2525,7 +2619,7 @@ private fun ManualFootprintSheet(
                 SecondaryActionButton(
                     text = "搜索门店",
                     onClick = { showVenueSearchDialog = true },
-                    leadingIcon = Icons.Rounded.Search,
+                    leadingIcon = Icons.Outlined.Search,
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp),
@@ -2533,7 +2627,7 @@ private fun ManualFootprintSheet(
                 SecondaryActionButton(
                     text = "地图选点",
                     onClick = { showMapPickerDialog = true },
-                    leadingIcon = Icons.Rounded.MyLocation,
+                    leadingIcon = Icons.Outlined.MyLocation,
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minHeight = 48.dp),
@@ -2546,7 +2640,7 @@ private fun ManualFootprintSheet(
                 label = { Text("实付人均（元，选填）") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 colors = warmFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -2571,13 +2665,21 @@ private fun ManualFootprintSheet(
                         selected = isSelected,
                         onClick = { selectedRating = if (isSelected) null else code },
                         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(RadiusControl),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = selectedBg,
                             selectedLabelColor = selectedFg,
-                            containerColor = BgSubtle,
+                            containerColor = BgSurface,
                             labelColor = TextSecondary,
                         ),
-                        border = null,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = BorderHairline,
+                            selectedBorderColor = selectedFg,
+                            borderWidth = 1.dp,
+                            selectedBorderWidth = 1.2.dp,
+                        ),
                     )
                 }
             }
@@ -2602,13 +2704,21 @@ private fun ManualFootprintSheet(
                         selected = isSelected,
                         onClick = { selectedVerdict = if (isSelected) null else code },
                         label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(RadiusControl),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = selectedBg,
                             selectedLabelColor = selectedFg,
-                            containerColor = BgSubtle,
+                            containerColor = BgSurface,
                             labelColor = TextSecondary,
                         ),
-                        border = null,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = BorderHairline,
+                            selectedBorderColor = selectedFg,
+                            borderWidth = 1.dp,
+                            selectedBorderWidth = 1.2.dp,
+                        ),
                     )
                 }
             }
@@ -2628,11 +2738,19 @@ private fun ManualFootprintSheet(
                             selected = true,
                             onClick = { attendees = attendees - name },
                             label = { Text("$name ×", style = MaterialTheme.typography.labelMedium) },
+                            shape = RoundedCornerShape(RadiusControl),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = SafeBg,
                                 selectedLabelColor = SafeFg,
                             ),
-                            border = null,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = true,
+                                borderColor = BorderHairline,
+                                selectedBorderColor = SafeFg,
+                                borderWidth = 1.dp,
+                                selectedBorderWidth = 1.2.dp,
+                            ),
                         )
                     }
                 }
@@ -2647,7 +2765,7 @@ private fun ManualFootprintSheet(
                     onValueChange = { newAttendeeName = it },
                     placeholder = { Text("输入同行朋友昵称") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     colors = warmFieldColors(),
                     modifier = Modifier.weight(1f),
                 )
@@ -2668,6 +2786,7 @@ private fun ManualFootprintSheet(
                 style = MaterialTheme.typography.labelLarge,
                 color = TextPrimary,
             )
+            val manualPhotoShape = RoundedCornerShape(RadiusControl)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2678,21 +2797,22 @@ private fun ManualFootprintSheet(
                 Surface(
                     modifier = Modifier
                         .size(72.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(manualPhotoShape)
                         .clickable {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                             )
                         },
                     color = BrandTint,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = manualPhotoShape,
+                    border = BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.35f)),
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            imageVector = Icons.Outlined.AddPhotoAlternate,
                             contentDescription = "添加合照",
                             tint = BrandPrimary,
                             modifier = Modifier.size(22.dp),
@@ -2709,8 +2829,9 @@ private fun ManualFootprintSheet(
                     Box(
                         modifier = Modifier
                             .size(72.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(BgSubtle),
+                            .clip(manualPhotoShape)
+                            .background(BgSubtle)
+                            .border(1.dp, BorderHairline, manualPhotoShape),
                     ) {
                         AsyncImage(
                             model = Uri.parse(rawUri),
@@ -2734,7 +2855,7 @@ private fun ManualFootprintSheet(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
+                                    imageVector = Icons.Outlined.Close,
                                     contentDescription = "移除照片",
                                     tint = Color.White,
                                     modifier = Modifier.size(14.dp),
@@ -2751,7 +2872,7 @@ private fun ManualFootprintSheet(
                 label = { Text("一句话备注（推荐菜、座位体验或避坑点）") },
                 minLines = 2,
                 maxLines = 4,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(RadiusControl),
                 colors = warmFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -2926,7 +3047,7 @@ private fun AddMerchantPreferenceSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         dragHandle = null,
         modifier = Modifier.statusBarsPadding(),
     ) {
@@ -2951,10 +3072,10 @@ private fun AddMerchantPreferenceSheet(
                     label = "所在城市",
                     readOnly = true,
                     showClearButton = false,
-                    leadingIcon = Icons.Rounded.LocationOn,
+                    leadingIcon = Icons.Outlined.LocationOn,
                     trailingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowRight,
+                            imageVector = Icons.Outlined.KeyboardArrowRight,
                             contentDescription = null,
                             tint = TextMuted,
                         )
@@ -2975,7 +3096,7 @@ private fun AddMerchantPreferenceSheet(
                         },
                         label = "搜索门店",
                         placeholder = "输入店名或商圈关键词",
-                        leadingIcon = Icons.Rounded.Search,
+                        leadingIcon = Icons.Outlined.Search,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                         modifier = Modifier.weight(1f),
@@ -3005,12 +3126,16 @@ private fun AddMerchantPreferenceSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         searchResults.take(8).forEach { cand ->
                             val isPicked = selectedCandidate == cand
+                            val resultShape = RoundedCornerShape(RadiusControl)
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = resultShape,
                                 color = if (isPicked) SafeBg else BgSubtle,
+                                border = BorderStroke(1.dp, if (isPicked) SafeFg else BorderHairline),
+                                shadowElevation = 0.dp,
+                                tonalElevation = 0.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(resultShape)
                                     .clickable {
                                         selectedCandidate = cand
                                         errorText = null
@@ -3043,7 +3168,7 @@ private fun AddMerchantPreferenceSheet(
                                     if (isPicked) {
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
+                                            imageVector = Icons.Outlined.CheckCircle,
                                             contentDescription = "已选中",
                                             tint = SafeFg,
                                             modifier = Modifier.size(18.dp),
@@ -3059,7 +3184,7 @@ private fun AddMerchantPreferenceSheet(
                     WarmPill(
                         text = "已选：${picked.name}",
                         tone = WarmPillTone.Safe,
-                        leadingIcon = Icons.Rounded.CheckCircle,
+                        leadingIcon = Icons.Outlined.CheckCircle,
                     )
                 }
 
@@ -3196,11 +3321,14 @@ private fun PlaceSearchDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(RadiusDialog),
             color = BgSurface,
+            border = BorderStroke(1.dp, BorderHairline),
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
+                modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(dialogTitle, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
@@ -3213,7 +3341,7 @@ private fun PlaceSearchDialog(
                         value = keyword,
                         onValueChange = { keyword = it },
                         placeholder = "输入店名、商圈或地标",
-                        leadingIcon = Icons.Rounded.Search,
+                        leadingIcon = Icons.Outlined.Search,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                         modifier = Modifier.weight(1f),
@@ -3247,13 +3375,17 @@ private fun PlaceSearchDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    val dialogResultShape = RoundedCornerShape(RadiusControl)
                     results.forEach { cand ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = dialogResultShape,
                             color = BgSubtle,
+                            border = BorderStroke(1.dp, BorderHairline),
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(dialogResultShape)
                                 .clickable { onSelect(cand) },
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -3387,7 +3519,7 @@ private fun SquadEditorSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         dragHandle = null,
         modifier = Modifier.statusBarsPadding(),
     ) {
@@ -3423,10 +3555,10 @@ private fun SquadEditorSheet(
                     label = "所在城市",
                     readOnly = true,
                     showClearButton = false,
-                    leadingIcon = Icons.Rounded.LocationOn,
+                    leadingIcon = Icons.Outlined.LocationOn,
                     trailingIcon = {
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowRight,
+                            imageVector = Icons.Outlined.KeyboardArrowRight,
                             contentDescription = null,
                             tint = TextMuted,
                         )
@@ -3445,8 +3577,11 @@ private fun SquadEditorSheet(
                             val memberHasCoords = isValidCoordinatePair(member.originLat, member.originLng)
                             val isBeingEdited = editingMemberIndex == idx
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(RadiusControl),
                                 color = if (isBeingEdited) BrandTint else BgSubtle,
+                                border = BorderStroke(1.dp, if (isBeingEdited) BrandPrimary else BorderHairline),
+                                shadowElevation = 0.dp,
+                                tonalElevation = 0.dp,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -3498,7 +3633,7 @@ private fun SquadEditorSheet(
                                             modifier = Modifier.size(44.dp),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Edit,
+                                                imageVector = Icons.Outlined.Edit,
                                                 contentDescription = "编辑成员",
                                                 tint = if (isBeingEdited) BrandPrimary else TextSecondary,
                                                 modifier = Modifier.size(18.dp),
@@ -3517,7 +3652,7 @@ private fun SquadEditorSheet(
                                             modifier = Modifier.size(44.dp),
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Close,
+                                                imageVector = Icons.Outlined.Close,
                                                 contentDescription = "删除成员",
                                                 tint = TextMuted,
                                                 modifier = Modifier.size(18.dp),
@@ -3580,8 +3715,11 @@ private fun SquadEditorSheet(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     color = if (draftHasValidCoords) SafeBg else BgSubtle,
+                    border = BorderStroke(1.dp, if (draftHasValidCoords) SafeFg.copy(alpha = 0.35f) else BorderHairline),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -3612,7 +3750,7 @@ private fun SquadEditorSheet(
                             WarmPill(
                                 text = "已选定",
                                 tone = WarmPillTone.Safe,
-                                leadingIcon = Icons.Rounded.CheckCircle,
+                                leadingIcon = Icons.Outlined.CheckCircle,
                             )
                         }
                     }
@@ -3625,13 +3763,13 @@ private fun SquadEditorSheet(
                     SecondaryActionButton(
                         text = "搜索地标",
                         onClick = { showLandmarkSearchDialog = true },
-                        leadingIcon = Icons.Rounded.Search,
+                        leadingIcon = Icons.Outlined.Search,
                         modifier = Modifier.weight(1f),
                     )
                     SecondaryActionButton(
                         text = "地图选点",
                         onClick = { showMapPickerDialog = true },
-                        leadingIcon = Icons.Rounded.MyLocation,
+                        leadingIcon = Icons.Outlined.MyLocation,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -3680,7 +3818,6 @@ private fun SquadEditorSheet(
                                 selectedContainerColor = DangerBg,
                                 selectedBorderColor = DangerFg,
                                 selectedContentColor = DangerFg,
-                                cornerRadius = 999.dp,
                             )
                         }
                     }
@@ -3688,7 +3825,7 @@ private fun SquadEditorSheet(
 
                 SecondaryActionButton(
                     text = if (editingMemberIndex != null) "保存这位成员" else "加入这位成员",
-                    leadingIcon = if (editingMemberIndex != null) Icons.Rounded.Check else Icons.Rounded.Add,
+                    leadingIcon = if (editingMemberIndex != null) Icons.Outlined.Check else Icons.Outlined.Add,
                     onClick = {
                         val editIdx = editingMemberIndex
                         if (editIdx == null && members.size >= 8) {
@@ -3837,10 +3974,10 @@ private fun SquadEditorSheet(
 
 @Composable
 private fun warmFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = BgSubtle,
+    focusedContainerColor = BgSurface,
     unfocusedContainerColor = BgSubtle,
-    focusedBorderColor = BrandPrimary,
-    unfocusedBorderColor = Color.Transparent,
+    focusedBorderColor = InkPrimary,
+    unfocusedBorderColor = BorderHairline,
 )
 
 @Composable

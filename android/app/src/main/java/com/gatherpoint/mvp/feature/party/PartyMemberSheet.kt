@@ -30,15 +30,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.DirectionsTransit
-import androidx.compose.material.icons.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.LocalTaxi
-import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.DirectionsTransit
+import androidx.compose.material.icons.outlined.DirectionsWalk
+import androidx.compose.material.icons.outlined.LocalTaxi
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +79,7 @@ import com.gatherpoint.mvp.core.network.PreferCategory
 import com.gatherpoint.mvp.core.network.TravelMode
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPressed
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
@@ -92,6 +92,10 @@ import com.gatherpoint.mvp.core.ui.GpInputField
 import com.gatherpoint.mvp.core.ui.GpSheetActionBar
 import com.gatherpoint.mvp.core.ui.GpSheetHeader
 import com.gatherpoint.mvp.core.ui.MapPickerDialog
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusDialog
+import com.gatherpoint.mvp.core.ui.RadiusSheet
+import com.gatherpoint.mvp.core.ui.RadiusTag
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
@@ -182,7 +186,7 @@ internal fun MemberEditorSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = BgSurface,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedCornerShape(topStart = RadiusSheet, topEnd = RadiusSheet),
         dragHandle = { BottomSheetDefaults.DragHandle(color = WarmOutlineVariant) },
         modifier = Modifier.statusBarsPadding(),
     ) {
@@ -237,12 +241,15 @@ internal fun MemberEditorSheet(
                         color = TextPrimary,
                     )
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(RadiusControl),
                         color = if (originName.isNotBlank()) BrandTint.copy(alpha = 0.55f) else BgSubtle,
-                        border = if (originName.isNotBlank()) BorderStroke(1.dp, BrandPrimary.copy(alpha = 0.45f)) else null,
+                        border = BorderStroke(
+                            1.dp,
+                            if (originName.isNotBlank()) BrandPrimary.copy(alpha = 0.45f) else BorderHairline,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable { showGeoSearch = true },
                     ) {
                         Row(
@@ -253,7 +260,7 @@ internal fun MemberEditorSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.LocationOn,
+                                imageVector = Icons.Outlined.LocationOn,
                                 contentDescription = null,
                                 tint = if (originName.isNotBlank()) BrandPrimary else TextMuted,
                                 modifier = Modifier.size(20.dp),
@@ -285,7 +292,7 @@ internal fun MemberEditorSheet(
                         GpChoiceChip(
                             text = "搜地点",
                             selected = false,
-                            leadingIcon = Icons.Rounded.Search,
+                            leadingIcon = Icons.Outlined.Search,
                             onClick = { showGeoSearch = true },
                             modifier = Modifier.weight(1f),
                             minHeight = 42.dp,
@@ -293,7 +300,7 @@ internal fun MemberEditorSheet(
                         GpChoiceChip(
                             text = "地图选点指定",
                             selected = false,
-                            leadingIcon = Icons.Rounded.Map,
+                            leadingIcon = Icons.Outlined.Map,
                             onClick = { showMapPicker = true },
                             modifier = Modifier.weight(1f),
                             minHeight = 42.dp,
@@ -313,10 +320,10 @@ internal fun MemberEditorSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         listOf(
-                            TravelMode.TRANSIT to Icons.Rounded.DirectionsTransit,
-                            TravelMode.TAXI to Icons.Rounded.LocalTaxi,
-                            TravelMode.DRIVING to Icons.Rounded.DirectionsCar,
-                            TravelMode.WALKING to Icons.Rounded.DirectionsWalk,
+                            TravelMode.TRANSIT to Icons.Outlined.DirectionsTransit,
+                            TravelMode.TAXI to Icons.Outlined.LocalTaxi,
+                            TravelMode.DRIVING to Icons.Outlined.DirectionsCar,
+                            TravelMode.WALKING to Icons.Outlined.DirectionsWalk,
                         ).forEach { (mode, icon) ->
                             TravelModeTile(
                                 label = travelModeShortLabel(mode),
@@ -454,11 +461,11 @@ internal fun MemberEditorSheet(
                                 modifier = Modifier.weight(1f),
                             )
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(RadiusControl),
                                 color = BrandPrimary,
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(RadiusControl))
                                     .clickable {
                                         val clean = customAvoidInput.trim()
                                         if (clean.isNotEmpty()) {
@@ -495,14 +502,14 @@ internal fun MemberEditorSheet(
                             ) {
                                 customAvoidNotes.forEach { note ->
                                     Surface(
-                                        shape = RoundedCornerShape(999.dp),
+                                        shape = RoundedCornerShape(RadiusTag),
                                         color = GatherPointThemeTokens.extendedColors.dangerBg,
                                         border = BorderStroke(
                                             1.dp,
                                             GatherPointThemeTokens.extendedColors.dangerFg.copy(alpha = 0.35f),
                                         ),
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
+                                            .clip(RoundedCornerShape(RadiusTag))
                                             .clickable { customAvoidStore.removeNote(note) },
                                     ) {
                                         Row(
@@ -516,7 +523,7 @@ internal fun MemberEditorSheet(
                                                 color = GatherPointThemeTokens.extendedColors.dangerFg,
                                             )
                                             Icon(
-                                                imageVector = Icons.Rounded.Close,
+                                                imageVector = Icons.Outlined.Close,
                                                 contentDescription = "删除$note",
                                                 tint = GatherPointThemeTokens.extendedColors.dangerFg,
                                                 modifier = Modifier.size(14.dp),
@@ -701,15 +708,19 @@ private fun TravelModeTile(
     modifier: Modifier = Modifier,
 ) {
     val bgColor = if (selected) BrandTint else BgSubtle
-    val border = if (selected) BorderStroke(1.5.dp, BrandPrimary) else null
+    val border = if (selected) {
+        BorderStroke(1.5.dp, BrandPrimary)
+    } else {
+        BorderStroke(1.dp, BorderHairline)
+    }
     val fgColor = if (selected) BrandPressed else TextSecondary
 
     Surface(
         modifier = modifier
             .defaultMinSize(minHeight = 62.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(RadiusControl))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(RadiusControl),
         color = bgColor,
         border = border,
     ) {
@@ -774,8 +785,9 @@ internal fun LandmarkSearchDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(RadiusDialog),
             color = BgSurface,
+            border = BorderStroke(1.dp, BorderHairline),
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -800,11 +812,11 @@ internal fun LandmarkSearchDialog(
                         modifier = Modifier.weight(1f),
                     )
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(RadiusControl),
                         color = if (isSearching) BgSubtle else BrandPrimary,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(RadiusControl))
                             .clickable(enabled = !isSearching, onClick = ::runSearch),
                     ) {
                         Box(
@@ -847,12 +859,13 @@ internal fun LandmarkSearchDialog(
                 ) {
                     results.take(8).forEach { cand ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(RadiusControl),
                             color = BgSubtle,
+                            border = BorderStroke(1.dp, BorderHairline),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(RadiusControl))
                                 .clickable { onSelect(cand) },
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {

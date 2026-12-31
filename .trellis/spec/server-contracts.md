@@ -1,6 +1,7 @@
 ---
 covers:
   - server/app/**/*.py
+  - web/**/*
 watch:
   - server/app/schemas/party.py
   - server/app/services/lifecycle.py
@@ -14,7 +15,7 @@ watch:
 
 ## 路由与邀请链接一致性
 - **H5 双路径兼容契约与逆地理定位**：改动邀请页路由或前端路径解析时，须同步维护 `main.py`（同时挂载 `/s/{share_code}` 与 `/join/{share_code}`，均 `include_in_schema=False`）、`lifecycle.py:build_join_url` 与 `web/js/api.js:getShareCodeFromPath`（同时匹配 `s|join`），防止改单侧导致 404 或空短码，并保持 OpenAPI 28 paths / 31 ops（v2.3.0）零漂移；`POST /api/v1/geo/regeo`（`include_in_schema=False`，鉴权复用 `require_geo_auth`）走高德 `/v3/geocode/regeo` 与 15 万/月 LBS 桶 + 7 天 3 位网格缓存，供 H5 用户主动点击定位回填真实地标名（不消耗 5,000/月搜索额度）。
-- **公网地址配置**：线上部署通过 `PUBLIC_BASE_URL` 注入真实可达的 HTTPS 域名或受信任 IP 地址；本地开发默认 `http://127.0.0.1:8000` 时由端侧 `resolveReachableUrl` 负责模拟器/局域网重写。
+- **公网地址与微信裸 IP 拦截规避**：线上部署通过 `PUBLIC_BASE_URL` 注入真实可达的 HTTPS 域名或受移动系统信任的 IP SSL 证书地址；采用 IP HTTPS 承接同伴免装 H5 填表页时，页面与分享文案须引导“系统相机扫码 / 复制链接至系统浏览器打开”；本地开发默认 `http://127.0.0.1:8000` 时由端侧 `resolveReachableUrl` 负责模拟器/局域网重写。
 
 ## 双端 Schema 与数值范围对齐（同步核对 Android `ApiModels.kt`）
 - **枚举契约**：
@@ -27,7 +28,7 @@ watch:
 - **全国市县天气坐标解析**：缺省坐标查天气时，统一走 `qweather.lookup_city_center(city)`（14 城快表 → 复用 `geo_search_cache` 的 `city_center:{normalized}` 键 30 天缓存 + stale 降级 → 和风 `/geo/v2/city/lookup?range=cn`，404 时去行政区后缀重试一次），共享 `qweather:weather` 配额桶；严禁走高德搜索，避免消耗 5,000 次/月高德免费配额。
 
 ## POI 召回品质与对话风格
-- **精准品类召回与缓存隔离**：AI 找店走 `amap.search_landmarks(..., types=...)` 时，须先归一化口语整句提问、透传 `types` 并隔离缓存键（`:t={types}`，不污染普通地标搜索缓存），再按允许的 `typecode` 大类前缀白名单过滤候选，杜绝混入汽车 4S 店等无关 POI；多起点公交测距统一走 `/v3/direction/transit/integrated`。
+- **精准品类召回、上游限流与缓存隔离**：AI 找店走 `amap.search_landmarks(..., types=...)` 时，须先归一化口语整句提问、透传 `types` 并隔离缓存键（`:t={types}`，不污染普通地标搜索缓存），再按允许的 `typecode` 大类前缀白名单过滤候选，杜绝混入汽车 4S 店等无关 POI；高德搜索全量经服务端网格缓存与 `≤ 2 QPS` 令牌桶限流，多起点测距优先走 `/v3/distance`（15 万次/月 LBS 额度，注意 `type=2` 公交已下线，公交统一走 `/v3/direction/transit/integrated`）；和风天气须使用专属 `API Host` 并在服务端设硬熔断上限。
 - **自然用户口吻**：AI 助手与模板生成的面向用户回复统一采用自然、亲切的生活口吻（如「聚会提议」「吃完顺便玩」「发起聚会」），保持与端侧术语一致；`POST /api/v1/ai/footprint/recap` 仅接收纯文本足迹摘要（不传图），复用 `llm:chat` 限流并在 LLM 不可用时返回确定性模板降级（`LLM_UNAVAILABLE_FALLBACK_RULES`）。
 
 ## 局内共享云相册（`session_photos` 第 13 张表）契约

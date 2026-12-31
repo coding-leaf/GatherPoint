@@ -2,6 +2,7 @@ package com.gatherpoint.mvp.feature.assistant
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,19 +19,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.DirectionsBike
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.DirectionsSubway
-import androidx.compose.material.icons.rounded.DirectionsWalk
-import androidx.compose.material.icons.rounded.Grain
-import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.Place
-import androidx.compose.material.icons.rounded.Umbrella
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.Air
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.DirectionsBike
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.DirectionsSubway
+import androidx.compose.material.icons.outlined.DirectionsWalk
+import androidx.compose.material.icons.outlined.Grain
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Umbrella
+import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,17 +52,24 @@ import com.gatherpoint.mvp.core.network.AiWeatherForecastDay
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BorderHairline
+import com.gatherpoint.mvp.core.ui.BorderTintedSubtle
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.BrandTint
 import com.gatherpoint.mvp.core.ui.DangerBg
 import com.gatherpoint.mvp.core.ui.DangerFg
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
 import com.gatherpoint.mvp.core.ui.PrimaryActionButton
+import com.gatherpoint.mvp.core.ui.RadiusCard
+import com.gatherpoint.mvp.core.ui.RadiusControl
+import com.gatherpoint.mvp.core.ui.RadiusTag
+import com.gatherpoint.mvp.core.ui.ReceiptDashedDivider
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
 import com.gatherpoint.mvp.core.ui.WarmPill
 import com.gatherpoint.mvp.core.ui.WarmPillTone
+import com.gatherpoint.mvp.core.ui.monoTabularNums
 import com.gatherpoint.mvp.core.ui.tabularNums
 import java.util.Locale
 
@@ -123,11 +130,11 @@ fun AssistantWeatherCard(
     val borderColor = when {
         card.alerts.isNotEmpty() -> DangerFg.copy(alpha = 0.28f)
         card.isRainyOrExtreme -> ext.warnFg.copy(alpha = 0.28f)
-        else -> Color(0xFFE6DFD4)
+        else -> BorderHairline
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(RadiusCard),
         color = BgCanvas,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier.fillMaxWidth(),
@@ -147,8 +154,9 @@ fun AssistantWeatherCard(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (card.isRainyOrExtreme) ext.warnBg else BrandTint),
+                        .clip(RoundedCornerShape(RadiusControl))
+                        .background(if (card.isRainyOrExtreme) ext.warnBg else BrandTint)
+                        .border(1.dp, BorderTintedSubtle, RoundedCornerShape(RadiusControl)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -193,7 +201,7 @@ fun AssistantWeatherCard(
                         fontSize = 24.sp,
                         lineHeight = 28.sp,
                         fontWeight = FontWeight.ExtraBold,
-                    ).tabularNums(),
+                    ).monoTabularNums(),
                     color = TextPrimary,
                 )
             }
@@ -212,21 +220,21 @@ fun AssistantWeatherCard(
                         WarmPill(
                             text = windLabel,
                             tone = WarmPillTone.Subtle,
-                            leadingIcon = Icons.Rounded.Air,
+                            leadingIcon = Icons.Outlined.Air,
                         )
                     }
                     if (hasPrecip) {
                         WarmPill(
                             text = String.format(Locale.US, "降水 %.1fmm", card.precipMm),
                             tone = WarmPillTone.Warn,
-                            leadingIcon = Icons.Rounded.Grain,
+                            leadingIcon = Icons.Outlined.Grain,
                         )
                     }
                     if (card.isRainyOrExtreme && !hasPrecip) {
                         WarmPill(
                             text = "留意降水或天气变化",
                             tone = WarmPillTone.Warn,
-                            leadingIcon = Icons.Rounded.Umbrella,
+                            leadingIcon = Icons.Outlined.Umbrella,
                         )
                     }
                 }
@@ -237,14 +245,15 @@ fun AssistantWeatherCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(RadiusControl))
                         .background(DangerBg)
+                        .border(1.dp, BorderTintedSubtle, RoundedCornerShape(RadiusControl))
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Warning,
+                        imageVector = Icons.Outlined.Warning,
                         contentDescription = null,
                         tint = DangerFg,
                         modifier = Modifier
@@ -270,10 +279,7 @@ fun AssistantWeatherCard(
 
             // Horizontal 7-day forecast chips
             if (card.dailyForecast.isNotEmpty()) {
-                HorizontalDivider(
-                    thickness = 0.6.dp,
-                    color = ext.dividerSubtle,
-                )
+                ReceiptDashedDivider()
                 Text(
                     text = "未来 ${card.dailyForecast.size} 天预报",
                     style = MaterialTheme.typography.labelMedium.tabularNums(),
@@ -298,12 +304,12 @@ fun AssistantWeatherCard(
 private fun ForecastDayChip(day: AiWeatherForecastDay) {
     val ext = GatherPointThemeTokens.extendedColors
     val chipBg = if (day.isRainy) Color(0xFFFFFBF2) else BgSurface
-    val chipBorder = if (day.isRainy) ext.warnFg.copy(alpha = 0.35f) else Color(0xFFE6DFD4)
+    val chipBorder = if (day.isRainy) ext.warnFg.copy(alpha = 0.35f) else BorderHairline
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(RadiusControl),
         color = chipBg,
-        border = BorderStroke(0.8.dp, chipBorder),
+        border = BorderStroke(1.dp, chipBorder),
         modifier = Modifier.width(80.dp),
     ) {
         Column(
@@ -313,7 +319,7 @@ private fun ForecastDayChip(day: AiWeatherForecastDay) {
         ) {
             Text(
                 text = formatForecastShortDate(day.date),
-                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                style = MaterialTheme.typography.labelSmall.monoTabularNums(),
                 color = TextMuted,
                 maxLines = 1,
             )
@@ -333,7 +339,7 @@ private fun ForecastDayChip(day: AiWeatherForecastDay) {
                 }
                 Box(
                     modifier = Modifier
-                        .background(tagBg, RoundedCornerShape(999.dp))
+                        .background(tagBg, RoundedCornerShape(RadiusTag))
                         .padding(horizontal = 6.dp, vertical = 1.dp),
                 ) {
                     Text(
@@ -363,14 +369,14 @@ private fun ForecastDayChip(day: AiWeatherForecastDay) {
             )
             Text(
                 text = "${day.tempMin}°~${day.tempMax}°",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold).tabularNums(),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold).monoTabularNums(),
                 color = TextPrimary,
                 maxLines = 1,
             )
             if (day.precipMm > 0.0) {
                 Text(
                     text = String.format(Locale.US, "%.1fmm", day.precipMm),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp).tabularNums(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp).monoTabularNums(),
                     color = ext.warnFg,
                     maxLines = 1,
                 )
@@ -382,9 +388,9 @@ private fun ForecastDayChip(day: AiWeatherForecastDay) {
 private fun weatherIconFor(text: String, isRainy: Boolean): ImageVector {
     val clean = text.trim()
     return when {
-        clean.contains("雨") || clean.contains("雷") || isRainy -> Icons.Rounded.Umbrella
-        clean.contains("云") || clean.contains("阴") || clean.contains("雾") || clean.contains("霾") -> Icons.Rounded.Cloud
-        else -> Icons.Rounded.WbSunny
+        clean.contains("雨") || clean.contains("雷") || isRainy -> Icons.Outlined.Umbrella
+        clean.contains("云") || clean.contains("阴") || clean.contains("雾") || clean.contains("霾") -> Icons.Outlined.Cloud
+        else -> Icons.Outlined.WbSunny
     }
 }
 
@@ -405,9 +411,9 @@ fun AssistantCommuteCard(
     val navEnabled = canNavigateCommuteCard(card)
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(RadiusCard),
         color = BgCanvas,
-        border = BorderStroke(1.dp, Color(0xFFE6DFD4)),
+        border = BorderStroke(1.dp, BorderHairline),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -424,12 +430,13 @@ fun AssistantCommuteCard(
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(BrandTint),
+                        .clip(RoundedCornerShape(RadiusControl))
+                        .background(BrandTint)
+                        .border(1.dp, BorderTintedSubtle, RoundedCornerShape(RadiusControl)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (isNavOnly) Icons.Rounded.Place else Icons.Rounded.Navigation,
+                        imageVector = if (isNavOnly) Icons.Outlined.Place else Icons.Outlined.Navigation,
                         contentDescription = null,
                         tint = BrandPrimary,
                         modifier = Modifier.size(20.dp),
@@ -458,16 +465,15 @@ fun AssistantCommuteCard(
 
             if (card.options.isNotEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(RadiusControl),
                     color = BgSurface,
+                    border = BorderStroke(1.dp, BorderHairline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         card.options.forEachIndexed { index, option ->
                             if (index > 0) {
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = ext.dividerSubtle,
+                                ReceiptDashedDivider(
                                     modifier = Modifier.padding(horizontal = 10.dp),
                                 )
                             }
@@ -479,7 +485,7 @@ fun AssistantCommuteCard(
 
             PrimaryActionButton(
                 text = "一键导航",
-                leadingIcon = Icons.Rounded.Navigation,
+                leadingIcon = Icons.Outlined.Navigation,
                 enabled = navEnabled,
                 onClick = onNavigate,
                 modifier = Modifier.fillMaxWidth(),
@@ -491,11 +497,11 @@ fun AssistantCommuteCard(
 @Composable
 private fun CommuteOptionRow(option: AiCommuteOptionItem) {
     val icon = when (option.mode.uppercase(Locale.US)) {
-        "DRIVING", "TAXI" -> Icons.Rounded.DirectionsCar
-        "TRANSIT" -> Icons.Rounded.DirectionsSubway
-        "BICYCLING", "EBIKE" -> Icons.Rounded.DirectionsBike
-        "WALKING" -> Icons.Rounded.DirectionsWalk
-        else -> Icons.Rounded.Navigation
+        "DRIVING", "TAXI" -> Icons.Outlined.DirectionsCar
+        "TRANSIT" -> Icons.Outlined.DirectionsSubway
+        "BICYCLING", "EBIKE" -> Icons.Outlined.DirectionsBike
+        "WALKING" -> Icons.Outlined.DirectionsWalk
+        else -> Icons.Outlined.Navigation
     }
     val distanceText = formatCommuteDistance(option.distanceMeters)
     val costText = formatCommuteCost(option.costYuan)
@@ -514,8 +520,9 @@ private fun CommuteOptionRow(option: AiCommuteOptionItem) {
         Box(
             modifier = Modifier
                 .size(30.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(BgSubtle),
+                .clip(RoundedCornerShape(RadiusControl))
+                .background(BgSubtle)
+                .border(1.dp, BorderHairline, RoundedCornerShape(RadiusControl)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -558,7 +565,7 @@ private fun CommuteOptionRow(option: AiCommuteOptionItem) {
             if (metaLine.isNotEmpty()) {
                 Text(
                     text = metaLine,
-                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    style = MaterialTheme.typography.labelSmall.monoTabularNums(),
                     color = TextMuted,
                     maxLines = 1,
                 )

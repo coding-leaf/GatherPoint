@@ -88,9 +88,6 @@ function normalizeSessionState(sid, raw) {
         touched: Boolean(obj?.touched),
         stopFingerprints: normalizeFingerprints(obj?.stopFingerprints),
         reviewedTestFingerprints: normalizeFingerprints(obj?.reviewedTestFingerprints),
-        lastUserInputHash: typeof obj?.lastUserInputHash === "string" && SHA256_HEX_RE.test(obj.lastUserInputHash)
-            ? obj.lastUserInputHash
-            : null,
         turnPlanSnapshot: normalizeTurnPlanSnapshot(obj?.turnPlanSnapshot),
         updatedAt: typeof obj?.updatedAt === "string" ? obj.updatedAt : new Date().toISOString(),
     };

@@ -44,9 +44,12 @@ import androidx.compose.ui.unit.sp
 import com.gatherpoint.mvp.core.ui.BgCanvas
 import com.gatherpoint.mvp.core.ui.BgSubtle
 import com.gatherpoint.mvp.core.ui.BgSurface
+import com.gatherpoint.mvp.core.ui.BorderHairline
 import com.gatherpoint.mvp.core.ui.BrandPressed
 import com.gatherpoint.mvp.core.ui.BrandPrimary
 import com.gatherpoint.mvp.core.ui.GatherPointThemeTokens
+import com.gatherpoint.mvp.core.ui.RadiusCard
+import com.gatherpoint.mvp.core.ui.RadiusControl
 import com.gatherpoint.mvp.core.ui.TextMuted
 import com.gatherpoint.mvp.core.ui.TextPrimary
 import com.gatherpoint.mvp.core.ui.TextSecondary
@@ -568,7 +571,7 @@ private fun MarkdownBlockQuote(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(RadiusControl))
             .background(BgCanvas),
     ) {
         Box(
@@ -594,9 +597,9 @@ private fun MarkdownBlockQuote(
 @Composable
 private fun MarkdownCodeBlock(block: MdBlock.CodeBlock) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(RadiusControl),
         color = BgCanvas,
-        border = BorderStroke(0.8.dp, Color(0xFFE6DFD4)),
+        border = BorderStroke(1.dp, BorderHairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -644,9 +647,9 @@ private fun MarkdownTableCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(RadiusCard),
         color = BgSurface,
-        border = BorderStroke(1.dp, Color(0xFFE6DFD4)),
+        border = BorderStroke(1.dp, BorderHairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -681,8 +684,8 @@ private fun MarkdownTableCard(
                         }
                     }
                     HorizontalDivider(
-                        thickness = 0.8.dp,
-                        color = Color(0xFFE2DBD0),
+                        thickness = 1.dp,
+                        color = BorderHairline,
                     )
                 }
 
