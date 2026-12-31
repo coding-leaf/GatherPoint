@@ -1,0 +1,14 @@
+{
+  "slug": "party-modular-ui-overhaul",
+  "dirName": "2026-12-31-party-modular-ui-overhaul",
+  "title": "party-modular-ui-overhaul",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-31T02:57:04.289Z",
+  "instanceId": "tsk_12f9580e1b5f6d61",
+  "baseCommit": "dea59ac2a776199297efc6acb1dbbb16b8b264a8",
+  "approvedGovernancePaths": [],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-31T02:59:14.422Z",
+  "archivedAt": "2026-12-31T03:31:39.280Z"
+}

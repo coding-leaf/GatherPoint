@@ -1,0 +1,14 @@
+{
+  "slug": "assistant-modular-ui-overhaul",
+  "dirName": "2026-12-31-assistant-modular-ui-overhaul",
+  "title": "assistant-modular-ui-overhaul",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-31T03:34:56.811Z",
+  "instanceId": "tsk_7884b79a21064c5b",
+  "baseCommit": "dea59ac2a776199297efc6acb1dbbb16b8b264a8",
+  "approvedGovernancePaths": [],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-31T03:51:17.349Z",
+  "archivedAt": "2026-12-31T05:45:53.863Z"
+}

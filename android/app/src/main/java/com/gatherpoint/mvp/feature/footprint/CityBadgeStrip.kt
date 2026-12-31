@@ -114,10 +114,10 @@ internal fun CityBadgeStrip(
 
     PorcelainCard(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -220,7 +220,7 @@ private fun ExplorationMetricChip(
                     ),
                 )
             }
-            .padding(horizontal = 9.dp, vertical = 7.dp),
+            .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(

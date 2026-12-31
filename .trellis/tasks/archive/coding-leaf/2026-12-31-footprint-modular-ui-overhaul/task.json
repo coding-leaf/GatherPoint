@@ -1,0 +1,14 @@
+{
+  "slug": "footprint-modular-ui-overhaul",
+  "dirName": "2026-12-31-footprint-modular-ui-overhaul",
+  "title": "footprint-modular-ui-overhaul",
+  "owner": "coding-leaf",
+  "status": "archived",
+  "createdAt": "2026-12-31T05:49:56.091Z",
+  "instanceId": "tsk_af5e8093890d8527",
+  "baseCommit": "dea59ac2a776199297efc6acb1dbbb16b8b264a8",
+  "approvedGovernancePaths": [],
+  "largeSliceApproved": false,
+  "startedAt": "2026-12-31T05:51:20.418Z",
+  "archivedAt": "2026-12-31T06:21:21.903Z"
+}

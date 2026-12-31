@@ -149,6 +149,25 @@ internal fun formatKitchenNoteHeadline(rawHeadline: String): String =
 internal fun formatKitchenAvoidIndex(index: Int): String =
     (index + 1).coerceAtLeast(1).toString().padStart(2, '0')
 
+private val KITCHEN_ALLERGY_KEYWORDS = listOf(
+    "过敏",
+    "allergy",
+    "花生",
+    "坚果",
+    "芒果",
+    "麸质",
+    "乳糖",
+    "蚕豆",
+)
+
+internal fun formatKitchenAvoidCategoryLabel(label: String): String {
+    val trimmed = label.trim()
+    val isAllergy = KITCHEN_ALLERGY_KEYWORDS.any { keyword ->
+        trimmed.contains(keyword, ignoreCase = true)
+    }
+    return if (isAllergy) "过敏 · 严禁" else "重点忌口 · 严禁"
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MenuScannerTab(container: AppContainer) {
@@ -930,28 +949,53 @@ fun MenuScannerTab(container: AppContainer) {
                     .height(1.dp)
                     .background(BorderHairline),
             )
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                HeroActionButton(
-                    text = "出示用餐忌口备注单",
-                    leadingIcon = Icons.Outlined.Visibility,
-                    enabled = effectiveWaiterCard != null,
-                    onClick = { showWaiterCard = true },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (effectiveWaiterCard == null) {
-                    Text(
-                        text = "先选择或添加忌口，或拍菜单后即可生成忌口备注单",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                if (effectiveWaiterCard != null) {
+                    HeroActionButton(
+                        text = "出示用餐忌口备注单",
+                        leadingIcon = Icons.Outlined.Visibility,
+                        onClick = { showWaiterCard = true },
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                } else {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp),
+                        shape = RoundedCornerShape(RadiusControl),
+                        color = BgCanvas,
+                        border = BorderStroke(1.dp, BorderHairline),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Visibility,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "先选忌口或拍菜单，生成用餐忌口备注单",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1390,7 +1434,7 @@ private fun WaiterDietaryCardDialog(
                                                     modifier = Modifier.size(14.dp),
                                                 )
                                                 Text(
-                                                    text = "过敏 · 严禁",
+                                                    text = formatKitchenAvoidCategoryLabel(label),
                                                     style = MaterialTheme.typography.labelMedium.copy(
                                                         fontWeight = FontWeight.Bold,
                                                     ),

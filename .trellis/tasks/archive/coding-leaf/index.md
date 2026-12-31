@@ -39,3 +39,7 @@
 | 2026-12-31 | android-paper-receipt-foundation | android-paper-receipt-foundation | [plan.md](2026-12-31-android-paper-receipt-foundation/plan.md) |
 | 2026-12-31 | android-party-travel-receipt-ui | android-party-travel-receipt-ui | [plan.md](2026-12-31-android-party-travel-receipt-ui/plan.md) |
 | 2026-12-31 | android-assistant-footprint-receipt-ui | android-assistant-footprint-receipt-ui | [plan.md](2026-12-31-android-assistant-footprint-receipt-ui/plan.md) |
+| 2026-12-31 | travel-modular-ui-overhaul | travel-modular-ui-overhaul | [plan.md](2026-12-31-travel-modular-ui-overhaul/plan.md) |
+| 2026-12-31 | party-modular-ui-overhaul | party-modular-ui-overhaul | [plan.md](2026-12-31-party-modular-ui-overhaul/plan.md) |
+| 2026-12-31 | assistant-modular-ui-overhaul | assistant-modular-ui-overhaul | [plan.md](2026-12-31-assistant-modular-ui-overhaul/plan.md) |
+| 2026-12-31 | footprint-modular-ui-overhaul | footprint-modular-ui-overhaul | [plan.md](2026-12-31-footprint-modular-ui-overhaul/plan.md) |
